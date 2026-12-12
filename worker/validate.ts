@@ -236,10 +236,13 @@ export function installFrontendDeps(dir: string): void {
     ? ["ci", "--no-audit", "--no-fund"]
     : ["install", "--no-audit", "--no-fund"];
   try {
+    // NOTE: builderEnv pins NODE_ENV=production for hermetic checks, but
+    // npm treats that as "omit devDependencies" — the exact packages the
+    // checks need (vitest, jsdom, @types/*). Install as development.
     execFileSync("npm", args, {
       cwd: frontend,
       encoding: "utf8",
-      env: builderEnv(),
+      env: { ...builderEnv(), NODE_ENV: "development" },
       timeout: 10 * 60_000,
     });
   } catch (err) {

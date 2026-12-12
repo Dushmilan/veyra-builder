@@ -1,6 +1,6 @@
 import { describe, expect, test, beforeAll, beforeEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeDb, getDb, runMigrations } from "../lib/db";
@@ -211,6 +211,22 @@ describe("validation gates", () => {
     // A second inactive version for the same env is allowed (publish activates).
     const id2 = recordVersion({ slug: "acme", commitSha: sha, result: res });
     expect(id2).not.toBe(id);
+  });
+
+  test("installFrontendDeps links the shared store into the checkout", () => {
+    const dir = join(tmpdir(), `veyra-fe-link-${process.pid}`);
+    const frontend = join(dir, "frontend");
+    mkdirSync(frontend, { recursive: true });
+    writeFileSync(
+      join(frontend, "package.json"),
+      JSON.stringify({ name: "frontend", version: "1.0.0", dependencies: {} }),
+      "utf8"
+    );
+    installFrontendDeps(dir);
+    const st = lstatSync(join(frontend, "node_modules"));
+    expect(st.isSymbolicLink()).toBe(false);
+    expect(st.isDirectory()).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
   });
 
   test("installFrontendDeps no-ops without a frontend package", () => {

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join, delimiter } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
+import { ensureSharedDeps } from "../lib/deps";
 import { checkDiff, assertValidSha } from "../lib/diffguard";
 import { dataDir, ensureMirror } from "../lib/git";
 
@@ -226,37 +227,16 @@ export function ensureValidateWorktree(sha: string): string {
 }
 
 /**
- * Install the checkout's frontend dependencies (`npm ci` off the
- * committed lockfile). Without this every frontend check resolves
- * against the Builder's own node_modules — wrong versions, missing
- * packages (jsdom, @testing-library, next itself) — and the gate
- * validates nothing. Fail closed: no deps, no validation.
+ * Install the checkout's frontend dependencies via the shared
+ * content-addressed store (`lib/deps.ts`): one install per lockfile hash
+ * under `data/deps/<hash>/`, symlinked in as `frontend/node_modules`.
+ * Without this every frontend check resolves against the Builder's own
+ * node_modules — wrong versions, missing packages (jsdom,
+ * @testing-library, next itself) — and the gate validates nothing. Fail
+ * closed: no deps, no validation.
  */
 export function installFrontendDeps(dir: string): void {
-  const frontend = join(dir, "frontend");
-  if (!existsSync(join(frontend, "package.json"))) return;
-  const lockfile = existsSync(join(frontend, "package-lock.json")) || existsSync(join(frontend, "npm-shrinkwrap.json"));
-  // NOTE: run with cwd=frontend, not `npm --prefix`. With --prefix npm
-  // resolves the project root from the caller cwd and installs a partial
-  // tree (43 packages, no .bin) instead of the lockfile's 340.
-  const args = lockfile
-    ? ["ci", "--no-audit", "--no-fund"]
-    : ["install", "--no-audit", "--no-fund"];
-  try {
-    // NOTE: builderEnv pins NODE_ENV=production for hermetic checks, but
-    // npm treats that as "omit devDependencies" — the exact packages the
-    // checks need (vitest, jsdom, @types/*). Install as development.
-    execFileSync("npm", args, {
-      cwd: frontend,
-      encoding: "utf8",
-      env: { ...builderEnv(), NODE_ENV: "development" },
-      timeout: 10 * 60_000,
-    });
-  } catch (err) {
-    throw new Error(
-      `cannot install frontend dependencies for validation: ${(err as Error).message}`
-    );
-  }
+  ensureSharedDeps(dir);
 }
 
 function toBuildLog(checks: CheckResult[], cmds: Map<string, string>): string {

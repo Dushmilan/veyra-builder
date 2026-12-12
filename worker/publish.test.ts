@@ -1,8 +1,9 @@
 import { describe, expect, test, beforeAll, beforeEach, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
+import { lockfileHash, sharedDepsDirFor } from "../lib/deps";
 import { appDatabaseUrl, dbNameFor } from "../lib/provision";
 import { recordVersion } from "./validate";
 import {
@@ -11,6 +12,7 @@ import {
   buildRelease,
   previewEnvFor,
   publishVersion,
+  stageWebRelease,
   __resetPublishForTests,
   type PublishDeps,
 } from "./publish";
@@ -317,9 +319,20 @@ describe("preview env hygiene", () => {
       // The toolchain env passed to `go build` / `next build` is clean too.
       const v1 = seedVersion("acme", SHA_A);
       const seen: NodeJS.ProcessEnv[] = [];
-      await buildRelease(join(tmpdir(), "wt-acme"), v1, {
-        runCmd: (_cmd, _cwd, e) => {
+      // Minimal frontend so web staging has something to copy; the stubbed
+      // `next build` materializes `.next` instead of compiling.
+      const wt = join(tmpdir(), `wt-acme-${process.pid}`);
+      const frontend = join(wt, "frontend");
+      mkdirSync(join(frontend, ".next"), { recursive: true });
+      writeFileSync(join(frontend, "package.json"), JSON.stringify({ name: "frontend" }), "utf8");
+      await buildRelease(wt, v1, {
+        ensureDeps: () => null,
+        runCmd: (cmd, cwd, e) => {
           seen.push(e);
+          if (cmd[0] === "next") {
+            mkdirSync(join(cwd, ".next"), { recursive: true });
+            writeFileSync(join(cwd, ".next", "BUILD_ID"), "test", "utf8");
+          }
         },
       });
       expect(seen).toHaveLength(2);
@@ -341,20 +354,97 @@ describe("preview env hygiene", () => {
   });
 
   test("preview builds run under a dedicated HOME with warm Go caches", () => {
+    // Fixture frontend so the shared-deps PATH resolves deterministically.
+    const frontend = join(worktreePathFor("acme"), "frontend");
+    mkdirSync(frontend, { recursive: true });
+    writeFileSync(join(frontend, "package.json"), JSON.stringify({ name: "frontend" }), "utf8");
+    const expectedBin = join(
+      sharedDepsDirFor(lockfileHash(frontend)),
+      "node_modules",
+      ".bin"
+    );
     const env = previewEnvFor("acme", 4312, 5312);
     expect(env.HOME).toBe(buildHomeDir());
     expect(buildHomeDir().startsWith(process.env.BUILDER_DATA_DIR as string)).toBe(true);
     expect(env.HOME).not.toBe(process.env.HOME);
     expect(env.NODE_ENV).toBe("production");
-    // Checkout toolchain first: `next start` must resolve the org's pinned
-    // Next, never the Builder's own.
-    expect(env.PATH?.startsWith(join(worktreePathFor("acme"), "frontend", "node_modules", ".bin"))).toBe(true);
+    // Web proc PATH: the lockfile-pinned shared Next — never the
+    // worktree's own node_modules (a rebuild wipes it) or the Builder's.
+    expect(env.PATH?.startsWith(expectedBin)).toBe(true);
+    expect(env.PATH).not.toContain(join(worktreePathFor("acme"), "frontend", "node_modules"));
     expect(env.GOCACHE).toBeTruthy();
     expect(env.GOMODCACHE).toBeTruthy();
     expect(buildEnvExtra().HOME).toBe(buildHomeDir());
     // Same-host Next rewrite fronts the API: trust X-Forwarded-Host so the
     // SameOrigin check compares the browser-facing host, not the API port.
     expect(env.TRUST_PROXY_HEADERS).toBe("1");
+  });
+});
+
+describe("staged web releases", () => {
+  function makeWorktree(): { wt: string; frontend: string } {
+    const wt = join(tmpdir(), `wt-stage-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+    const frontend = join(wt, "frontend");
+    mkdirSync(join(frontend, ".next"), { recursive: true });
+    mkdirSync(join(frontend, "public"), { recursive: true });
+    writeFileSync(join(frontend, ".next", "BUILD_ID"), "test-build", "utf8");
+    writeFileSync(join(frontend, "package.json"), JSON.stringify({ name: "frontend" }), "utf8");
+    writeFileSync(join(frontend, "next.config.ts"), "export default {};\n", "utf8");
+    writeFileSync(join(frontend, "public", "logo.svg"), "<svg/>", "utf8");
+    return { wt, frontend };
+  }
+
+  test("stageWebRelease copies the bundle and clones shared node_modules", () => {
+    const { wt } = makeWorktree();
+    const releaseDir = join(tmpdir(), `rel-stage-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+    mkdirSync(releaseDir, { recursive: true });
+    const fakeShared = join(tmpdir(), `shared-nm-${process.pid}`);
+    mkdirSync(fakeShared, { recursive: true });
+    writeFileSync(join(fakeShared, "marker.txt"), "shared", "utf8");
+    const webDir = stageWebRelease(wt, releaseDir, fakeShared);
+    expect(webDir).toBe(join(releaseDir, "web"));
+    expect(existsSync(join(webDir, ".next", "BUILD_ID"))).toBe(true);
+    expect(existsSync(join(webDir, "package.json"))).toBe(true);
+    expect(existsSync(join(webDir, "next.config.ts"))).toBe(true);
+    expect(existsSync(join(webDir, "public", "logo.svg"))).toBe(true);
+    // Real directory (Turbopack rejects symlinks), sharing inodes with
+    // the store.
+    const nm = join(webDir, "node_modules");
+    expect(lstatSync(nm).isSymbolicLink()).toBe(false);
+    expect(existsSync(join(nm, "marker.txt"))).toBe(true);
+    expect(statSync(join(nm, "marker.txt")).ino).toBe(statSync(join(fakeShared, "marker.txt")).ino);
+    rmSync(wt, { recursive: true, force: true });
+    rmSync(releaseDir, { recursive: true, force: true });
+    rmSync(fakeShared, { recursive: true, force: true });
+  });
+
+  test("stageWebRelease fails closed without a build output", () => {
+    const wt = join(tmpdir(), `wt-nobuild-${process.pid}`);
+    mkdirSync(join(wt, "frontend"), { recursive: true });
+    writeFileSync(join(wt, "frontend", "package.json"), JSON.stringify({ name: "frontend" }), "utf8");
+    const releaseDir = join(tmpdir(), `rel-nobuild-${process.pid}`);
+    mkdirSync(releaseDir, { recursive: true });
+    expect(() => stageWebRelease(wt, releaseDir, null)).toThrow(/no \.next build output/);
+    rmSync(wt, { recursive: true, force: true });
+    rmSync(releaseDir, { recursive: true, force: true });
+  });
+
+  test("buildRelease removes the partial dir when the build fails", async () => {
+    const v1 = seedVersion("acme", SHA_A);
+    const wt = join(tmpdir(), `wt-fail-${process.pid}`);
+    mkdirSync(join(wt, "frontend"), { recursive: true });
+    writeFileSync(join(wt, "frontend", "package.json"), JSON.stringify({ name: "frontend" }), "utf8");
+    await expect(
+      buildRelease(wt, v1, {
+        ensureDeps: () => null,
+        runCmd: () => {
+          throw new Error("next build failed");
+        },
+      })
+    ).rejects.toThrow(/next build failed/);
+    const { releaseDirFor } = await import("./publish");
+    expect(existsSync(releaseDirFor(v1))).toBe(false);
+    rmSync(wt, { recursive: true, force: true });
   });
 });
 

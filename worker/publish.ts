@@ -1,8 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
+import {
+  ensureSharedDeps,
+  cloneSharedTree,
+  frontendDirFor,
+  lockfileHash,
+  sharedDepsDirFor,
+  type SharedDeps,
+} from "../lib/deps";
 import { dataDir, worktreePathFor } from "../lib/git";
 import { allocatePorts } from "../lib/ports";
 import {
@@ -158,13 +166,21 @@ export interface BuildReleaseOptions {
   /** API port baked into the web build as API_URL (per-version, not shared). */
   apiPort?: number;
   runCmd?: RunCmd;
+  /**
+   * Shared-deps installer (default: the real `ensureSharedDeps`).
+   * Injectable so unit tests stay hermetic (no npm/network).
+   */
+  ensureDeps?: (worktree: string) => SharedDeps | null;
 }
 
 /**
- * Compile one version: `go build -o releases/<v>/api ./cmd/api` (cwd
- * `<worktree>/backend`) then `next build` (cwd `<worktree>/frontend`)
- * with `NEXT_PUBLIC_VEYRA_PREVIEW=1` (env-gates the feedback overlay) and
- * `API_URL=http://127.0.0.1:<apiPort>` baked in. Returns the release dir.
+ * Compile one version: shared-deps ensure → `go build -o
+ * releases/<v>/api ./cmd/api` (cwd `<worktree>/backend`) → `next build`
+ * (cwd `<worktree>/frontend`) with `NEXT_PUBLIC_VEYRA_PREVIEW=1`
+ * (env-gates the feedback overlay) and `API_URL=http://127.0.0.1:<apiPort>`
+ * baked in → stage the web bundle into `releases/<v>/web/`. Returns the
+ * release dir. Any failure removes the partial release dir (a stale `api`
+ * binary must never look like a releasable artifact).
  */
 export async function buildRelease(
   worktree: string,
@@ -176,19 +192,75 @@ export async function buildRelease(
   const apiPort = opts.apiPort ?? allocatePorts(ctx.slug, "preview").apiPort;
   const releaseDir = releaseDirFor(versionId);
   mkdirSync(releaseDir, { recursive: true });
-  run(["go", "build", "-o", join(releaseDir, "api"), "./cmd/api"], join(worktree, "backend"), {
-    ...safeBaseEnv(),
-    ...buildEnvExtra(),
-    PATH: toolchainPath(worktree, safeBaseEnv().PATH),
-  });
-  run(["next", "build"], join(worktree, "frontend"), {
-    ...safeBaseEnv(),
-    ...buildEnvExtra(),
-    PATH: toolchainPath(worktree, safeBaseEnv().PATH),
-    NEXT_PUBLIC_VEYRA_PREVIEW: "1",
-    API_URL: `http://127.0.0.1:${apiPort}`,
-  });
+  try {
+    // Fresh orgs that never ran an agent have no frontend/node_modules —
+    // without this `next build` resolves the wrong Next (or none at all).
+    // No-op when the checkout has no frontend package (unit fixtures).
+    const shared = (opts.ensureDeps ?? ensureSharedDeps)(worktree);
+    run(["go", "build", "-o", join(releaseDir, "api"), "./cmd/api"], join(worktree, "backend"), {
+      ...safeBaseEnv(),
+      ...buildEnvExtra(),
+      PATH: toolchainPath(worktree, safeBaseEnv().PATH),
+    });
+    run(["next", "build"], join(worktree, "frontend"), {
+      ...safeBaseEnv(),
+      ...buildEnvExtra(),
+      PATH: toolchainPath(worktree, safeBaseEnv().PATH),
+      NEXT_PUBLIC_VEYRA_PREVIEW: "1",
+      API_URL: `http://127.0.0.1:${apiPort}`,
+    });
+    stageWebRelease(worktree, releaseDir, shared?.nodeModules ?? null);
+  } catch (err) {
+    rmSync(releaseDir, { recursive: true, force: true });
+    throw err;
+  }
   return releaseDir;
+}
+
+/**
+ * Stage a self-contained web bundle: copy `.next/`, `public/` (when the
+ * checkout has one), the Next config and `package.json` into
+ * `releases/<v>/web/`, and hardlink-clone the shared install into
+ * `web/node_modules`. The preview web proc serves from here (`next start` with
+ * cwd=`releases/<v>/web`), so a rebuild of the worktree can never clobber
+ * a live version and two versions coexist on disk.
+ *
+ * `sharedNodeModules`: `undefined` resolves via `ensureSharedDeps`
+ * (stamp hit on the real path — the build just ensured it); `null` skips
+ * the symlink (unit fixtures with a stubbed `next build`).
+ */
+export function stageWebRelease(
+  worktree: string,
+  releaseDir: string,
+  sharedNodeModules?: string | null
+): string {
+  const frontend = frontendDirFor(worktree);
+  const built = join(frontend, ".next");
+  if (!existsSync(built)) {
+    throw new Error(`stageWebRelease: no .next build output in ${frontend} (run next build first)`);
+  }
+  const pkg = join(frontend, "package.json");
+  if (!existsSync(pkg)) {
+    throw new Error(`stageWebRelease: no package.json in ${frontend}`);
+  }
+  const webDir = join(releaseDir, "web");
+  mkdirSync(webDir, { recursive: true });
+  cpSync(built, join(webDir, ".next"), { recursive: true });
+  copyFileSync(pkg, join(webDir, "package.json"));
+  for (const cfg of ["next.config.ts", "next.config.js", "next.config.mjs"]) {
+    const src = join(frontend, cfg);
+    if (existsSync(src)) {
+      copyFileSync(src, join(webDir, cfg));
+      break;
+    }
+  }
+  const pub = join(frontend, "public");
+  if (existsSync(pub)) cpSync(pub, join(webDir, "public"), { recursive: true });
+  const shared = sharedNodeModules === undefined ? ensureSharedDeps(worktree)?.nodeModules ?? null : sharedNodeModules;
+  // Hardlink clone, not a symlink: `next start` resolves through the same
+  // Turbopack hermeticity rule as `next build` (see cloneSharedTree).
+  if (shared) cloneSharedTree(shared, join(webDir, "node_modules"));
+  return webDir;
 }
 
 export interface VersionPorts {
@@ -238,8 +310,11 @@ export function previewEnvFor(slug: string, apiPort: number, webPort: number): N
   return {
     ...base,
     ...buildEnvExtra(),
-    // `next start` must be the checkout's pinned Next, not the Builder's.
-    PATH: toolchainPath(worktreePathFor(slug), base.PATH),
+    // `next start` must resolve the org's pinned Next from the shared
+    // content-addressed store — never the worktree's node_modules (a
+    // rebuild wipes it; two versions cannot share it) and never the
+    // Builder's own.
+    PATH: previewToolchainPath(slug, base.PATH),
     DATABASE_URL: appDatabaseUrl(dbNameFor(slug)),
     VEYRA_ENV_PREFIX: envPrefixFor(slug),
     REDIS_URL: redisUrl(),
@@ -254,6 +329,24 @@ export function previewEnvFor(slug: string, apiPort: number, webPort: number): N
   };
 }
 
+/**
+ * PATH with the shared-deps `.bin` first (the lockfile-pinned Next).
+ * Falls back to the inherited PATH when the worktree has no frontend
+ * package (unit fixtures) — never to the worktree's own node_modules.
+ */
+export function previewToolchainPath(slug: string, basePath: string | undefined): string {
+  try {
+    const frontend = frontendDirFor(worktreePathFor(slug));
+    if (existsSync(join(frontend, "package.json"))) {
+      const sharedBin = join(sharedDepsDirFor(lockfileHash(frontend)), "node_modules", ".bin");
+      return `${sharedBin}${delimiter}${basePath ?? ""}`;
+    }
+  } catch {
+    // Unreadable manifests — fall through to the bare inherited PATH.
+  }
+  return `${basePath ?? ""}`;
+}
+
 function defaultSpawnPreview(kind: "api" | "web", opts: SpawnPreviewOpts): PreviewProc {
   if (kind === "api") {
     return spawnPreviewProc({
@@ -266,7 +359,9 @@ function defaultSpawnPreview(kind: "api" | "web", opts: SpawnPreviewOpts): Previ
   return spawnPreviewProc({
     cmd: "next",
     args: ["start", "-p", String(opts.webPort)],
-    cwd: join(opts.worktree, "frontend"),
+    // Serve the staged per-version bundle — never the worktree, whose next
+    // `next build` would overwrite the live `.next` in place.
+    cwd: join(opts.releaseDir, "web"),
     env: { ...opts.env, PORT: String(opts.webPort) },
   });
 }

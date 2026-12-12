@@ -142,6 +142,7 @@ test("budget exhausted blocks generation before the agent turn", async () => {
   const deps = brokeDeps();
   await expect(generateInitialVersion("broke", deps)).rejects.toThrow(/budget/i);
   expect(deps.runAgent).not.toHaveBeenCalled();
+  expect(deps.provisionOrg).not.toHaveBeenCalled();
   expect(getGenerationStatus("broke").status).toBe("failed");
 });
 
@@ -150,6 +151,9 @@ test("validation failure leaves no active version and marks the job failed with 
   const deps = failingValidationDeps();
   await expect(generateInitialVersion("bad", deps)).rejects.toThrow();
   expect(listVersions("bad").filter((v) => v.isActive)).toHaveLength(0);
+  expect(listVersions("bad")).toHaveLength(0);
+  expect(deps.seedPreviewDb).not.toHaveBeenCalled();
+  expect(deps.publishVersion).not.toHaveBeenCalled();
   const status = getGenerationStatus("bad");
   expect(status.status).toBe("failed");
   expect(status.error).toMatch(/valid/i);

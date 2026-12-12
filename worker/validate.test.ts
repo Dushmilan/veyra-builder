@@ -1,10 +1,17 @@
 import { describe, expect, test, beforeAll, beforeEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeDb, getDb, runMigrations } from "../lib/db";
-import { recordVersion, validateCommit, type RunCheck } from "./validate";
+import { mirrorPath } from "../lib/git";
+import {
+  ensureValidateWorktree,
+  recordVersion,
+  validateCommit,
+  validateWorktreeDir,
+  type RunCheck,
+} from "./validate";
 
 // Isolated sqlite + worktree roots so the task-5 suite never touches the
 // developer checkout's data/ dir (same pattern as tasks 3-4).
@@ -113,6 +120,52 @@ describe("validation gates", () => {
         encoding: "utf8",
       }).trim();
       expect(checkedOut).toBe(sha);
+    } finally {
+      if (prev !== undefined) process.env.VEYRA_PATH = prev;
+      else delete process.env.VEYRA_PATH;
+    }
+  });
+
+  test("malicious SHAs are rejected before any filesystem use", () => {
+    mkdirSync(process.env.BUILDER_DATA_DIR as string, { recursive: true });
+    const before = readdirSync(process.env.BUILDER_DATA_DIR as string).sort();
+    for (const bad of ["..", "../escape", "", "not-a-sha", "HEAD", "main"]) {
+      expect(() =>
+        validateCommit(bad, { runCheck: greenCheck, recordRun: false })
+      ).toThrow(/invalid commit SHA/);
+      expect(() => ensureValidateWorktree(bad)).toThrow(/invalid commit SHA/);
+      expect(() => validateWorktreeDir(bad)).toThrow(/invalid commit SHA/);
+    }
+    expect(readdirSync(process.env.BUILDER_DATA_DIR as string).sort()).toEqual(before);
+  });
+
+  test("reused validate worktree is reset to a clean checkout", () => {
+    const { dir, sha } = makeFixtureRepo();
+    const prev = process.env.VEYRA_PATH;
+    process.env.VEYRA_PATH = dir;
+    // The bare mirror is shared across tests in this file; rebuild it from
+    // this test's fixture so the SHA below is known to the mirror.
+    rmSync(mirrorPath(), { recursive: true, force: true });
+    try {
+      const wt = ensureValidateWorktree(sha);
+      // Simulate leftovers from a prior toolchain run: modified tracked
+      // file plus untracked build artifacts.
+      writeFileSync(join(wt, "backend", "main.go"), "package main\n// dirty\n");
+      writeFileSync(join(wt, "next-output.log"), "build junk\n");
+      mkdirSync(join(wt, ".next"), { recursive: true });
+      writeFileSync(join(wt, ".next", "routes-manifest.json"), "{}\n");
+      const wt2 = ensureValidateWorktree(sha);
+      expect(wt2).toBe(wt);
+      expect(readFileSync(join(wt, "backend", "main.go"), "utf8")).toBe("package main\n");
+      expect(existsSync(join(wt, "next-output.log"))).toBe(false);
+      expect(existsSync(join(wt, ".next"))).toBe(false);
+      const status = execFileSync("git", ["-C", wt, "status", "--porcelain"], {
+        encoding: "utf8",
+      }).trim();
+      expect(status).toBe("");
+      expect(
+        execFileSync("git", ["-C", wt, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+      ).toBe(sha);
     } finally {
       if (prev !== undefined) process.env.VEYRA_PATH = prev;
       else delete process.env.VEYRA_PATH;

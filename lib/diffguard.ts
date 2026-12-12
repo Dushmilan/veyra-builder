@@ -35,6 +35,19 @@ export interface DiffResult {
 }
 
 /**
+ * Reject anything that is not a full-length hex commit SHA (SHA-1 or
+ * SHA-256). Hex-only by construction, so a validated SHA can never escape a
+ * `data/validate/<sha>/` path join (`..`, `/`, `HEAD`, branch names and
+ * empty strings are all rejected). Call before any filesystem or git use.
+ */
+export function assertValidSha(sha: string): void {
+  const s = typeof sha === "string" ? sha.trim() : "";
+  if (!/^[0-9a-f]{40}$/i.test(s) && !/^[0-9a-f]{64}$/i.test(s)) {
+    throw new Error(`invalid commit SHA ${JSON.stringify(sha)}: want 40 or 64 hex chars`);
+  }
+}
+
+/**
  * Protected paths (copied from BUILDER_PROTECTED_PATHS.md):
  * - `Makefile` — canonical build/test/deploy entry points.
  * - `.github/` — CI workflows and repo automation.
@@ -184,7 +197,7 @@ const GIT_ENV: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
 function listChangedFiles(sha: string, repoDir: string, baseRef?: string): FileChange[] {
   const raw = baseRef
     ? git(["diff", "--name-status", `${baseRef}...${sha}`], repoDir)
-    : git(["diff-tree", "--no-commit-id", "--name-status", "-r", sha], repoDir);
+    : git(["diff-tree", "--no-commit-id", "--name-status", "-r", "--root", sha], repoDir);
   if (raw.length === 0) return [];
   const changes: FileChange[] = [];
   for (const line of raw.split("\n")) {
@@ -209,7 +222,7 @@ function readFileAt(sha: string, path: string, repoDir: string): string {
  * worktree (see worker/validate.ts).
  */
 export function checkDiff(sha: string, opts: CheckDiffOptions = {}): DiffResult {
-  if (!sha || sha.trim().length === 0) throw new Error("checkDiff requires a commit SHA");
+  assertValidSha(sha);
   const repoDir = opts.repoDir ?? ensureMirror();
   let changes: FileChange[];
   try {

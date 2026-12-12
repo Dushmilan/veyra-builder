@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
-import { checkDiff } from "../lib/diffguard";
+import { checkDiff, assertValidSha } from "../lib/diffguard";
 import { dataDir, ensureMirror } from "../lib/git";
 
 /**
@@ -105,6 +105,7 @@ const TOOLCHAIN_CHECKS: ToolchainCheck[] = [
 
 /** Absolute path of the Builder-owned clean checkout for one SHA. */
 export function validateWorktreeDir(sha: string): string {
+  assertValidSha(sha);
   return join(dataDir(), "validate", sha);
 }
 
@@ -120,18 +121,65 @@ function gitHead(cwd: string): string | null {
   }
 }
 
+function gitStatusClean(cwd: string): boolean {
+  try {
+    const out = execFileSync("git", ["-C", cwd, "status", "--porcelain"], {
+      encoding: "utf8",
+      env: builderEnv(),
+    }).trim();
+    return out.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restore a reused validate checkout to a pristine state: whatever a prior
+ * toolchain run left behind (build output, `.next/`, coverage, edited
+ * files) must not leak into the next validation. Returns true when the
+ * tree is clean at its HEAD.
+ */
+function resetWorktreeClean(dir: string): boolean {
+  try {
+    execFileSync("git", ["-C", dir, "reset", "--hard", "HEAD"], {
+      encoding: "utf8",
+      env: builderEnv(),
+    });
+    execFileSync("git", ["-C", dir, "clean", "-fdx"], {
+      encoding: "utf8",
+      env: builderEnv(),
+    });
+    return gitHead(dir) !== null && gitStatusClean(dir);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Ensure a fresh detached worktree of the bare mirror at `sha` under
- * `data/validate/<sha>/`. Re-validating the same SHA reuses the checkout.
+ * `data/validate/<sha>/`. Re-validating the same SHA reuses the checkout
+ * only after a `reset --hard` + `clean -fdx` proves it pristine; anything
+ * else is deleted and checked out anew.
  */
 export function ensureValidateWorktree(sha: string): string {
+  assertValidSha(sha);
   const dir = validateWorktreeDir(sha);
   if (existsSync(dir)) {
-    if (gitHead(dir) === sha) return dir;
+    if (gitHead(dir) === sha && resetWorktreeClean(dir)) return dir;
     rmSync(dir, { recursive: true, force: true });
   }
   const mirror = ensureMirror();
   try {
+    // Drop the pruning record of the worktree just deleted (if any) so the
+    // re-add below cannot fail on a stale registration.
+    try {
+      execFileSync("git", ["--git-dir", mirror, "worktree", "prune"], {
+        encoding: "utf8",
+        env: builderEnv(),
+      });
+    } catch {
+      // Prune is best-effort; the add below reports the real error.
+    }
     execFileSync("git", ["--git-dir", mirror, "worktree", "add", "--detach", dir, sha], {
       encoding: "utf8",
       env: builderEnv(),
@@ -167,7 +215,7 @@ function persistValidationRun(commitSha: string, result: ValidationResult): void
  * `recordRun: false`.
  */
 export function validateCommit(sha: string, opts: ValidateOptions = {}): ValidationResult {
-  if (!sha || sha.trim().length === 0) throw new Error("validateCommit requires a commit SHA");
+  assertValidSha(sha);
   runMigrations();
   const runCheck = opts.runCheck ?? defaultRunCheck;
   const cmds = new Map<string, string>();
@@ -223,6 +271,7 @@ export function recordVersion(input: RecordVersionInput): number {
   if (!input.slug || !input.commitSha) {
     throw new Error("recordVersion requires slug and commitSha");
   }
+  assertValidSha(input.commitSha);
   runMigrations();
   const db = getDb();
   let org = db.prepare("SELECT id FROM organizations WHERE slug = ?").get(input.slug) as

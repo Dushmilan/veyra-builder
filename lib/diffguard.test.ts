@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDiff, checkProtectedPaths, scanMigrationSql } from "./diffguard";
+import { checkDiff, assertValidSha, checkProtectedPaths, scanMigrationSql } from "./diffguard";
 
 /** Minimal git repo; returns its dir. Files are committed one commit per entry. */
 function makeRepo(commits: Record<string, string>[]): { dir: string } {
@@ -149,5 +149,61 @@ describe("diff guard", () => {
   test("unknown SHA throws", () => {
     const { dir } = makeRepo([{ "README.md": "# fixture\n" }]);
     expect(() => checkDiff("0".repeat(40), { repoDir: dir })).toThrow();
+  });
+
+  test("root commit diff is scanned, not silently passed", () => {
+    const { dir } = makeRepo([{ Makefile: "all:\n\techo hi\n" }]);
+    const res = checkDiff(head(dir), { repoDir: dir });
+    expect(res.ok).toBe(false);
+    expect(
+      res.violations.some((v) => v.rule === "protected-path" && v.path === "Makefile")
+    ).toBe(true);
+  });
+
+  test("clean root commit passes", () => {
+    const { dir } = makeRepo([{ "backend/main.go": "package main\n" }]);
+    expect(checkDiff(head(dir), { repoDir: dir })).toEqual({ ok: true, violations: [] });
+  });
+
+  test("root commit with destructive migration is rejected", () => {
+    const { dir } = makeRepo([
+      { "backend/migrations/000001_init.up.sql": "DROP TABLE widgets;\n" },
+    ]);
+    const res = checkDiff(head(dir), { repoDir: dir });
+    expect(res.ok).toBe(false);
+    expect(res.violations.some((v) => v.rule === "destructive-drop")).toBe(true);
+  });
+
+  test("malicious SHAs are rejected before any git use", () => {
+    const { dir } = makeRepo([{ "README.md": "# fixture\n" }]);
+    for (const bad of [
+      "..",
+      "../escape",
+      "",
+      "   ",
+      "not-a-sha",
+      "HEAD",
+      "main",
+      "abc123",
+      "g".repeat(40),
+      "0".repeat(39),
+      "0".repeat(65),
+    ]) {
+      // Nonexistent repoDir proves the SHA check runs before any git/fs use:
+      // a git-first implementation would fail with a git error instead.
+      expect(() => checkDiff(bad, { repoDir: "/nonexistent-repo-dir-xyz" })).toThrow(
+        /invalid commit SHA/
+      );
+    }
+    expect(() => checkDiff("..", { repoDir: dir })).toThrow(/invalid commit SHA/);
+  });
+
+  test("assertValidSha accepts full-length hex SHAs only", () => {
+    expect(() => assertValidSha("0".repeat(40))).not.toThrow();
+    expect(() => assertValidSha("aB09".repeat(10))).not.toThrow();
+    expect(() => assertValidSha("0".repeat(64))).not.toThrow();
+    for (const bad of ["..", "", "HEAD", "abc", "z".repeat(40), "0".repeat(39)]) {
+      expect(() => assertValidSha(bad)).toThrow(/invalid commit SHA/);
+    }
   });
 });

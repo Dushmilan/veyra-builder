@@ -82,11 +82,11 @@ describe("validation gates", () => {
 
   test("toolchain checks run in the VEYRA subdirectories, excluding e2e", () => {
     const { dir, sha } = makeFixtureRepo();
-    const calls: { cmd: string[]; cwd: string }[] = [];
+    const calls: { cmd: string[]; cwd: string; env?: NodeJS.ProcessEnv }[] = [];
     const res = validateCommit(sha, {
       repoDir: dir,
-      runCheck: (cmd, cwd) => {
-        calls.push({ cmd, cwd });
+      runCheck: (cmd, cwd, env) => {
+        calls.push({ cmd, cwd, env });
         return { ok: true, output: "" };
       },
     });
@@ -97,6 +97,7 @@ describe("validation gates", () => {
     expect(byName["tsc"].cwd).toBe(join(dir, "frontend"));
     expect(byName["vitest"].cwd).toBe(join(dir, "frontend"));
     expect(byName["vitest"].cmd).toContain("**/e2e/**");
+    expect(byName["vitest"].env?.["NODE_ENV"]).toBe("test");
     expect(byName["next"].cwd).toBe(join(dir, "frontend"));
   });
 

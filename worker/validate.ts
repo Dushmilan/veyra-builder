@@ -104,6 +104,13 @@ interface ToolchainCheck {
    * main module", and running tsc at the root can pass vacuously.
    */
   dir: "root" | "backend" | "frontend";
+  /**
+   * Extra env for this check, merged over builderEnv. NODE_ENV is the
+   * reason this exists: `next build` refuses non-production, while a
+   * forced production makes React load production bundles under vitest
+   * (`React.act is not a function`). Each check gets what it needs.
+   */
+  env?: NodeJS.ProcessEnv;
   /** Extra pass rule beyond exit 0 (e.g. gofumpt lists files but exits 0). */
   pass?: (output: string) => boolean;
 }
@@ -120,7 +127,7 @@ const TOOLCHAIN_CHECKS: ToolchainCheck[] = [
   { name: "tsc --noEmit", cmd: ["tsc", "--noEmit"], dir: "frontend" },
   // Unit suite only: frontend/e2e holds Playwright specs (no browsers in
   // the clean checkout), so collect them would fail the gate spuriously.
-  { name: "vitest run", cmd: ["vitest", "run", "--exclude", "**/e2e/**"], dir: "frontend" },
+  { name: "vitest run", cmd: ["vitest", "run", "--exclude", "**/e2e/**"], dir: "frontend", env: { NODE_ENV: "test" } },
   { name: "next build", cmd: ["next", "build"], dir: "frontend" },
 ];
 
@@ -307,6 +314,7 @@ export function validateCommit(sha: string, opts: ValidateOptions = {}): Validat
     const checkEnv: NodeJS.ProcessEnv = {
       ...builderEnv(),
       PATH: `${ownBin}${delimiter}${builderEnv().PATH ?? ""}`,
+      ...tool.env,
     };
     const res = runCheck(tool.cmd, checkCwd, checkEnv);
     const output = tool.pass && res.ok ? failWhenPassRuleMisses(tool, res.output) : res.output;

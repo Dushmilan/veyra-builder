@@ -1,0 +1,407 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import Database from "better-sqlite3";
+import { getDb, runMigrations } from "../lib/db";
+import { assertValidSlug, dataDir, ensureWorktree } from "../lib/git";
+import { appDatabaseUrl, dbNameFor, envPrefixFor } from "../lib/provision";
+import {
+  estimateTokens,
+  normalizeUsage,
+  pollUsageAndEnforce,
+  recordActual,
+  reserveTokens,
+  type ChildUsage,
+  type NormalizedUsage,
+} from "../lib/tokens";
+
+export interface RunAgentArgs {
+  slug: string;
+  prompt: string;
+  /** Hard cap: the 15s usage poll SIGKILLs the agent once sampled usage reaches this. */
+  budget: number;
+  /** Wall-clock cap for the whole `opencode run` (default 10 minutes). */
+  timeoutMs?: number;
+  /** Passed as `--model` when set; otherwise the sandbox default applies. */
+  model?: string;
+}
+
+export interface AgentResult {
+  commitSha: string;
+  /** Opencode session id (e.g. `ses_...`), for `session export` / debugging. */
+  sessionId: string;
+  /** Observed usage with subagent (child session) tokens rolled in. */
+  usage: NormalizedUsage;
+}
+
+const DEFAULT_TIMEOUT_MS = 10 * 60_000;
+const KNOWN_OPENCODE_BIN = "/home/dushmilan/.opencode/bin/opencode";
+
+/** Opencode binary: explicit override wins, then the known install, then PATH. */
+export function opencodeBin(): string {
+  if (process.env.OPENCODE_BIN) return process.env.OPENCODE_BIN;
+  if (existsSync(KNOWN_OPENCODE_BIN)) return KNOWN_OPENCODE_BIN;
+  return "opencode";
+}
+
+/** Isolated HOME for one org's agent: data/agent-home/<slug>. */
+export function agentHomeDir(slug: string): string {
+  return join(dataDir(), "agent-home", slug);
+}
+
+/**
+ * Prepare the sandbox HOME: fresh dirs, a clean opencode config with no
+ * plugins and no MCP servers, and (best-effort) a copy of the operator's
+ * auth.json so non-interactive runs can authenticate to the model
+ * provider. Config stays clean even when auth is copied.
+ */
+export function ensureAgentHome(slug: string): string {
+  const home = agentHomeDir(slug);
+  mkdirSync(join(home, ".config", "opencode"), { recursive: true });
+  mkdirSync(join(home, ".local", "share", "opencode"), { recursive: true });
+  mkdirSync(join(home, ".cache"), { recursive: true });
+  writeFileSync(
+    join(home, ".config", "opencode", "opencode.json"),
+    JSON.stringify({ plugin: [], mcp: {} }, null, 2),
+    "utf8"
+  );
+  const srcAuth = join(homedir(), ".local", "share", "opencode", "auth.json");
+  if (existsSync(srcAuth)) {
+    try {
+      copyFileSync(srcAuth, join(home, ".local", "share", "opencode", "auth.json"));
+    } catch {
+      // Auth copy is a convenience; the run fails loudly without it.
+    }
+  }
+  return home;
+}
+
+/** Env vars safe to pass into the sandbox (locale, paths, identity). */
+const SAFE_ENV_KEYS = new Set([
+  "PATH",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LANGUAGE",
+  "TZ",
+  "TERM",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "HOME",
+]);
+
+/**
+ * Build the agent's environment from an allowlist: only safe locale/path
+ * vars plus the sandbox HOME/XDG dirs, the per-org **app-role**
+ * DATABASE_URL, and the org env prefix. Owner PG credentials
+ * (BUILDER_PG*), MinIO/AWS secrets, and every other host secret are never
+ * copied — the agent only ever sees bop_app-style app creds.
+ */
+export function buildAgentEnv(
+  slug: string,
+  databaseUrl: string,
+  home?: string
+): NodeJS.ProcessEnv {
+  const sandboxHome = home ?? agentHomeDir(slug);
+  const env: { [key: string]: string } = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (SAFE_ENV_KEYS.has(key) && value !== undefined) env[key] = value;
+  }
+  env.HOME = sandboxHome;
+  env.XDG_CONFIG_HOME = join(sandboxHome, ".config");
+  env.XDG_DATA_HOME = join(sandboxHome, ".local", "share");
+  env.XDG_CACHE_HOME = join(sandboxHome, ".cache");
+  env.GIT_TERMINAL_PROMPT = "0";
+  env.DATABASE_URL = databaseUrl;
+  env.VEYRA_ENV_PREFIX = envPrefixFor(slug);
+  return env as NodeJS.ProcessEnv;
+}
+
+/** Extract the opencode session id from `run --format json` JSONL output. */
+export function parseRunOutput(stdout: string): string {
+  let fallback: string | null = null;
+  for (const line of stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    let event: Record<string, unknown>;
+    try {
+      event = JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (event.type === "error") {
+      const err = event.error as { message?: string } | undefined;
+      throw new Error(`opencode run failed: ${err?.message ?? trimmed}`);
+    }
+    const id =
+      (event.sessionID as string | undefined) ??
+      (event.sessionId as string | undefined) ??
+      (event.session_id as string | undefined);
+    if (typeof id === "string" && id.length > 0) return id;
+    const info = event.info as { id?: unknown } | undefined;
+    if (typeof info?.id === "string" && info.id.length > 0) fallback = info.id;
+    const session = event.session as { id?: unknown } | undefined;
+    if (typeof session?.id === "string" && session.id.length > 0) fallback = session.id;
+  }
+  if (fallback) return fallback;
+  throw new Error("opencode run output contained no session id");
+}
+
+function num(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Parse `opencode session export` JSON into normalized usage. Reads the
+ * authoritative `info.tokens` (input/output), plus inline `children` /
+ * `childSessions` arrays when present (forward-compatible; real exports
+ * carry children only via parent_id rows, collected separately).
+ */
+export function parseSessionExport(data: unknown): NormalizedUsage {
+  const doc = (data ?? {}) as Record<string, unknown>;
+  const info = (doc.info ?? doc.session ?? {}) as Record<string, unknown>;
+  const tokens = (info.tokens ?? info.usage ?? {}) as Record<string, unknown>;
+  const usageDoc = (doc.usage ?? {}) as Record<string, unknown>;
+  const input = num(tokens.input) || num(info.tokens_input) || num(usageDoc.input);
+  const output = num(tokens.output) || num(info.tokens_output) || num(usageDoc.output);
+  const inline = (doc.children ?? doc.childSessions ?? []) as unknown[];
+  const children: ChildUsage[] = Array.isArray(inline)
+    ? inline.map((c) => {
+        const row = (c ?? {}) as Record<string, unknown>;
+        return { input: num(row.input ?? row.tokens_input), output: num(row.output ?? row.tokens_output) };
+      })
+    : [];
+  return normalizeUsage({ input, output, children });
+}
+
+/**
+ * Sum tokens of subagent (child) sessions from the sandbox's opencode.db
+ * (`session.parent_id = ?`). Returns [] when the db is absent/unreadable —
+ * child accounting is best-effort, the main export always counts.
+ */
+export function collectChildUsage(sandboxHome: string, sessionId: string): ChildUsage[] {
+  try {
+    const dbPath = join(sandboxHome, ".local", "share", "opencode", "opencode.db");
+    if (!existsSync(dbPath)) return [];
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      const rows = db
+        .prepare("SELECT tokens_input, tokens_output FROM session WHERE parent_id = ?")
+        .all(sessionId) as { tokens_input: number; tokens_output: number }[];
+      return rows.map((r) => ({ input: num(r.tokens_input), output: num(r.tokens_output) }));
+    } finally {
+      db.close();
+    }
+  } catch {
+    return [];
+  }
+}
+
+/** Run `session export` in the sandbox and merge inline + db child usage. */
+export function exportSessionUsage(
+  sessionId: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  sandboxHome: string
+): NormalizedUsage {
+  const res = spawnSync(opencodeBin(), ["session", "export", sessionId], {
+    env,
+    cwd,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  if (res.status !== 0 || !res.stdout) {
+    throw new Error(
+      `session export ${sessionId} failed: ${(res.stderr ?? "").toString().slice(0, 500)}`
+    );
+  }
+  const parsed = parseSessionExport(JSON.parse(res.stdout as string));
+  const dbChildren = collectChildUsage(sandboxHome, sessionId);
+  if (dbChildren.length === 0) return parsed;
+  return normalizeUsage({
+    input: parsed.input,
+    output: parsed.output,
+    children: dbChildren,
+  });
+}
+
+/** Find-or-create the org/project/session rows; returns the DB session id. */
+export function ensureDbSession(slug: string, budget: number): number {
+  runMigrations();
+  const db = getDb();
+  let org = db.prepare("SELECT id FROM organizations WHERE slug = ?").get(slug) as
+    | { id: number }
+    | undefined;
+  if (!org) {
+    org = db
+      .prepare("INSERT INTO organizations (slug, name) VALUES (?, ?) RETURNING id")
+      .get(slug, slug) as { id: number };
+  }
+  let project = db
+    .prepare("SELECT id FROM customization_projects WHERE organization_id = ? ORDER BY id LIMIT 1")
+    .get(org.id) as { id: number } | undefined;
+  if (!project) {
+    project = db
+      .prepare("INSERT INTO customization_projects (organization_id, name) VALUES (?, ?) RETURNING id")
+      .get(org.id, slug) as { id: number };
+  }
+  let session = db
+    .prepare("SELECT id FROM customization_sessions WHERE project_id = ? AND status = 'open' ORDER BY id LIMIT 1")
+    .get(project.id) as { id: number } | undefined;
+  if (!session) {
+    session = db
+      .prepare(
+        "INSERT INTO customization_sessions (project_id, status, token_budget) VALUES (?, 'open', ?) RETURNING id"
+      )
+      .get(project.id, budget) as { id: number };
+  }
+  return session.id;
+}
+
+function gitHead(cwd: string, env: NodeJS.ProcessEnv): string {
+  return execFileSync("git", ["rev-parse", "HEAD"], { cwd, env, encoding: "utf8" }).trim();
+}
+
+interface Spawned {
+  child: ChildProcess;
+  done: Promise<{ code: number | null; stdout: string; stderr: string }>;
+  onStdout: (cb: (chunk: string) => void) => void;
+}
+
+function spawnRun(
+  args: string[],
+  opts: { env: NodeJS.ProcessEnv; cwd: string }
+): Spawned {
+  const child = spawn(opencodeBin(), args, { env: opts.env, cwd: opts.cwd });
+  let stdout = "";
+  let stderr = "";
+  const listeners: ((chunk: string) => void)[] = [];
+  child.stdout?.on("data", (d: Buffer) => {
+    const s = d.toString("utf8");
+    stdout += s;
+    for (const cb of listeners) cb(s);
+  });
+  child.stderr?.on("data", (d: Buffer) => {
+    stderr += d.toString("utf8");
+  });
+  const done = new Promise<{ code: number | null; stdout: string; stderr: string }>(
+    (resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    }
+  );
+  return { child, done, onStdout: (cb) => listeners.push(cb) };
+}
+
+/**
+ * Run one sandboxed agent turn for an org:
+ * `opencode run --auto --format json --standalone` with an isolated
+ * HOME (clean config: no plugins/MCP), an allowlisted env (app-role
+ * DATABASE_URL only), cwd set to the org worktree, a wall-clock timeout,
+ * and a 15s usage poll that SIGKILLs the agent on budget breach.
+ *
+ * Reserves a pre-run estimate (prompt bytes + rolling average), then
+ * records actuals parsed from `session export` (subagents rolled in) and
+ * returns the worktree HEAD plus the opencode session id.
+ */
+export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
+  assertValidSlug(args.slug);
+  if (!args.prompt || args.prompt.trim().length === 0) throw new Error("prompt must not be empty");
+  if (!Number.isFinite(args.budget) || args.budget <= 0) {
+    throw new Error(`budget must be a positive token count, got ${args.budget}`);
+  }
+  const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  const { path: worktree } = ensureWorktree(args.slug);
+  const dbName = dbNameFor(args.slug);
+  const home = ensureAgentHome(args.slug);
+  const env = buildAgentEnv(args.slug, appDatabaseUrl(dbName), home);
+
+  const dbSessionId = ensureDbSession(args.slug, args.budget);
+  reserveTokens(dbSessionId, estimateTokens(args.prompt));
+  const runRow = getDb()
+    .prepare("INSERT INTO agent_runs (session_id) VALUES (?) RETURNING id")
+    .get(dbSessionId) as { id: number };
+  const runId = runRow.id;
+
+  const cli: string[] = ["run", "--auto", "--format", "json", "--standalone"];
+  if (args.model) cli.push("--model", args.model);
+  cli.push(args.prompt);
+
+  const tracker = { sessionId: null as string | null, lastTotal: 0 };
+  const spawned = spawnRun(cli, { env, cwd: worktree });
+  spawned.onStdout((chunk) => {
+    if (tracker.sessionId) return;
+    for (const line of chunk.split("\n")) {
+      const t = line.trim();
+      if (!t.startsWith("{")) continue;
+      try {
+        const e = JSON.parse(t) as Record<string, unknown>;
+        const id =
+          (e.sessionID as string | undefined) ?? (e.sessionId as string | undefined);
+        if (typeof id === "string" && id.length > 0) {
+          tracker.sessionId = id;
+          return;
+        }
+      } catch {
+        // keep scanning the stream
+      }
+    }
+  });
+
+  const stopPoll = pollUsageAndEnforce(
+    spawned.child.pid as number,
+    args.budget,
+    () => {
+      if (!tracker.sessionId) return tracker.lastTotal;
+      try {
+        const usage = exportSessionUsage(tracker.sessionId, env, worktree, home);
+        tracker.lastTotal = usage.total;
+      } catch {
+        // Export mid-run can fail (db lock); keep the last known total.
+      }
+      return tracker.lastTotal;
+    }
+  );
+
+  let sessionId: string;
+  try {
+    const timer = setTimeout(() => {
+      try {
+        spawned.child.kill("SIGKILL");
+      } catch {
+        // already exited
+      }
+    }, timeoutMs);
+    // Timer must not hold the loop if the caller moves on; cleared below.
+    timer.unref?.();
+    const { code, stdout, stderr } = await spawned.done;
+    clearTimeout(timer);
+    if (code !== 0) {
+      throw new Error(`opencode run exited ${code}: ${stderr.slice(-2000) || stdout.slice(-2000)}`);
+    }
+    sessionId = parseRunOutput(stdout);
+  } catch (err) {
+    try {
+      spawned.child.kill("SIGKILL");
+    } catch {
+      // already exited
+    }
+    throw err;
+  } finally {
+    stopPoll();
+  }
+
+  const usage = exportSessionUsage(sessionId, env, worktree, home);
+  recordActual(runId, usage);
+  const commitSha = gitHead(worktree, env);
+  getDb().prepare("UPDATE agent_runs SET commit_sha = ? WHERE id = ?").run(commitSha, runId);
+  return { commitSha, sessionId, usage };
+}

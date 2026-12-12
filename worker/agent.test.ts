@@ -1,0 +1,174 @@
+import { describe, expect, test, beforeAll, beforeEach } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  buildAgentEnv,
+  collectChildUsage,
+  parseRunOutput,
+  parseSessionExport,
+  runAgent,
+} from "./agent";
+import { closeDb, runMigrations } from "../lib/db";
+
+// Same shared sandbox as lib/tokens.test.ts.
+process.env.BUILDER_DB_PATH ??= join(tmpdir(), `veyra-builder-task4-${process.pid}.db`);
+process.env.BUILDER_DATA_DIR ??= join(tmpdir(), `veyra-builder-task4-${process.pid}`);
+
+beforeAll(() => {
+  closeDb();
+  rmSync(process.env.BUILDER_DB_PATH as string, { force: true });
+  rmSync(process.env.BUILDER_DATA_DIR as string, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  runMigrations();
+});
+
+/** Minimal git checkout to serve as VEYRA_PATH for ensureWorktree(). */
+function makeFixtureRepo(): { repo: string; head: string } {
+  const repo = join(tmpdir(), `veyra-agent-src-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+  mkdirSync(repo, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  execFileSync("git", ["config", "user.email", "t@t.t"], { cwd: repo });
+  execFileSync("git", ["config", "user.name", "t"], { cwd: repo });
+  writeFileSync(join(repo, "README.md"), "# fixture\n");
+  execFileSync("git", ["add", "."], { cwd: repo });
+  execFileSync("git", ["commit", "-qm", "init"], { cwd: repo });
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+  return { repo, head };
+}
+
+/**
+ * Fake `opencode` executable: answers `run` with canned JSONL and
+ * `session export` with a canned export (main + inline children), and
+ * dumps its environment to $HOME/env.dump for the allowlist assertion.
+ */
+function makeFakeOpencode(): string {
+  const dir = join(tmpdir(), `veyra-fake-opencode-${process.pid}`);
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, "opencode");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+env > "$HOME/env.dump"
+if [ "$1" = "session" ]; then
+  cat <<'EOF'
+{"info": {"id": "ses_fake123", "tokens": {"input": 100, "output": 50}},
+ "children": [{"input": 30, "output": 20}],
+ "messages": []}
+EOF
+  exit 0
+fi
+echo '{"type": "info", "timestamp": 1, "sessionID": "ses_fake123"}'
+echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}'
+`
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+describe("agent runner", () => {
+  test("parseRunOutput extracts the session id from JSONL", () => {
+    const out = [
+      '{"type": "info", "timestamp": 1, "sessionID": "ses_abc123"}',
+      '{"type": "text", "timestamp": 2, "sessionID": "ses_abc123", "text": "ok"}',
+      "not json noise",
+    ].join("\n");
+    expect(parseRunOutput(out)).toBe("ses_abc123");
+  });
+
+  test("parseRunOutput throws on error events", () => {
+    const out = JSON.stringify({
+      type: "error",
+      sessionID: "ses_x",
+      error: { message: "Model unavailable: nope" },
+    });
+    expect(() => parseRunOutput(out)).toThrow(/Model unavailable/);
+  });
+
+  test("parseRunOutput accepts alternate session id spellings", () => {
+    expect(parseRunOutput('{"type":"info","sessionId":"ses_alt"}')).toBe("ses_alt");
+    expect(parseRunOutput('{"info": {"id": "ses_nested"}}')).toBe("ses_nested");
+  });
+
+  test("parseSessionExport reads tokens and rolls children in", () => {
+    const usage = parseSessionExport({
+      info: { id: "ses_fake123", tokens: { input: 100, output: 50 } },
+      children: [{ input: 30, output: 20 }],
+      messages: [],
+    });
+    expect(usage).toEqual({ input: 130, output: 70, total: 200 });
+  });
+
+  test("parseSessionExport handles the real export shape", () => {
+    const raw = readFileSync(
+      new URL("./fixtures/session-export.json", import.meta.url),
+      "utf8"
+    );
+    const usage = parseSessionExport(JSON.parse(raw));
+    expect(usage.input).toBe(531702);
+    expect(usage.output).toBe(41903);
+    expect(usage.total).toBe(531702 + 41903);
+  });
+
+  test("buildAgentEnv carries app creds only, never owner secrets", () => {
+    process.env.BUILDER_PGPASSWORD = "super-secret-owner-pw";
+    process.env.MINIO_ROOT_PASSWORD = "super-secret-minio";
+    const env = buildAgentEnv("acme", "postgres://bop_app:devpassword@localhost:5440/bop_org_acme");
+    expect(env.DATABASE_URL).toBe(
+      "postgres://bop_app:devpassword@localhost:5440/bop_org_acme"
+    );
+    const dumped = JSON.stringify(env);
+    expect(dumped).not.toContain("super-secret-owner-pw");
+    expect(dumped).not.toContain("super-secret-minio");
+    expect(env.HOME ?? "").toContain("agent-home");
+    delete process.env.BUILDER_PGPASSWORD;
+    delete process.env.MINIO_ROOT_PASSWORD;
+  });
+
+  test("collectChildUsage sums parent_id rows from the sandbox opencode.db", async () => {
+    const Database = (await import("better-sqlite3")).default;
+    const home = join(tmpdir(), `veyra-childhome-${process.pid}`);
+    mkdirSync(join(home, ".local", "share", "opencode"), { recursive: true });
+    const db = new Database(join(home, ".local", "share", "opencode", "opencode.db"));
+    db.exec(
+      "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, tokens_input INTEGER DEFAULT 0, tokens_output INTEGER DEFAULT 0)"
+    );
+    db.exec(
+      "INSERT INTO session (id, parent_id, tokens_input, tokens_output) VALUES " +
+        "('ses_parent', NULL, 10, 5), ('ses_kid1', 'ses_parent', 30, 20), ('ses_kid2', 'ses_parent', 3, 2)"
+    );
+    db.close();
+    expect(collectChildUsage(home, "ses_parent")).toEqual([
+      { input: 30, output: 20 },
+      { input: 3, output: 2 },
+    ]);
+    expect(collectChildUsage(home, "ses_missing")).toEqual([]);
+    expect(collectChildUsage(join(tmpdir(), "veyra-nohome-here"), "ses_parent")).toEqual([]);
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  test("runAgent end-to-end with fake opencode", async () => {
+    const { repo, head } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    process.env.OPENCODE_BIN = makeFakeOpencode();
+    try {
+      const res = await runAgent({ slug: "agent-e2e", prompt: "Say ok.", budget: 100_000 });
+      expect(res.sessionId).toBe("ses_fake123");
+      expect(res.commitSha).toBe(head);
+      expect(res.usage).toEqual({ input: 130, output: 70, total: 200 });
+      // Env allowlist: the fake opencode dumped its env to the sandbox HOME.
+      const dump = readFileSync(
+        join(process.env.BUILDER_DATA_DIR as string, "agent-home", "agent-e2e", "env.dump"),
+        "utf8"
+      );
+      expect(dump).toContain("DATABASE_URL=");
+      expect(dump).not.toContain("BUILDER_PGPASSWORD");
+    } finally {
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
+    }
+  }, 60_000);
+});

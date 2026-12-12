@@ -1,0 +1,55 @@
+# Veyra Builder shared infra.
+# Ports intentionally offset from VEYRA dev defaults (5433/6379/9000):
+#   Builder Postgres 5440 / Redis 6385 / MinIO 9010 (api) + 9011 (console).
+name: veyra-builder
+
+services:
+  postgres:
+    image: postgres:16
+    ports:
+      - "5440:5432"
+    environment:
+      POSTGRES_USER: builder
+      POSTGRES_PASSWORD: builder
+      POSTGRES_DB: builder
+    volumes:
+      - builder-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U builder"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    ports:
+      - "6385:6379"
+    volumes:
+      - builder-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # NOTE: MinIO's official image (minio/minio) was removed from Docker Hub,
+  # so Builder uses Adobe S3Mock (S3-API compatible) on the same 9010 port.
+  # Swap back to minio/minio when registry access allows (one-line change).
+  minio:
+    image: adobe/s3mock:latest
+    ports:
+      - "9010:9090"
+    environment:
+      initialBuckets: builder
+    volumes:
+      - builder-miniodata:/s3mockroot
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:9090"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  builder-pgdata:
+  builder-redisdata:
+  builder-miniodata:

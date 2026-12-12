@@ -1,0 +1,153 @@
+import { describe, expect, test } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkDiff, checkProtectedPaths, scanMigrationSql } from "./diffguard";
+
+/** Minimal git repo; returns its dir. Files are committed one commit per entry. */
+function makeRepo(commits: Record<string, string>[]): { dir: string } {
+  const dir = join(tmpdir(), `veyra-diffguard-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+  mkdirSync(dir, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "t@t.t"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "t"], { cwd: dir });
+  for (const files of commits) {
+    for (const [path, body] of Object.entries(files)) {
+      const full = join(dir, path);
+      mkdirSync(join(full, ".."), { recursive: true });
+      writeFileSync(full, body, "utf8");
+    }
+    execFileSync("git", ["add", "."], { cwd: dir });
+    execFileSync("git", ["commit", "-qm", "wip"], { cwd: dir });
+  }
+  return { dir };
+}
+
+function head(dir: string): string {
+  return execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+}
+
+describe("diff guard", () => {
+  test("diff touching next.config.ts is rejected", () => {
+    const { dir } = makeRepo([
+      { "backend/main.go": "package main\n" },
+      { "frontend/next.config.ts": "export default {};\n" },
+    ]);
+    const res = checkDiff(head(dir), { repoDir: dir });
+    expect(res.ok).toBe(false);
+    expect(res.violations.some((v) => v.path?.includes("next.config.ts"))).toBe(true);
+  });
+
+  test("CREATE TABLE without organization_id is rejected", () => {
+    const { dir } = makeRepo([
+      { "README.md": "# fixture\n" },
+      {
+        "backend/migrations/000001_create_widgets.up.sql":
+          "CREATE TABLE widgets (id bigint PRIMARY KEY);\n",
+      },
+    ]);
+    const res = checkDiff(head(dir), { repoDir: dir });
+    expect(res.ok).toBe(false);
+    expect(res.violations.some((v) => v.rule === "missing-organization-id")).toBe(true);
+  });
+
+  test("clean feature diff passes", () => {
+    const { dir } = makeRepo([
+      { "README.md": "# fixture\n" },
+      {
+        "backend/routes/widgets.go": "package routes\n",
+        "frontend/app/page.tsx": "export default function Page() { return null; }\n",
+      },
+    ]);
+    expect(checkDiff(head(dir), { repoDir: dir })).toEqual({ ok: true, violations: [] });
+  });
+
+  test.each([
+    ["Makefile", "all:\n\techo hi\n"],
+    [".github/workflows/ci.yml", "on: push\n"],
+    ["deploy/prod.yaml", "kind: Deployment\n"],
+    ["scripts/release.sh", "#!/bin/sh\n"],
+    [".opencode/config.json", "{}\n"],
+    ["next.config.ts", "export default {};\n"],
+  ])("protected path %s is rejected", (path, body) => {
+    const { dir } = makeRepo([{ "README.md": "# fixture\n" }, { [path]: body }]);
+    const res = checkDiff(head(dir), { repoDir: dir });
+    expect(res.ok).toBe(false);
+    expect(res.violations.some((v) => v.rule === "protected-path" && v.path === path)).toBe(true);
+  });
+
+  test("editing a landed migration is rejected (append-only history)", () => {
+    const { dir } = makeRepo([
+      {
+        "backend/migrations/000001_create_widgets.up.sql":
+          "CREATE TABLE widgets (id bigint PRIMARY KEY, organization_id bigint NOT NULL);\n",
+      },
+      {
+        "backend/migrations/000001_create_widgets.up.sql":
+          "CREATE TABLE widgets (id bigint PRIMARY KEY, organization_id bigint NOT NULL, extra text);\n",
+      },
+    ]);
+    const res = checkDiff(head(dir), { repoDir: dir });
+    expect(res.ok).toBe(false);
+    expect(
+      res.violations.some((v) => v.rule === "migration-history-append-only")
+    ).toBe(true);
+  });
+
+  test("new migration with organization_id and WHERE-guarded DELETE passes", () => {
+    const { dir } = makeRepo([
+      { "README.md": "# fixture\n" },
+      {
+        "backend/migrations/000002_widgets.up.sql": [
+          "CREATE TABLE widgets (id bigint PRIMARY KEY, organization_id bigint NOT NULL);",
+          "DELETE FROM widgets WHERE organization_id = 1;",
+          "",
+        ].join("\n"),
+      },
+    ]);
+    expect(checkDiff(head(dir), { repoDir: dir })).toEqual({ ok: true, violations: [] });
+  });
+
+  test.each([
+    ["destructive-drop", "DROP TABLE widgets;"],
+    ["destructive-truncate", "TRUNCATE widgets;"],
+    ["destructive-alter-drop", "ALTER TABLE widgets DROP COLUMN name;"],
+    ["destructive-delete-without-where", "DELETE FROM widgets;"],
+  ])("destructive SQL is rejected (%s)", (rule, sql) => {
+    const { dir } = makeRepo([
+      { "README.md": "# fixture\n" },
+      { "backend/migrations/000003_bad.up.sql": `${sql}\n` },
+    ]);
+    const res = checkDiff(head(dir), { repoDir: dir });
+    expect(res.ok).toBe(false);
+    expect(res.violations.some((v) => v.rule === rule)).toBe(true);
+  });
+
+  test("checkProtectedPaths flags protected files with change context", () => {
+    const violations = checkProtectedPaths([
+      { path: "Makefile", status: "M" },
+      { path: "backend/routes/widgets.go", status: "M" },
+    ]);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toMatchObject({ path: "Makefile", rule: "protected-path" });
+  });
+
+  test("scanMigrationSql unit checks", () => {
+    expect(
+      scanMigrationSql("CREATE TABLE t (id bigint, organization_id bigint);", "m.sql")
+    ).toEqual([]);
+    expect(scanMigrationSql("CREATE TABLE t (id bigint);", "m.sql")).toHaveLength(1);
+    expect(
+      scanMigrationSql("DELETE FROM t WHERE id = 1;", "m.sql")
+    ).toEqual([]);
+    expect(scanMigrationSql("-- DROP TABLE is just a comment\nSELECT 1;", "m.sql")).toEqual(
+      []
+    );
+  });
+
+  test("unknown SHA throws", () => {
+    const { dir } = makeRepo([{ "README.md": "# fixture\n" }]);
+    expect(() => checkDiff("0".repeat(40), { repoDir: dir })).toThrow();
+  });
+});

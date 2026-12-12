@@ -1,0 +1,258 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { getDb, runMigrations } from "../lib/db";
+import { checkDiff } from "../lib/diffguard";
+import { dataDir, ensureMirror } from "../lib/git";
+
+/**
+ * Task 5 validation gates: every agent commit passes these in a
+ * Builder-owned clean worktree before it becomes a preview version.
+ * Later tasks (publish, feedback, iteration) consume `recordVersion` rows.
+ *
+ * Validation never runs in the agent worktree: `validateCommit` checks out
+ * the SHA detached under `data/validate/<sha>/` with the Builder's own
+ * environment (never the agent sandbox env from worker/agent.ts).
+ */
+
+export interface CheckResult {
+  name: string;
+  ok: boolean;
+  output: string;
+}
+
+export interface ValidationResult {
+  ok: boolean;
+  checks: CheckResult[];
+  buildLog: string;
+}
+
+/** Runs one toolchain command in `cwd`; injectable so tests skip the toolchain. */
+export type RunCheck = (cmd: string[], cwd: string) => { ok: boolean; output: string };
+
+export interface ValidateOptions {
+  /**
+   * Validate this checkout directly instead of creating the clean worktree.
+   * Tests pass fixture repos here; production always omits it.
+   */
+  repoDir?: string;
+  /** Override the toolchain runner (tests inject fakes). */
+  runCheck?: RunCheck;
+  /** Persist a validation_runs row (default true; tests opt out for isolation). */
+  recordRun?: boolean;
+  /** Diff `baseRef...sha` instead of the single commit (passed to checkDiff). */
+  baseRef?: string;
+}
+
+export interface RecordVersionInput {
+  slug: string;
+  commitSha: string;
+  result: ValidationResult;
+  artifactDigest?: string | null;
+}
+
+const PER_CHECK_OUTPUT_LIMIT = 4000;
+const BUILD_LOG_LIMIT = 20_000;
+
+function truncate(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit)}\n...[truncated ${text.length - limit} chars]`;
+}
+
+/** Builder-owned env for toolchain runs: the Builder's own process env. */
+function builderEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+}
+
+/** Default toolchain runner: spawn `cmd` in `cwd`, fail closed on any error. */
+export function defaultRunCheck(cmd: string[], cwd: string): { ok: boolean; output: string } {
+  try {
+    const out = execFileSync(cmd[0], cmd.slice(1), {
+      cwd,
+      encoding: "utf8",
+      timeout: 10 * 60_000,
+      env: builderEnv(),
+    });
+    return { ok: true, output: truncate(out.trim(), PER_CHECK_OUTPUT_LIMIT) };
+  } catch (err) {
+    const e = err as { stdout?: unknown; stderr?: unknown; message?: string };
+    const out = [e.stdout?.toString() ?? "", e.stderr?.toString() ?? ""]
+      .join("\n")
+      .trim();
+    return { ok: false, output: truncate(out || e.message || "command failed", PER_CHECK_OUTPUT_LIMIT) };
+  }
+}
+
+interface ToolchainCheck {
+  name: string;
+  cmd: string[];
+  /** Extra pass rule beyond exit 0 (e.g. gofumpt lists files but exits 0). */
+  pass?: (output: string) => boolean;
+}
+
+const TOOLCHAIN_CHECKS: ToolchainCheck[] = [
+  {
+    name: "gofumpt",
+    cmd: ["gofumpt", "-l", "."],
+    pass: (output) => output.trim() === "",
+  },
+  { name: "golangci-lint", cmd: ["golangci-lint", "run", "./..."] },
+  { name: "go test", cmd: ["go", "test", "./..."] },
+  { name: "tsc --noEmit", cmd: ["tsc", "--noEmit"] },
+  { name: "vitest run", cmd: ["vitest", "run"] },
+  { name: "next build", cmd: ["next", "build"] },
+];
+
+/** Absolute path of the Builder-owned clean checkout for one SHA. */
+export function validateWorktreeDir(sha: string): string {
+  return join(dataDir(), "validate", sha);
+}
+
+function gitHead(cwd: string): string | null {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      env: builderEnv(),
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ensure a fresh detached worktree of the bare mirror at `sha` under
+ * `data/validate/<sha>/`. Re-validating the same SHA reuses the checkout.
+ */
+export function ensureValidateWorktree(sha: string): string {
+  const dir = validateWorktreeDir(sha);
+  if (existsSync(dir)) {
+    if (gitHead(dir) === sha) return dir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const mirror = ensureMirror();
+  try {
+    execFileSync("git", ["--git-dir", mirror, "worktree", "add", "--detach", dir, sha], {
+      encoding: "utf8",
+      env: builderEnv(),
+    });
+  } catch (err) {
+    throw new Error(`cannot check out ${sha} for validation: ${(err as Error).message}`);
+  }
+  return dir;
+}
+
+function toBuildLog(checks: CheckResult[], cmds: Map<string, string>): string {
+  const sections = checks.map((c) => {
+    const cmd = cmds.get(c.name);
+    const header = cmd ? `## ${c.name} [${c.ok ? "PASS" : "FAIL"}]\n$ ${cmd}\n` : `## ${c.name} [${c.ok ? "PASS" : "FAIL"}]\n`;
+    return `${header}${c.output}`;
+  });
+  return truncate(sections.join("\n\n"), BUILD_LOG_LIMIT);
+}
+
+function persistValidationRun(commitSha: string, result: ValidationResult): void {
+  runMigrations();
+  getDb()
+    .prepare(
+      "INSERT INTO validation_runs (commit_sha, ok, checks_json, build_log) VALUES (?, ?, ?, ?)"
+    )
+    .run(commitSha, result.ok ? 1 : 0, JSON.stringify(result.checks), result.buildLog);
+}
+
+/**
+ * Validate one agent commit: diff guard first (fail fast — a rejected diff
+ * never burns toolchain minutes), then the full build/test toolchain in
+ * the clean checkout. Persists a validation_runs row unless
+ * `recordRun: false`.
+ */
+export function validateCommit(sha: string, opts: ValidateOptions = {}): ValidationResult {
+  if (!sha || sha.trim().length === 0) throw new Error("validateCommit requires a commit SHA");
+  runMigrations();
+  const runCheck = opts.runCheck ?? defaultRunCheck;
+  const cmds = new Map<string, string>();
+  const cwd = opts.repoDir ?? ensureValidateWorktree(sha);
+
+  // Gate 1: protected paths + destructive-SQL scan. Fail fast.
+  const diff = checkDiff(sha, { repoDir: cwd, baseRef: opts.baseRef });
+  const diffOutput =
+    diff.violations.length === 0
+      ? "no protected paths or unsafe SQL"
+      : diff.violations.map((v) => `- [${v.rule}] ${v.path ?? ""} ${v.message}`.trim()).join("\n");
+  const checks: CheckResult[] = [{ name: "diff-guard", ok: diff.ok, output: diffOutput }];
+  if (!diff.ok) {
+    const result: ValidationResult = { ok: false, checks, buildLog: toBuildLog(checks, cmds) };
+    if (opts.recordRun !== false) persistValidationRun(sha, result);
+    return result;
+  }
+
+  // Gate 2: full toolchain in the clean checkout.
+  for (const tool of TOOLCHAIN_CHECKS) {
+    cmds.set(tool.name, tool.cmd.join(" "));
+    const res = runCheck(tool.cmd, cwd);
+    const output = tool.pass && res.ok ? failWhenPassRuleMisses(tool, res.output) : res.output;
+    checks.push({ name: tool.name, ok: res.ok && (!tool.pass || tool.pass(res.output)), output });
+  }
+  const result: ValidationResult = {
+    ok: checks.every((c) => c.ok),
+    checks,
+    buildLog: toBuildLog(checks, cmds),
+  };
+  if (opts.recordRun !== false) persistValidationRun(sha, result);
+  return result;
+}
+
+function failWhenPassRuleMisses(tool: ToolchainCheck, output: string): string {
+  if (tool.pass && !tool.pass(output)) {
+    return `files need formatting:\n${output}`;
+  }
+  return output;
+}
+
+/** Preview host for one org (mirrors lib/provision.ts appUrlFor). */
+export function previewHostFor(slug: string): string {
+  return `org-${slug}.localhost`;
+}
+
+/**
+ * Record a validated commit as a preview version (inactive; the publish
+ * task flips the active pointer). Ensures the org + preview-environment
+ * rows, stores the validation result JSON, and returns the version id.
+ */
+export function recordVersion(input: RecordVersionInput): number {
+  if (!input.slug || !input.commitSha) {
+    throw new Error("recordVersion requires slug and commitSha");
+  }
+  runMigrations();
+  const db = getDb();
+  let org = db.prepare("SELECT id FROM organizations WHERE slug = ?").get(input.slug) as
+    | { id: number }
+    | undefined;
+  if (!org) {
+    org = db
+      .prepare("INSERT INTO organizations (slug, name) VALUES (?, ?) RETURNING id")
+      .get(input.slug, input.slug) as { id: number };
+  }
+  let env = db
+    .prepare("SELECT id FROM preview_environments WHERE organization_id = ? AND kind = 'preview'")
+    .get(org.id) as { id: number } | undefined;
+  if (!env) {
+    env = db
+      .prepare(
+        "INSERT INTO preview_environments (organization_id, kind, host) VALUES (?, 'preview', ?) RETURNING id"
+      )
+      .get(org.id, previewHostFor(input.slug)) as { id: number };
+  }
+  const row = db
+    .prepare(
+      `INSERT INTO preview_versions (environment_id, commit_sha, artifact_digest, is_active, validation_result)
+       VALUES (?, ?, ?, 0, ?) RETURNING id`
+    )
+    .get(
+      env.id,
+      input.commitSha,
+      input.artifactDigest ?? null,
+      JSON.stringify({ ok: input.result.ok, checks: input.result.checks })
+    ) as { id: number };
+  return row.id;
+}

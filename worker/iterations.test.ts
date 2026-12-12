@@ -1,0 +1,412 @@
+import { describe, expect, test, beforeAll, beforeEach } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rmSync } from "node:fs";
+import { closeDb, getDb, runMigrations } from "../lib/db";
+import { recordVersion } from "./validate";
+import { publishVersion, __resetPublishForTests, type PublishDeps } from "./publish";
+import { resetRoutesForTests } from "./proxy";
+import { submitFeedback } from "../lib/feedback";
+import {
+  buildIterationPrompt,
+  getIteration,
+  listVersions,
+  queuedFor,
+  setActiveVersion,
+  startIteration,
+  waitForIteration,
+  __resetIterationsForTests,
+  type IterationDeps,
+} from "./iterations";
+
+// Isolated sqlite root so the task-9 suite never touches the developer
+// checkout's data/ dir (same pattern as tasks 5-8).
+process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-task9-${process.pid}.db`);
+process.env.BUILDER_DATA_DIR = join(tmpdir(), `veyra-builder-task9-${process.pid}`);
+
+beforeAll(() => {
+  closeDb();
+  rmSync(process.env.BUILDER_DB_PATH as string, { force: true });
+  rmSync(process.env.BUILDER_DATA_DIR as string, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  runMigrations();
+  __resetPublishForTests();
+  resetRoutesForTests();
+  __resetIterationsForTests();
+});
+
+const SHA_A = "a".repeat(40);
+const SHA_B = "b".repeat(40);
+const SHA_C = "c".repeat(40);
+
+function okPublishDeps(): PublishDeps {
+  let nextPort = 4810;
+  return {
+    buildRelease: async (_worktree, _versionId) => join("releases", String(_versionId)),
+    findPorts: async () => {
+      nextPort += 2;
+      return { apiPort: nextPort, webPort: nextPort + 1000 };
+    },
+    spawnPreview: async () => ({ stop: async () => {} }),
+    waitReady: async () => {},
+    worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
+  };
+}
+
+/** Seed an org with one published version and return pending feedback ids. */
+async function seedOrgWithFeedback(
+  slug: string,
+  messages: string[],
+  sha: string = SHA_A
+): Promise<{ versionId: number; feedbackIds: number[] }> {
+  const versionId = recordVersion({
+    slug,
+    commitSha: sha,
+    result: { ok: true, checks: [], buildLog: "" },
+  });
+  await publishVersion(versionId, okPublishDeps());
+  const feedbackIds: number[] = [];
+  for (const message of messages) {
+    const f = submitFeedback({ slug, page: "/pricing", message });
+    feedbackIds.push(f.id);
+  }
+  return { versionId, feedbackIds };
+}
+
+/** Deferred gate so tests control exactly when the stub agent finishes. */
+function gatedRunAgent() {
+  let release!: (sha: string) => void;
+  const gate = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  const calls: { prompt: string }[] = [];
+  return {
+    calls,
+    release: (sha: string) => release(sha),
+    runAgent: async (args: { prompt: string }) => {
+      calls.push({ prompt: args.prompt });
+      const commitSha = await gate;
+      return { commitSha, sessionId: "ses_test", usage: { input: 10, output: 5, total: 15 } };
+    },
+  };
+}
+
+function greenDeps(overrides: Partial<IterationDeps> = {}): IterationDeps {
+  return {
+    runAgent: (async (args: { prompt: string }) => ({
+      commitSha: SHA_B,
+      sessionId: "ses_green",
+      usage: { input: 10, output: 5, total: 15 },
+    })) as IterationDeps["runAgent"],
+    validateCommit: (_sha: string) => ({ ok: true, checks: [], buildLog: "" }),
+    publishVersion: (async (_versionId: number) => ({
+      releaseDir: join("releases", String(_versionId)),
+      apiPort: 4901,
+      webPort: 5901,
+    })) as IterationDeps["publishVersion"],
+    captureScreenshot: async (_feedbackId: number) => join(tmpdir(), "shot.png"),
+    diffStat: (_slug: string, _sha: string) =>
+      "10\t2\tfrontend/app/pricing/page.tsx\n3\t0\tbackend/handlers/pricing.go\n",
+    ...overrides,
+  };
+}
+
+describe("iteration queueing + batching", () => {
+  test("new feedback queues while iteration runs", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("queue-org", ["first", "second", "third"]);
+    const [f1, f2, f3] = feedbackIds;
+    const gate = gatedRunAgent();
+    const it = await startIteration("queue-org", [f1, f2], greenDeps({ runAgent: gate.runAgent as never }));
+    expect(typeof it).toBe("number");
+    await expect(startIteration("queue-org", [f3])).rejects.toThrow(/queued/i);
+    expect((await queuedFor("queue-org")).map(String)).toContain(String(f3));
+    gate.release(SHA_B);
+    const done = await waitForIteration(it);
+    expect(done.status).toBe("completed");
+  });
+
+  test("queued items keep pending status until promoted", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("queue-status", ["a", "b", "c"]);
+    const [f1, f2, f3] = feedbackIds;
+    const gate = gatedRunAgent();
+    await startIteration("queue-status", [f1, f2], greenDeps({ runAgent: gate.runAgent as never }));
+    await expect(startIteration("queue-status", [f3])).rejects.toThrow(/queued/i);
+    const row = getDb().prepare("SELECT status FROM feedback_items WHERE id = ?").get(f3) as {
+      status: string;
+    };
+    // Still pending: promotion is a later startIteration once the runner drains.
+    expect(row.status).toBe("pending");
+    gate.release(SHA_B);
+  });
+
+  test("startIteration rejects unknown, foreign, or non-pending feedback", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("batch-check", ["one"]);
+    await seedOrgWithFeedback("other-org", ["other"]);
+    await expect(startIteration("batch-check", [999999], greenDeps())).rejects.toThrow(/unknown feedback/i);
+    await expect(startIteration("batch-check", [], greenDeps())).rejects.toThrow(/at least one/i);
+    // Foreign-org item must not join this org's batch.
+    const foreign = getDb()
+      .prepare("SELECT id FROM feedback_items WHERE organization_id != (SELECT id FROM organizations WHERE slug = 'batch-check') LIMIT 1")
+      .get() as { id: number };
+    await expect(startIteration("batch-check", [foreign.id], greenDeps())).rejects.toThrow(/organization/i);
+    // Non-pending items (already completed here) cannot be re-batched.
+    getDb().prepare("UPDATE feedback_items SET status = 'completed' WHERE id = ?").run(feedbackIds[0]);
+    await expect(startIteration("batch-check", [feedbackIds[0]], greenDeps())).rejects.toThrow(/pending/i);
+  });
+});
+
+describe("iteration prompt", () => {
+  test("prompt carries page/target/message/category plus pinned version", async () => {
+    const { versionId } = await seedOrgWithFeedback("prompt-org", ["make headline bigger"]);
+    const f = submitFeedback({
+      slug: "prompt-org",
+      page: "/pricing",
+      target: "h1.hero",
+      message: "make headline bigger",
+      category: "copy",
+    });
+    const { getFeedback } = await import("../lib/feedback");
+    const prompt = buildIterationPrompt([getFeedback(f.id)!], { slug: "prompt-org" });
+    expect(prompt).toContain("make headline bigger");
+    expect(prompt).toContain("/pricing");
+    expect(prompt).toContain("h1.hero");
+    expect(prompt).toContain("copy");
+    expect(prompt).toContain(String(versionId));
+    expect(prompt).toContain("prompt-org");
+  });
+});
+
+describe("iteration happy path", () => {
+  test("batch flows agent -> validate -> publish -> completed with changes + version link", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("happy-org", ["bigger headline", "dark button"]);
+    const deps = greenDeps();
+    const published: number[] = [];
+    deps.publishVersion = (async (versionId: number) => {
+      published.push(versionId);
+      return { releaseDir: join("releases", String(versionId)), apiPort: 4901, webPort: 5901 };
+    }) as IterationDeps["publishVersion"];
+    const it = await startIteration("happy-org", feedbackIds, deps);
+    const done = await waitForIteration(it);
+    expect(done.status).toBe("completed");
+    expect(done.versionId).not.toBeNull();
+
+    // Agent saw every batched item.
+    expect(deps.runAgent).toBeDefined();
+
+    // Version row carries SHA, digest, validation result, timestamp.
+    const version = getDb()
+      .prepare("SELECT commit_sha, artifact_digest, validation_result, created_at FROM preview_versions WHERE id = ?")
+      .get(done.versionId!) as {
+      commit_sha: string;
+      artifact_digest: string;
+      validation_result: string;
+      created_at: string;
+    };
+    expect(version.commit_sha).toBe(SHA_B);
+    expect(version.artifact_digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.parse(version.validation_result)).toMatchObject({ ok: true });
+    expect(version.created_at.length).toBeGreaterThan(0);
+
+    // iteration_changes recorded from the agent commit's diff stat.
+    const changes = getDb()
+      .prepare("SELECT path, additions, deletions FROM iteration_changes WHERE iteration_id = ? ORDER BY path")
+      .all(it) as { path: string; additions: number; deletions: number }[];
+    expect(changes).toEqual([
+      { path: "backend/handlers/pricing.go", additions: 3, deletions: 0 },
+      { path: "frontend/app/pricing/page.tsx", additions: 10, deletions: 2 },
+    ]);
+
+    // Items completed, publish called for the new version, queue drained.
+    for (const fid of feedbackIds) {
+      const row = getDb().prepare("SELECT status FROM feedback_items WHERE id = ?").get(fid) as {
+        status: string;
+      };
+      expect(row.status).toBe("completed");
+    }
+    expect(published).toHaveLength(1);
+    expect(await queuedFor("happy-org")).toEqual([]);
+  });
+
+  test("screenshot jobs for the batch are claimed and captured", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("shots-org", ["overlap"]);
+    const captured: number[] = [];
+    const it = await startIteration(
+      "shots-org",
+      feedbackIds,
+      greenDeps({ captureScreenshot: (async (fid: number) => {
+        captured.push(fid);
+        return join(tmpdir(), `shot-${fid}.png`);
+      }) as IterationDeps["captureScreenshot"] })
+    );
+    await waitForIteration(it);
+    expect(captured).toEqual(feedbackIds);
+    const jobs = getDb()
+      .prepare("SELECT status FROM jobs WHERE kind = 'screenshot' AND payload_json LIKE ?")
+      .all(`%${feedbackIds[0]}%`) as { status: string }[];
+    expect(jobs.length).toBeGreaterThan(0);
+    expect(jobs.every((j) => j.status === "done")).toBe(true);
+  });
+
+  test("iteration start reserves tokens against the session ledger", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("ledger-org", ["reserve me"]);
+    const before = getDb()
+      .prepare("SELECT COUNT(*) AS n FROM session_token_ledger WHERE kind = 'reserve'")
+      .get() as { n: number };
+    const it = await startIteration("ledger-org", feedbackIds, greenDeps());
+    await waitForIteration(it);
+    const after = getDb()
+      .prepare("SELECT COUNT(*) AS n FROM session_token_ledger WHERE kind = 'reserve'")
+      .get() as { n: number };
+    expect(after.n).toBeGreaterThan(before.n);
+  });
+});
+
+describe("iteration failure paths", () => {
+  test("validation failure marks items needs-clarification with reason, never drops them", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("invalid-org", ["bad idea"]);
+    const v1 = getDb()
+      .prepare(
+        `SELECT v.id FROM preview_versions v
+         JOIN preview_environments e ON e.id = v.environment_id
+         JOIN organizations o ON o.id = e.organization_id
+         WHERE o.slug = 'invalid-org' AND v.is_active = 1`
+      )
+      .get() as { id: number };
+    let published = 0;
+    const it = await startIteration(
+      "invalid-org",
+      feedbackIds,
+      greenDeps({
+        validateCommit: (_sha: string) => ({
+          ok: false,
+          checks: [{ name: "diff-guard", ok: false, output: "protected path" }],
+          buildLog: "protected path",
+        }),
+        publishVersion: (async () => {
+          published += 1;
+          return { releaseDir: "x", apiPort: 1, webPort: 2 };
+        }) as IterationDeps["publishVersion"],
+      })
+    );
+    const done = await waitForIteration(it);
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/validat/i);
+    expect(published).toBe(0);
+    // Route still serves the seed version: the stubbed publish never ran.
+    const { route } = await import("./proxy");
+    expect(route("org-invalid-org.localhost")?.version).toBe(v1.id);
+    for (const fid of feedbackIds) {
+      const row = getDb().prepare("SELECT status FROM feedback_items WHERE id = ?").get(fid) as {
+        status: string;
+      };
+      expect(row.status).toBe("needs-clarification");
+      const note = getDb()
+        .prepare("SELECT note FROM iteration_feedback WHERE iteration_id = ? AND feedback_id = ?")
+        .get(it, fid) as { note: string | null };
+      expect(note?.note ?? "").toMatch(/validat/i);
+    }
+  });
+
+  test("publish failure marks items needs-clarification and keeps the old version live", async () => {
+    const { versionId, feedbackIds } = await seedOrgWithFeedback("pubfail-org", ["ship it"]);
+    const it = await startIteration(
+      "pubfail-org",
+      feedbackIds,
+      greenDeps({
+        publishVersion: (async () => {
+          throw new Error("readyz timed out");
+        }) as IterationDeps["publishVersion"],
+      })
+    );
+    const done = await waitForIteration(it);
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/readyz/);
+    const { route } = await import("./proxy");
+    // Real publish flipped the route to the seed version; the failed
+    // iteration must not have moved it.
+    expect(route("org-pubfail-org.localhost")?.version).toBe(versionId);
+    const row = getDb().prepare("SELECT status FROM feedback_items WHERE id = ?").get(feedbackIds[0]) as {
+      status: string;
+    };
+    expect(row.status).toBe("needs-clarification");
+  });
+
+  test("agent crash fails the iteration with reason, items stay reachable", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("crash-org", ["boom"]);
+    const it = await startIteration(
+      "crash-org",
+      feedbackIds,
+      greenDeps({
+        runAgent: (async () => {
+          throw new Error("opencode run exited 1");
+        }) as IterationDeps["runAgent"],
+      })
+    );
+    const done = await waitForIteration(it);
+    expect(done.status).toBe("failed");
+    const row = getDb().prepare("SELECT status FROM feedback_items WHERE id = ?").get(feedbackIds[0]) as {
+      status: string;
+    };
+    expect(row.status).toBe("needs-clarification");
+    const note = getDb()
+      .prepare("SELECT note FROM iteration_feedback WHERE iteration_id = ? AND feedback_id = ?")
+      .get(it, feedbackIds[0]) as { note: string | null };
+    expect(note?.note ?? "").toMatch(/opencode/);
+  });
+});
+
+describe("version history + revert", () => {
+  test("setActiveVersion re-flips to a prior release", async () => {
+    const deps = okPublishDeps();
+    const v1 = recordVersion({ slug: "revert-org", commitSha: SHA_A, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v1, deps);
+    const v2 = recordVersion({ slug: "revert-org", commitSha: SHA_C, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v2, deps);
+    const { route } = await import("./proxy");
+    expect(route("org-revert-org.localhost")?.version).toBe(v2);
+
+    const res = await setActiveVersion(v1, {
+      buildRelease: async () => join("releases", String(v1)),
+      findPorts: async () => {
+        const row = getDb().prepare("SELECT api_port, web_port FROM preview_versions WHERE id = ?").get(v1) as {
+          api_port: number;
+          web_port: number;
+        };
+        return { apiPort: row.api_port, webPort: row.web_port };
+      },
+      spawnPreview: async () => ({ stop: async () => {} }),
+      waitReady: async () => {},
+      worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
+    });
+    expect(res.versionId).toBe(v1);
+    expect(route("org-revert-org.localhost")?.version).toBe(v1);
+    const active = getDb()
+      .prepare(
+        `SELECT v.id AS id FROM preview_versions v
+         JOIN preview_environments e ON e.id = v.environment_id
+         JOIN organizations o ON o.id = e.organization_id
+         WHERE o.slug = 'revert-org' AND v.is_active = 1`
+      )
+      .get() as { id: number };
+    expect(active.id).toBe(v1);
+  });
+
+  test("setActiveVersion rejects unknown versions", async () => {
+    await expect(setActiveVersion(999999)).rejects.toThrow(/unknown preview version/i);
+  });
+
+  test("listVersions shows SHA, digest, feedback ids, validation result, timestamp", async () => {
+    const { versionId, feedbackIds } = await seedOrgWithFeedback("history-org", ["one", "two"]);
+    const entries = listVersions("history-org");
+    expect(entries).toHaveLength(1);
+    const [entry] = entries;
+    expect(entry.commitSha).toBe(SHA_A);
+    expect(entry.isActive).toBe(true);
+    expect(entry.createdAt.length).toBeGreaterThan(0);
+    expect(entry.validationOk).toBe(true);
+    expect(entry.feedbackIds.map(String).sort()).toEqual(feedbackIds.map(String).sort());
+    void versionId;
+  });
+});

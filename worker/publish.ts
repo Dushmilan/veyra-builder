@@ -1,0 +1,281 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { getDb, runMigrations } from "../lib/db";
+import { dataDir, worktreePathFor } from "../lib/git";
+import { allocatePorts } from "../lib/ports";
+import {
+  isPortFree,
+  spawnPreviewProc,
+  waitForReadyz,
+  type PreviewProc,
+  type Stoppable,
+} from "../lib/process";
+import { appDatabaseUrl, dbNameFor, envPrefixFor, redisUrl } from "../lib/provision";
+import { updateRoute } from "./proxy";
+
+/**
+ * Task 6 atomic preview publish.
+ *
+ * Flow per version: `buildRelease` (go build + next build with the
+ * per-version API_URL baked in — Next bakes it into
+ * `.next/routes-manifest.json`, so a rebuild per version is expected, not
+ * a bug) → start api+web procs on the next free ports → poll
+ * `/api/v1/readyz` (PG + Redis + clean migrations) → flip `is_active` in
+ * SQLite AND the in-memory route → stop the previous version's procs.
+ *
+ * Atomicity: the flip happens only after readyz passes. Any failure
+ * before the flip throws with the previous version still active and the
+ * just-started procs torn down.
+ */
+
+export interface VersionContext {
+  versionId: number;
+  envId: number;
+  slug: string;
+  host: string;
+  commitSha: string;
+}
+
+/** Per-version compiled artifacts: `data/releases/<versionId>/`. */
+export function releaseDirFor(versionId: number): string {
+  if (!Number.isInteger(versionId) || versionId <= 0) {
+    throw new Error(`invalid version id ${JSON.stringify(versionId)}`);
+  }
+  return join(dataDir(), "releases", String(versionId));
+}
+
+/** Resolve a version id to its org/env/host, throwing on unknown ids. */
+export function getVersionContext(versionId: number): VersionContext {
+  runMigrations();
+  const row = getDb()
+    .prepare(
+      `SELECT v.id AS versionId, v.environment_id AS envId, v.commit_sha AS commitSha,
+              o.slug AS slug, e.host AS host
+       FROM preview_versions v
+       JOIN preview_environments e ON e.id = v.environment_id
+       JOIN organizations o ON o.id = e.organization_id
+       WHERE v.id = ?`
+    )
+    .get(versionId) as
+    | { versionId: number; envId: number; slug: string; host: string; commitSha: string }
+    | undefined;
+  if (!row) throw new Error(`unknown preview version ${versionId}`);
+  return row;
+}
+
+export type RunCmd = (
+  cmd: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv
+) => void;
+
+function defaultRunCmd(cmd: string[], cwd: string, env: NodeJS.ProcessEnv): void {
+  execFileSync(cmd[0], cmd.slice(1), { cwd, env, stdio: "ignore", timeout: 15 * 60_000 });
+}
+
+export interface BuildReleaseOptions {
+  /** API port baked into the web build as API_URL (per-version, not shared). */
+  apiPort?: number;
+  runCmd?: RunCmd;
+}
+
+/**
+ * Compile one version: `go build -o releases/<v>/api ./cmd/api` (cwd
+ * `<worktree>/backend`) then `next build` (cwd `<worktree>/frontend`)
+ * with `NEXT_PUBLIC_VEYRA_PREVIEW=1` (env-gates the feedback overlay) and
+ * `API_URL=http://127.0.0.1:<apiPort>` baked in. Returns the release dir.
+ */
+export async function buildRelease(
+  worktree: string,
+  versionId: number,
+  opts: BuildReleaseOptions = {}
+): Promise<string> {
+  const ctx = getVersionContext(versionId);
+  const run = opts.runCmd ?? defaultRunCmd;
+  const apiPort = opts.apiPort ?? allocatePorts(ctx.slug, "preview").apiPort;
+  const releaseDir = releaseDirFor(versionId);
+  mkdirSync(releaseDir, { recursive: true });
+  run(["go", "build", "-o", join(releaseDir, "api"), "./cmd/api"], join(worktree, "backend"), {
+    ...process.env,
+  });
+  run(["next", "build"], join(worktree, "frontend"), {
+    ...process.env,
+    NEXT_PUBLIC_VEYRA_PREVIEW: "1",
+    API_URL: `http://127.0.0.1:${apiPort}`,
+  });
+  return releaseDir;
+}
+
+export interface VersionPorts {
+  apiPort: number;
+  webPort: number;
+}
+
+/**
+ * Next free port pair at/above the org's allocated base. The old version
+ * still occupies its ports until after the flip, so every publish scans
+ * upward — the DB fallback in route() reads the org_ports base row while
+ * the in-memory route carries the exact per-version ports.
+ */
+export async function findVersionPorts(
+  slug: string,
+  isFree: (port: number) => Promise<boolean> = isPortFree
+): Promise<VersionPorts> {
+  const base = allocatePorts(slug, "preview");
+  for (let k = 0; k < 1000; k++) {
+    const apiPort = base.apiPort + k;
+    const webPort = base.webPort + k;
+    if (await isFree(apiPort)) {
+      // Probe the web port only after the api port is free so a taken api
+      // port short-circuits without a second syscall.
+      if (await isFree(webPort)) return { apiPort, webPort };
+    }
+  }
+  throw new Error(`no free preview port pair for org ${JSON.stringify(slug)}`);
+}
+
+export interface SpawnPreviewOpts {
+  releaseDir: string;
+  worktree: string;
+  apiPort: number;
+  webPort: number;
+  env: NodeJS.ProcessEnv;
+}
+
+export type SpawnPreviewFn = (
+  kind: "api" | "web",
+  opts: SpawnPreviewOpts
+) => Promise<Stoppable> | Stoppable;
+
+/** Runtime env for the preview procs (app-role creds only, never owner). */
+export function previewEnvFor(slug: string, apiPort: number, webPort: number): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    DATABASE_URL: appDatabaseUrl(dbNameFor(slug)),
+    VEYRA_ENV_PREFIX: envPrefixFor(slug),
+    REDIS_URL: redisUrl(),
+    API_URL: `http://127.0.0.1:${apiPort}`,
+    NEXT_PUBLIC_VEYRA_PREVIEW: "1",
+    PORT: String(apiPort),
+    WEB_PORT: String(webPort),
+  };
+}
+
+function defaultSpawnPreview(kind: "api" | "web", opts: SpawnPreviewOpts): PreviewProc {
+  if (kind === "api") {
+    return spawnPreviewProc({
+      cmd: join(opts.releaseDir, "api"),
+      args: [],
+      cwd: opts.worktree,
+      env: { ...opts.env, PORT: String(opts.apiPort) },
+    });
+  }
+  return spawnPreviewProc({
+    cmd: "next",
+    args: ["start", "-p", String(opts.webPort)],
+    cwd: join(opts.worktree, "frontend"),
+    env: { ...opts.env, PORT: String(opts.webPort) },
+  });
+}
+
+export interface PublishDeps {
+  buildRelease?: (worktree: string, versionId: number) => Promise<string>;
+  worktreeFor?: (slug: string) => string;
+  findPorts?: (slug: string) => Promise<VersionPorts>;
+  spawnPreview?: SpawnPreviewFn;
+  waitReady?: (url: string) => Promise<void>;
+}
+
+export interface PublishResult {
+  releaseDir: string;
+  apiPort: number;
+  webPort: number;
+}
+
+/** Live procs keyed by version id; publish stops the previous entry post-flip. */
+const running = new Map<number, { api: Stoppable; web: Stoppable }>();
+
+export function __resetPublishForTests(): void {
+  running.clear();
+}
+
+/** Flip `is_active` to `versionId` inside one transaction (one active/env). */
+function flipActiveVersion(ctx: VersionContext): { previous: number | null } {
+  const db = getDb();
+  const prev = db
+    .prepare("SELECT id FROM preview_versions WHERE environment_id = ? AND is_active = 1")
+    .get(ctx.envId) as { id: number } | undefined;
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE preview_versions SET is_active = 0 WHERE environment_id = ?").run(ctx.envId);
+    const res = db.prepare("UPDATE preview_versions SET is_active = 1 WHERE id = ?").run(ctx.versionId);
+    if (res.changes !== 1) throw new Error(`cannot activate preview version ${ctx.versionId}`);
+  });
+  tx();
+  return { previous: prev && prev.id !== ctx.versionId ? prev.id : null };
+}
+
+/**
+ * Atomically publish one validated version: build → start on next free
+ * ports → readyz → flip route → stop old procs. Failed builds, failed
+ * starts, and failed readyz all throw with the previous version still
+ * serving (new procs are torn down, the route is untouched).
+ */
+export async function publishVersion(
+  versionId: number,
+  deps: PublishDeps = {}
+): Promise<PublishResult> {
+  runMigrations();
+  const ctx = getVersionContext(versionId);
+  const worktree = (deps.worktreeFor ?? worktreePathFor)(ctx.slug);
+  const ports = await (deps.findPorts ?? findVersionPorts)(ctx.slug);
+
+  const build = deps.buildRelease ?? ((wt, v) => buildRelease(wt, v, { apiPort: ports.apiPort }));
+  const releaseDir = await build(worktree, versionId);
+
+  const spawn = deps.spawnPreview ?? defaultSpawnPreview;
+  const env = previewEnvFor(ctx.slug, ports.apiPort, ports.webPort);
+  const spawnOpts: SpawnPreviewOpts = {
+    releaseDir,
+    worktree,
+    apiPort: ports.apiPort,
+    webPort: ports.webPort,
+    env,
+  };
+  const api = await spawn("api", spawnOpts);
+  const web = await spawn("web", spawnOpts);
+  running.set(versionId, { api, web });
+
+  const wait = deps.waitReady ?? ((url: string) => waitForReadyz(url));
+  try {
+    await wait(`http://127.0.0.1:${ports.apiPort}/api/v1/readyz`);
+  } catch (err) {
+    running.delete(versionId);
+    await Promise.all([api.stop(), web.stop()]);
+    throw err;
+  }
+
+  const { previous } = flipActiveVersion(ctx);
+  updateRoute({
+    host: ctx.host,
+    orgSlug: ctx.slug,
+    version: versionId,
+    apiPort: ports.apiPort,
+    webPort: ports.webPort,
+  });
+
+  // Post-flip teardown only: a stop failure must not un-flip the route.
+  if (previous !== null) {
+    const old = running.get(previous);
+    if (old) {
+      running.delete(previous);
+      try {
+        await Promise.all([old.api.stop(), old.web.stop()]);
+      } catch {
+        // Best-effort: the route already points at the healthy new
+        // version; a wedged old proc is reaped on the next publish/boot.
+      }
+    }
+  }
+  return { releaseDir, apiPort: ports.apiPort, webPort: ports.webPort };
+}

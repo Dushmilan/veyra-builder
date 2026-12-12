@@ -138,6 +138,26 @@ describe("bboxOverlayStyle", () => {
   });
 });
 
+describe("feedback length caps", () => {
+  test("parseFeedbackBody rejects over-long fields at the documented caps", () => {
+    expect(() => parseFeedbackBody({ message: "x".repeat(10_001) })).toThrow(/message exceeds 10000/);
+    expect(() => parseFeedbackBody({ message: "ok", page: "x".repeat(501) })).toThrow(/page exceeds 500/);
+    expect(() => parseFeedbackBody({ message: "ok", target: "x".repeat(501) })).toThrow(/target exceeds 500/);
+    expect(() => parseFeedbackBody({ message: "ok", category: "x".repeat(501) })).toThrow(/category exceeds 500/);
+    // Exact-cap values pass.
+    const atCap = parseFeedbackBody({ message: "x".repeat(10_000), page: "x".repeat(500) });
+    expect(atCap.message).toHaveLength(10_000);
+    expect(atCap.page).toHaveLength(500);
+  });
+
+  test("submitFeedback refuses over-long messages instead of inserting", async () => {
+    const v1 = recordVersion({ slug: "caps", commitSha: SHA_A, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v1, okDeps());
+    expect(() => submitFeedback({ slug: "caps", message: "x".repeat(10_001) })).toThrow(/exceeds 10000/);
+    expect(listFeedback({ slug: "caps" })).toHaveLength(0);
+  });
+});
+
 describe("feedback status machine", () => {
   test("walks pending→analyzing→accepted→implementing→completed", async () => {
     const v1 = recordVersion({ slug: "flow", commitSha: SHA_A, result: { ok: true, checks: [], buildLog: "" } });

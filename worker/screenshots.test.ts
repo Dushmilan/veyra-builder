@@ -7,6 +7,7 @@ import { recordVersion } from "./validate";
 import { publishVersion, type PublishDeps } from "./publish";
 import { submitFeedback } from "../lib/feedback";
 import { captureScreenshot, resolvePreviewUrl } from "./screenshots";
+import { route } from "./proxy";
 
 // Isolated sqlite root so the task-8 suite never touches the developer
 // checkout's data/ dir (same pattern as tasks 3-6).
@@ -109,16 +110,49 @@ describe("captureScreenshot", () => {
     expect(rows[0].path).toBe(path);
   });
 
-  test("resolves the live preview URL and falls back to the default viewport", async () => {
+  test("resolves the pinned version's URL and falls back to the default viewport", async () => {
     const v1 = recordVersion({ slug: "live", commitSha: SHA_A, result: { ok: true, checks: [], buildLog: "" } });
     await publishVersion(v1, okDeps());
     const f = submitFeedback({ slug: "live", page: "/dashboard", message: "chart" });
-    const url = resolvePreviewUrl(f.id);
-    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/dashboard$/);
+    const pinned = getDb().prepare("SELECT web_port FROM preview_versions WHERE id = ?").get(v1) as {
+      web_port: number;
+    };
+    // Single published version: pinned ports and the live route agree.
+    expect(resolvePreviewUrl(f.id)).toBe(`http://127.0.0.1:${pinned.web_port}/dashboard`);
     const calls: { urls?: string[]; viewports?: unknown[]; storageStates?: unknown[] } = { urls: [], viewports: [] };
     await captureScreenshot(f.id, { browserFactory: fakeBrowserFactory(calls) });
-    expect(calls.urls).toEqual([url]);
+    expect(calls.urls).toEqual([`http://127.0.0.1:${pinned.web_port}/dashboard`]);
     expect(calls.viewports).toEqual([{ width: 1280, height: 800 }]);
+  });
+
+  test("capture after a new publish still targets the pinned version's port", async () => {
+    // One deps instance: the stub scans upward like the real findVersionPorts,
+    // so the two publishes bind distinct ports.
+    const deps = okDeps();
+    const v3 = recordVersion({ slug: "pinned-shot", commitSha: SHA_A, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v3, deps);
+    const f = submitFeedback({ slug: "pinned-shot", page: "/dashboard", message: "pin me" });
+    const v4 = recordVersion({ slug: "pinned-shot", commitSha: "c".repeat(40), result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v4, deps);
+    const pins = (id: number) =>
+      getDb().prepare("SELECT web_port FROM preview_versions WHERE id = ?").get(id) as { web_port: number };
+    // The two publishes bound distinct ports; the live route now serves v4.
+    expect(pins(v3).web_port).not.toBe(pins(v4).web_port);
+    expect(resolvePreviewUrl(f.id)).toBe(`http://127.0.0.1:${pins(v3).web_port}/dashboard`);
+    const calls: { urls?: string[]; viewports?: unknown[]; storageStates?: unknown[] } = { urls: [], viewports: [] };
+    await captureScreenshot(f.id, { browserFactory: fakeBrowserFactory(calls) });
+    expect(calls.urls).toEqual([`http://127.0.0.1:${pins(v3).web_port}/dashboard`]);
+  });
+
+  test("falls back to the live route when the pinned version has no persisted ports", async () => {
+    const v1 = recordVersion({ slug: "legacy", commitSha: SHA_A, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v1, okDeps());
+    const f = submitFeedback({ slug: "legacy", page: "/legacy", message: "old row" });
+    // Simulate a pre-migration row: ports never persisted at flip time.
+    getDb().prepare("UPDATE preview_versions SET api_port = NULL, web_port = NULL WHERE id = ?").run(v1);
+    const live = route("org-legacy.localhost");
+    expect(live).not.toBeNull();
+    expect(resolvePreviewUrl(f.id)).toBe(`http://127.0.0.1:${live!.webPort}/legacy`);
   });
 
   test("throws for unknown feedback without touching the browser", async () => {

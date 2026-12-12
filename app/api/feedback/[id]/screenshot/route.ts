@@ -11,6 +11,9 @@ type RouteContext = {
 };
 
 export async function GET(_req: Request, ctx: RouteContext): Promise<Response> {
+  // Trust boundary: same localhost single-operator assumption as
+  // app/api/feedback/route.ts — loopback reachability is the check. If this
+  // server ever binds beyond loopback, authenticate first.
   const { id } = await ctx.params;
   if (!/^\d+$/.test(id)) {
     return Response.json({ error: `invalid feedback id ${JSON.stringify(id)}` }, { status: 400 });

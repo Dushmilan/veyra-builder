@@ -105,6 +105,17 @@ describe("POST /api/feedback", () => {
     expect((await POST(post({ message: "no slug" }))).status).toBe(400);
     expect((await POST(post({ slug: "ghost", message: "boo" }))).status).toBe(404);
   });
+
+  test("rejects over-long fields with 400 and accepts exact-cap input", async () => {
+    const v1 = recordVersion({ slug: "caps", commitSha: SHA_A, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v1, okDeps());
+    expect((await POST(post({ slug: "caps", message: "x".repeat(10_001) }))).status).toBe(400);
+    expect((await POST(post({ slug: "caps", message: "ok", page: "x".repeat(501) }))).status).toBe(400);
+    expect((await POST(post({ slug: "caps", message: "ok", target: "x".repeat(501) }))).status).toBe(400);
+    expect((await POST(post({ slug: "caps", message: "ok", category: "x".repeat(501) }))).status).toBe(400);
+    const atCap = await POST(post({ slug: "caps", message: "x".repeat(10_000) }));
+    expect(atCap.status).toBe(201);
+  });
 });
 
 describe("GET /api/feedback", () => {

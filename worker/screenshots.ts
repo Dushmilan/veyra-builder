@@ -15,8 +15,11 @@ import { route } from "./proxy";
  *   sees what a signed-in reviewer saw.
  * - Matching viewport: the feedback's own `viewport_json` wins; only items
  *   without one fall back to 1280x800.
- * - The URL defaults to the feedback's page on the CURRENT live preview
- *   (port resolved from the routing table), so re-shots track publishes.
+ * - The URL defaults to the feedback's page on the PINNED version's proc
+ *   (ports persisted per version at flip time), so the shot shows what the
+ *   reporter saw even after later publishes flipped the live route
+ *   elsewhere. Falls back to the live route only when the pinned version's
+ *   ports are unavailable (pre-migration rows, stopped procs).
  */
 
 export const DEFAULT_VIEWPORT: FeedbackViewport = { width: 1280, height: 800 };
@@ -49,7 +52,7 @@ async function defaultBrowserFactory(): Promise<ScreenshotBrowser> {
 }
 
 export interface CaptureScreenshotOptions {
-  /** Override the URL (default: the feedback page on the live preview). */
+  /** Override the URL (default: the feedback page on the pinned version's proc). */
   url?: string;
   /** Override the viewport (default: the feedback's own viewport_json). */
   viewport?: FeedbackViewport;
@@ -75,24 +78,31 @@ function parseViewport(raw: string | null): FeedbackViewport | null {
 }
 
 /**
- * Absolute preview URL for a feedback item's page: the live route's web
- * port plus the stored page path. Throws when the org has no live route —
- * callers surface this instead of shooting a stale port.
+ * Absolute preview URL for a feedback item's page. The inbox labels the
+ * PINNED submit-time version, so the capture targets that version's
+ * persisted web port — never the live route, which may already serve a
+ * newer version. Falls back to the live route only when the pinned
+ * version's ports are unavailable (pre-migration rows, stopped procs);
+ * throws when neither resolves instead of shooting a stale port.
  */
 export function resolvePreviewUrl(feedbackId: number): string {
   const fb = getFeedback(feedbackId);
   if (!fb) throw new Error(`unknown feedback id ${feedbackId}`);
   const db = getDb();
+  const version = db
+    .prepare("SELECT environment_id, web_port FROM preview_versions WHERE id = ?")
+    .get(fb.preview_version_id) as { environment_id: number; web_port: number | null } | undefined;
+  if (!version) throw new Error(`unknown preview version ${fb.preview_version_id}`);
+  const page = fb.page.startsWith("/") ? fb.page : `/${fb.page}`;
+  if (version.web_port !== null && version.web_port !== undefined) {
+    return `http://127.0.0.1:${version.web_port}${page}`;
+  }
   const env = db
-    .prepare(
-      `SELECT e.host AS host FROM preview_environments e WHERE e.id =
-        (SELECT environment_id FROM preview_versions WHERE id = ?)`
-    )
-    .get(fb.preview_version_id) as { host: string } | undefined;
+    .prepare("SELECT host FROM preview_environments WHERE id = ?")
+    .get(version.environment_id) as { host: string } | undefined;
   if (!env) throw new Error(`unknown preview version ${fb.preview_version_id}`);
   const target = route(env.host);
   if (!target) throw new Error(`no live preview route for host ${JSON.stringify(env.host)}`);
-  const page = fb.page.startsWith("/") ? fb.page : `/${fb.page}`;
   return `http://127.0.0.1:${target.webPort}${page}`;
 }
 

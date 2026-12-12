@@ -41,7 +41,13 @@ export async function POST(req: Request): Promise<Response> {
   if (typeof body.slug !== "string" || body.slug.length === 0) {
     return json({ error: "slug is required" }, 400);
   }
-  const parsed = parseFeedbackBody(body);
+  let parsed;
+  try {
+    parsed = parseFeedbackBody(body);
+  } catch (err) {
+    // parseFeedbackBody only rejects client-controlled input (length caps).
+    return json({ error: (err as Error).message }, 400);
+  }
   if (parsed.message.trim().length === 0) {
     return json({ error: "feedback message must not be empty" }, 400);
   }
@@ -68,6 +74,10 @@ export async function POST(req: Request): Promise<Response> {
 }
 
 export async function GET(req: Request): Promise<Response> {
+  // Trust boundary: the Builder is a strictly localhost, single-operator
+  // console (multi-user auth is an explicit non-goal of the approved
+  // design), so loopback reachability IS the authorization check for this
+  // read. If this server ever binds beyond loopback, authenticate first.
   const url = new URL(req.url);
   const slug = url.searchParams.get("slug") ?? undefined;
   const statusParam = url.searchParams.get("status") ?? undefined;
@@ -82,6 +92,10 @@ export async function GET(req: Request): Promise<Response> {
 }
 
 export async function PATCH(req: Request): Promise<Response> {
+  // Trust boundary: the Builder is a strictly localhost, single-operator
+  // console (multi-user auth is an explicit non-goal of the approved
+  // design), so loopback reachability IS the authorization check for this
+  // mutation. If this server ever binds beyond loopback, authenticate first.
   let raw: unknown;
   try {
     raw = await req.json();

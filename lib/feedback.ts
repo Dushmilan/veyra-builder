@@ -83,6 +83,25 @@ export interface SubmitFeedbackInput {
   category?: string | null;
 }
 
+/**
+ * Max stored lengths for free-text feedback fields. The table has no
+ * CHECK constraints, so parsing is the enforcement point: anything over
+ * the cap throws and the HTTP layer answers 400.
+ */
+export const FEEDBACK_LIMITS = {
+  message: 10_000,
+  page: 500,
+  target: 500,
+  category: 500,
+} as const;
+
+function checkLength(field: "message" | "page" | "target" | "category", value: string | null): void {
+  const limit = FEEDBACK_LIMITS[field];
+  if (value !== null && value.length > limit) {
+    throw new Error(`feedback ${field} exceeds ${limit} characters`);
+  }
+}
+
 function toJsonString(value: BBox | FeedbackViewport | string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   return typeof value === "string" ? value : JSON.stringify(value);
@@ -113,6 +132,9 @@ function pageFromUrl(pageUrl: unknown): string | null {
  * (`{page, target, bbox, viewport, message, category}`). `user_agent` is
  * accepted and dropped (no column); any `organization_id` /
  * `preview_version_id` fields are ignored — stamping is server-side only.
+ *
+ * Free-text lengths are capped (message ≤ 10000, page/target/category ≤
+ * 500); over-long input throws and the HTTP layer answers 400.
  */
 export function parseFeedbackBody(raw: unknown): ParsedFeedbackBody {
   const body = (raw ?? {}) as Record<string, unknown>;
@@ -121,13 +143,19 @@ export function parseFeedbackBody(raw: unknown): ParsedFeedbackBody {
     (typeof body.page === "string" && body.page.length > 0 ? body.page : null) ??
     pageFromUrl(body.page_url) ??
     "/";
+  const target = typeof body.target === "string" ? body.target : null;
+  const category = typeof body.category === "string" ? body.category : null;
+  checkLength("message", message);
+  checkLength("page", page);
+  checkLength("target", target);
+  checkLength("category", category);
   return {
     page,
-    target: typeof body.target === "string" ? body.target : null,
+    target,
     bboxJson: toJsonString(body.bbox as BBox | string | null | undefined),
     viewportJson: toJsonString(body.viewport as FeedbackViewport | string | null | undefined),
     message,
-    category: typeof body.category === "string" ? body.category : null,
+    category,
   };
 }
 

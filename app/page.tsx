@@ -1,6 +1,6 @@
 export default function Home() {
   return (
-    <main style={{ fontFamily: "system-ui", padding: 32 }}>
+    <main className="vb-body">
       <h1>Veyra Builder</h1>
       <p>Operator console. Organizations, versions, feedback, releases.</p>
       <nav>

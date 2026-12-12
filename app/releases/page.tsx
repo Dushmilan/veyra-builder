@@ -123,7 +123,7 @@ export default async function ReleasesPage({
   const active = releases.find((r) => r.status === "active") ?? null;
 
   return (
-    <main style={{ fontFamily: "system-ui", padding: 32, maxWidth: 1100 }}>
+    <main className="vb-body">
       <h1>Releases</h1>
       <p style={{ color: "#555" }}>
         {slug ? (

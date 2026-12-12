@@ -22,7 +22,7 @@ export default async function VersionsPage({
   runMigrations();
   const entries = listVersions(slug);
   return (
-    <main style={{ fontFamily: "system-ui", padding: 32, maxWidth: 1100 }}>
+    <main className="vb-body">
       <h1>Versions</h1>
       <p style={{ color: "#555" }}>
         {entries.length} version{entries.length === 1 ? "" : "s"}

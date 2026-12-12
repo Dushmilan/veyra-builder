@@ -55,7 +55,7 @@ export default async function FeedbackPage({
   const { slug, status } = await searchParams;
   const items = loadInbox(slug, status);
   return (
-    <main style={{ fontFamily: "system-ui", padding: 32, maxWidth: 960 }}>
+    <main className="vb-body">
       <h1>Feedback inbox</h1>
       <p style={{ color: "#555" }}>
         {items.length} item{items.length === 1 ? "" : "s"}

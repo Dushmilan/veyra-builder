@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
 import { dataDir, worktreePathFor } from "../lib/git";
 import { allocatePorts } from "../lib/ports";
@@ -142,6 +142,18 @@ export function buildEnvExtra(): NodeJS.ProcessEnv {
   return env as NodeJS.ProcessEnv;
 }
 
+/**
+ * PATH with the worktree's own toolchain first. The Builder's PATH can
+ * resolve a *different* Next.js (its own node_modules) than the one
+ * pinned by the code under build — a version skew that breaks the build
+ * in ways the pinned version never would. Binaries absent from the
+ * checkout fall through to the inherited PATH as before.
+ */
+export function toolchainPath(worktree: string, basePath: string | undefined): string {
+  const ownBin = join(worktree, "frontend", "node_modules", ".bin");
+  return `${ownBin}${delimiter}${basePath ?? ""}`;
+}
+
 export interface BuildReleaseOptions {
   /** API port baked into the web build as API_URL (per-version, not shared). */
   apiPort?: number;
@@ -167,10 +179,12 @@ export async function buildRelease(
   run(["go", "build", "-o", join(releaseDir, "api"), "./cmd/api"], join(worktree, "backend"), {
     ...safeBaseEnv(),
     ...buildEnvExtra(),
+    PATH: toolchainPath(worktree, safeBaseEnv().PATH),
   });
   run(["next", "build"], join(worktree, "frontend"), {
     ...safeBaseEnv(),
     ...buildEnvExtra(),
+    PATH: toolchainPath(worktree, safeBaseEnv().PATH),
     NEXT_PUBLIC_VEYRA_PREVIEW: "1",
     API_URL: `http://127.0.0.1:${apiPort}`,
   });
@@ -220,9 +234,12 @@ export type SpawnPreviewFn = (
 
 /** Runtime env for the preview procs: allowlisted base + app-role creds only, never owner. */
 export function previewEnvFor(slug: string, apiPort: number, webPort: number): NodeJS.ProcessEnv {
+  const base = safeBaseEnv();
   return {
-    ...safeBaseEnv(),
+    ...base,
     ...buildEnvExtra(),
+    // `next start` must be the checkout's pinned Next, not the Builder's.
+    PATH: toolchainPath(worktreePathFor(slug), base.PATH),
     DATABASE_URL: appDatabaseUrl(dbNameFor(slug)),
     VEYRA_ENV_PREFIX: envPrefixFor(slug),
     REDIS_URL: redisUrl(),

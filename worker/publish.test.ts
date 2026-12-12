@@ -25,6 +25,7 @@ import {
   route,
   targetForRoute,
 } from "./proxy";
+import { worktreePathFor } from "../lib/git";
 
 // Isolated sqlite root so the task-6 suite never touches the developer
 // checkout's data/ dir (same pattern as tasks 3-5).
@@ -345,6 +346,9 @@ describe("preview env hygiene", () => {
     expect(buildHomeDir().startsWith(process.env.BUILDER_DATA_DIR as string)).toBe(true);
     expect(env.HOME).not.toBe(process.env.HOME);
     expect(env.NODE_ENV).toBe("production");
+    // Checkout toolchain first: `next start` must resolve the org's pinned
+    // Next, never the Builder's own.
+    expect(env.PATH?.startsWith(join(worktreePathFor("acme"), "frontend", "node_modules", ".bin"))).toBe(true);
     expect(env.GOCACHE).toBeTruthy();
     expect(env.GOMODCACHE).toBeTruthy();
     expect(buildEnvExtra().HOME).toBe(buildHomeDir());

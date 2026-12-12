@@ -75,9 +75,19 @@ function routeFromDb(host: string): RouteTarget | null {
     .get(host) as { envId: number; slug: string } | undefined;
   if (!env) return null;
   const active = db
-    .prepare("SELECT id FROM preview_versions WHERE environment_id = ? AND is_active = 1")
-    .get(env.envId) as { id: number } | undefined;
+    .prepare(
+      `SELECT id, api_port AS apiPort, web_port AS webPort
+       FROM preview_versions WHERE environment_id = ? AND is_active = 1`
+    )
+    .get(env.envId) as { id: number; apiPort: number | null; webPort: number | null } | undefined;
   if (!active) return null;
+  if (active.apiPort != null && active.webPort != null) {
+    // Ports persisted at flip time: exact even after a Builder restart.
+    return { host, orgSlug: env.slug, version: active.id, apiPort: active.apiPort, webPort: active.webPort };
+  }
+  // Pre-port-persistence rows only: best-effort fallback to the org base
+  // pair (may be stale when versions scanned upward — publish a new
+  // version to record exact ports).
   const ports = db
     .prepare("SELECT api_port AS apiPort, web_port AS webPort FROM org_ports WHERE slug = ? AND kind = 'preview'")
     .get(env.slug) as { apiPort: number; webPort: number } | undefined;
@@ -87,8 +97,8 @@ function routeFromDb(host: string): RouteTarget | null {
 
 /**
  * Resolve an incoming Host header to its live preview target. Prefers the
- * in-memory route flipped by publishVersion (holds the per-version ports
- * the new procs actually bound); falls back to the SQLite rows so a fresh
+ * in-memory route flipped by publishVersion; falls back to the SQLite
+ * rows (active version with its persisted flip-time ports) so a fresh
  * boot still routes before any publish in this process.
  */
 export function route(hostHeader: string): RouteTarget | null {

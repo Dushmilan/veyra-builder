@@ -74,6 +74,37 @@ function defaultRunCmd(cmd: string[], cwd: string, env: NodeJS.ProcessEnv): void
   execFileSync(cmd[0], cmd.slice(1), { cwd, env, stdio: "ignore", timeout: 15 * 60_000 });
 }
 
+/**
+ * Env keys safe to inherit into preview build/proc environments (the
+ * worker/agent.ts allowlist precedent). Everything else in the Builder's
+ * process.env — owner PG creds (BUILDER_PG*), a Builder DATABASE_URL,
+ * MinIO/AWS secrets — is dropped; preview-specific values are set
+ * explicitly by the caller. PATH stays so `go`/`next` resolve.
+ */
+const PREVIEW_SAFE_ENV_KEYS = new Set([
+  "PATH",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LANGUAGE",
+  "TZ",
+  "TERM",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "NODE_ENV",
+]);
+
+/** Minimal inherited env for preview builds and procs: allowlist only. */
+export function safeBaseEnv(): NodeJS.ProcessEnv {
+  const env: Record<string, string> = {};
+  for (const key of PREVIEW_SAFE_ENV_KEYS) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env as NodeJS.ProcessEnv;
+}
+
 export interface BuildReleaseOptions {
   /** API port baked into the web build as API_URL (per-version, not shared). */
   apiPort?: number;
@@ -97,10 +128,10 @@ export async function buildRelease(
   const releaseDir = releaseDirFor(versionId);
   mkdirSync(releaseDir, { recursive: true });
   run(["go", "build", "-o", join(releaseDir, "api"), "./cmd/api"], join(worktree, "backend"), {
-    ...process.env,
+    ...safeBaseEnv(),
   });
   run(["next", "build"], join(worktree, "frontend"), {
-    ...process.env,
+    ...safeBaseEnv(),
     NEXT_PUBLIC_VEYRA_PREVIEW: "1",
     API_URL: `http://127.0.0.1:${apiPort}`,
   });
@@ -115,8 +146,8 @@ export interface VersionPorts {
 /**
  * Next free port pair at/above the org's allocated base. The old version
  * still occupies its ports until after the flip, so every publish scans
- * upward — the DB fallback in route() reads the org_ports base row while
- * the in-memory route carries the exact per-version ports.
+ * upward — the exact bound pair is persisted on the version row at flip
+ * time (see flipActiveVersion) so route() survives a Builder restart.
  */
 export async function findVersionPorts(
   slug: string,
@@ -148,10 +179,10 @@ export type SpawnPreviewFn = (
   opts: SpawnPreviewOpts
 ) => Promise<Stoppable> | Stoppable;
 
-/** Runtime env for the preview procs (app-role creds only, never owner). */
+/** Runtime env for the preview procs: allowlisted base + app-role creds only, never owner. */
 export function previewEnvFor(slug: string, apiPort: number, webPort: number): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    ...safeBaseEnv(),
     DATABASE_URL: appDatabaseUrl(dbNameFor(slug)),
     VEYRA_ENV_PREFIX: envPrefixFor(slug),
     REDIS_URL: redisUrl(),
@@ -196,19 +227,37 @@ export interface PublishResult {
 /** Live procs keyed by version id; publish stops the previous entry post-flip. */
 const running = new Map<number, { api: Stoppable; web: Stoppable }>();
 
+/**
+ * Per-environment in-process publish locks. Two overlapping publishes for
+ * the same env would both pass readyz and flip — last-flip-wins with
+ * orphaned or wrongly-stopped procs — so the second waits for the first
+ * instead of racing it. Keyed by environment: different orgs still
+ * publish concurrently.
+ */
+const publishLocks = new Map<number, Promise<void>>();
+
 export function __resetPublishForTests(): void {
   running.clear();
+  publishLocks.clear();
 }
 
-/** Flip `is_active` to `versionId` inside one transaction (one active/env). */
-function flipActiveVersion(ctx: VersionContext): { previous: number | null } {
+/**
+ * Flip `is_active` to `versionId` inside one transaction (one active/env)
+ * and persist the actually bound ports on the version row, so the
+ * route() DB fallback resolves exact ports after a Builder restart.
+ * Callers must hold the env's publish lock: `prev` is read outside the
+ * transaction, which is only safe when same-env publishes serialize.
+ */
+function flipActiveVersion(ctx: VersionContext, ports: VersionPorts): { previous: number | null } {
   const db = getDb();
   const prev = db
     .prepare("SELECT id FROM preview_versions WHERE environment_id = ? AND is_active = 1")
     .get(ctx.envId) as { id: number } | undefined;
   const tx = db.transaction(() => {
     db.prepare("UPDATE preview_versions SET is_active = 0 WHERE environment_id = ?").run(ctx.envId);
-    const res = db.prepare("UPDATE preview_versions SET is_active = 1 WHERE id = ?").run(ctx.versionId);
+    const res = db
+      .prepare("UPDATE preview_versions SET is_active = 1, api_port = ?, web_port = ? WHERE id = ?")
+      .run(ports.apiPort, ports.webPort, ctx.versionId);
     if (res.changes !== 1) throw new Error(`cannot activate preview version ${ctx.versionId}`);
   });
   tx();
@@ -220,6 +269,11 @@ function flipActiveVersion(ctx: VersionContext): { previous: number | null } {
  * ports → readyz → flip route → stop old procs. Failed builds, failed
  * starts, and failed readyz all throw with the previous version still
  * serving (new procs are torn down, the route is untouched).
+ *
+ * Same-env publishes serialize on a per-environment lock: an overlapping
+ * second publish waits for the first to finish (flip or throw) instead
+ * of racing it, so procs are never orphaned or stopped out from under
+ * the live route.
  */
 export async function publishVersion(
   versionId: number,
@@ -227,6 +281,31 @@ export async function publishVersion(
 ): Promise<PublishResult> {
   runMigrations();
   const ctx = getVersionContext(versionId);
+  const prior = publishLocks.get(ctx.envId) ?? Promise.resolve();
+  let releaseLock!: () => void;
+  const current = new Promise<void>((resolve) => {
+    releaseLock = resolve;
+  });
+  // The tail resolves only after this publish releases the lock, so the
+  // next waiter chains behind us. Tails never reject (release is
+  // unconditional in `finally`), so waiters cannot inherit a failure.
+  const tail = prior.then(() => current);
+  publishLocks.set(ctx.envId, tail);
+  try {
+    await prior;
+    return await runPublish(ctx, versionId, deps);
+  } finally {
+    releaseLock();
+    if (publishLocks.get(ctx.envId) === tail) publishLocks.delete(ctx.envId);
+  }
+}
+
+/** Publish body: runs under the caller's per-environment lock. */
+async function runPublish(
+  ctx: VersionContext,
+  versionId: number,
+  deps: PublishDeps
+): Promise<PublishResult> {
   const worktree = (deps.worktreeFor ?? worktreePathFor)(ctx.slug);
   const ports = await (deps.findPorts ?? findVersionPorts)(ctx.slug);
 
@@ -255,7 +334,7 @@ export async function publishVersion(
     throw err;
   }
 
-  const { previous } = flipActiveVersion(ctx);
+  const { previous } = flipActiveVersion(ctx, ports);
   updateRoute({
     host: ctx.host,
     orgSlug: ctx.slug,

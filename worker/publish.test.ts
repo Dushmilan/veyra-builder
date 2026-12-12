@@ -1,10 +1,17 @@
-import { describe, expect, test, beforeAll, beforeEach } from "vitest";
+import { describe, expect, test, beforeAll, beforeEach, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
+import { appDatabaseUrl, dbNameFor } from "../lib/provision";
 import { recordVersion } from "./validate";
-import { publishVersion, __resetPublishForTests, type PublishDeps } from "./publish";
+import {
+  buildRelease,
+  previewEnvFor,
+  publishVersion,
+  __resetPublishForTests,
+  type PublishDeps,
+} from "./publish";
 import {
   forwardedHost,
   forwardRequest,
@@ -135,6 +142,84 @@ describe("atomic publish", () => {
     // Both the new api + web procs are torn down after the failed flip.
     expect(stopped).toBe(2);
   });
+
+  test("concurrent publishes on one env serialize without orphaning procs", async () => {
+    const v1 = seedVersion("acme", SHA_A);
+    const v2 = seedVersion("acme", SHA_B);
+    let releaseV1!: () => void;
+    const v1Gate = new Promise<void>((resolve) => {
+      releaseV1 = resolve;
+    });
+    const events: string[] = [];
+    let v1Stops = 0;
+    let v2Stops = 0;
+    const p1 = publishVersion(
+      v1,
+      okDeps({
+        buildRelease: async (_worktree, versionId) => {
+          events.push(`build-${versionId}`);
+          return `rel-${versionId}`;
+        },
+        spawnPreview: async () => ({
+          stop: async () => {
+            v1Stops += 1;
+          },
+        }),
+        waitReady: async () => {
+          events.push("ready-v1");
+          await v1Gate;
+        },
+      })
+    );
+    // Wait until v1 is parked in readyz, then start the overlapping publish.
+    await vi.waitFor(() => expect(events).toContain("ready-v1"));
+    const p2 = publishVersion(
+      v2,
+      okDeps({
+        buildRelease: async (_worktree, versionId) => {
+          events.push(`build-${versionId}`);
+          return `rel-${versionId}`;
+        },
+        spawnPreview: async () => ({
+          stop: async () => {
+            v2Stops += 1;
+          },
+        }),
+        waitReady: async () => {
+          events.push("ready-v2");
+        },
+      })
+    );
+    // v2 must wait for v1's publish to finish: nothing built yet.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(events).not.toContain(`build-${v2}`);
+    releaseV1();
+    await Promise.all([p1, p2]);
+    expect(route("org-acme.localhost")?.version).toBe(v2);
+    // Previous version's procs reaped post-flip; live version's untouched.
+    expect(v1Stops).toBe(2);
+    expect(v2Stops).toBe(0);
+  });
+
+  test("db fallback resolves persisted per-version ports after a restart", async () => {
+    const v1 = seedVersion("acme", SHA_A);
+    const res = await publishVersion(
+      v1,
+      okDeps({ findPorts: async () => ({ apiPort: 4511, webPort: 4521 }) })
+    );
+    expect(res.apiPort).toBe(4511);
+    // Simulate a Builder restart: the in-memory route table is empty.
+    resetRoutesForTests();
+    const target = route("org-acme.localhost");
+    expect(target?.version).toBe(v1);
+    expect(target?.apiPort).toBe(4511);
+    expect(target?.webPort).toBe(4521);
+    const row = getDb()
+      .prepare("SELECT api_port, web_port FROM preview_versions WHERE id = ?")
+      .get(v1) as { api_port: number; web_port: number };
+    expect(row.api_port).toBe(4511);
+    expect(row.web_port).toBe(4521);
+  });
 });
 
 describe("proxy routing", () => {
@@ -205,6 +290,55 @@ describe("proxy routing", () => {
     expect(page.upstreamUrl).toBe(`http://127.0.0.1:${page.target!.webPort}/pricing`);
   });
 
+describe("preview env hygiene", () => {
+  test("owner secrets in Builder env never reach preview procs or builds", async () => {
+    const secrets: Record<string, string> = {
+      BUILDER_PGPASSWORD: "owner-pg-secret",
+      BUILDER_PGUSER: "owner-user",
+      DATABASE_URL: "postgres://owner:secret@localhost:5440/owner",
+      AWS_SECRET_ACCESS_KEY: "aws-owner-secret",
+      MINIO_SECRET_KEY: "minio-owner-secret",
+    };
+    const saved = new Map<string, string | undefined>();
+    for (const [key, value] of Object.entries(secrets)) {
+      saved.set(key, process.env[key]);
+      process.env[key] = value;
+    }
+    try {
+      const env = previewEnvFor("acme", 4312, 5312);
+      expect(env.DATABASE_URL).toBe(appDatabaseUrl(dbNameFor("acme")));
+      expect(env.BUILDER_PGPASSWORD).toBeUndefined();
+      expect(env.BUILDER_PGUSER).toBeUndefined();
+      expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+      expect(env.MINIO_SECRET_KEY).toBeUndefined();
+      // The toolchain env passed to `go build` / `next build` is clean too.
+      const v1 = seedVersion("acme", SHA_A);
+      const seen: NodeJS.ProcessEnv[] = [];
+      await buildRelease(join(tmpdir(), "wt-acme"), v1, {
+        runCmd: (_cmd, _cwd, e) => {
+          seen.push(e);
+        },
+      });
+      expect(seen).toHaveLength(2);
+      for (const e of seen) {
+        expect(e.BUILDER_PGPASSWORD).toBeUndefined();
+        expect(e.BUILDER_PGUSER).toBeUndefined();
+        expect(e.DATABASE_URL).toBeUndefined();
+        expect(e.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+        expect(e.MINIO_SECRET_KEY).toBeUndefined();
+      }
+      expect(seen[1].API_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      expect(seen[1].NEXT_PUBLIC_VEYRA_PREVIEW).toBe("1");
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+});
+
+describe("proxy streaming", () => {
   test("SSE responses stream through without buffering", async () => {
     let releaseGate!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -252,4 +386,5 @@ describe("proxy routing", () => {
     expect(rest).toBe("data: 2\n\n");
     expect(pulls).toBeGreaterThanOrEqual(1);
   });
+});
 });

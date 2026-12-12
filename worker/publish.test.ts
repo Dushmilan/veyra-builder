@@ -5,7 +5,7 @@ import { existsSync, lstatSync, mkdirSync, rmSync, statSync, writeFileSync } fro
 import { closeDb, getDb, runMigrations } from "../lib/db";
 import { lockfileHash, sharedDepsDirFor } from "../lib/deps";
 import { appDatabaseUrl, dbNameFor } from "../lib/provision";
-import { recordVersion } from "./validate";
+import { checkMigrations, recordVersion } from "./validate";
 import {
   buildEnvExtra,
   buildHomeDir,
@@ -224,6 +224,60 @@ describe("atomic publish", () => {
       .get(v1) as { api_port: number; web_port: number };
     expect(row.api_port).toBe(4511);
     expect(row.web_port).toBe(4521);
+  });
+});
+
+describe("destructive-override publish gate", () => {
+  const SHA_C = "c".repeat(40);
+  const SHA_D = "d".repeat(40);
+
+  function seedOverrideVersion(slug: string, sha: string, reason: string): number {
+    const check = checkMigrations([
+      {
+        path: "backend/migrations/0009_rebuild.sql",
+        sql: `-- veyra-allow-destructive: ${reason}\nDROP TABLE legacy;\n`,
+      },
+    ]);
+    expect(check.ok).toBe(true);
+    return recordVersion({
+      slug,
+      commitSha: sha,
+      result: { ok: true, checks: [check], buildLog: check.output },
+    });
+  }
+
+  test("override-blocks-autopublish: override version refused without opt-in", async () => {
+    const v = seedOverrideVersion("ovr-block", SHA_C, "tenant split rebuild");
+    let built = 0;
+    await expect(
+      publishVersion(
+        v,
+        okDeps({
+          buildRelease: async () => {
+            built += 1;
+            return "x";
+          },
+        })
+      )
+    ).rejects.toThrow(/tenant split rebuild/);
+    await expect(
+      publishVersion(v, okDeps())
+    ).rejects.toThrow(/human must review/);
+    // Refusal happens before any build work.
+    expect(built).toBe(0);
+  });
+
+  test("override-publishes-with-opt-in: explicit flag publishes", async () => {
+    const v = seedOverrideVersion("ovr-optin", SHA_D, "tenant split rebuild");
+    const res = await publishVersion(v, okDeps({ allowDestructiveOverride: true }));
+    expect(res.apiPort).toBeGreaterThan(0);
+    expect(route("org-ovr-optin.localhost")?.version).toBe(v);
+  });
+
+  test("plain versions publish without the opt-in", async () => {
+    const v = seedVersion("ovr-plain", SHA_C);
+    const res = await publishVersion(v, okDeps());
+    expect(res.apiPort).toBeGreaterThan(0);
   });
 });
 

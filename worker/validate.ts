@@ -25,6 +25,14 @@ export interface CheckResult {
   name: string;
   ok: boolean;
   output: string;
+  /**
+   * Set by the migration-safety gate when it passed via an explicit
+   * `-- veyra-allow-destructive: <reason>` override. Machine-readable
+   * enforcement hook: publish refuses auto-publish while this is set
+   * (audit-echo in output alone is not enforcement). Survives the
+   * validation_result JSON round-trip through recordVersion.
+   */
+  destructiveOverride?: string;
 }
 
 export interface ValidationResult {
@@ -176,6 +184,7 @@ export function checkMigrations(files: NewMigrationFile[]): CheckResult {
   }
   const notes: string[] = [];
   let ok = true;
+  let override: string | null = null;
   for (const f of files) {
     const res = checkMigrationSafety(f.sql, f.path);
     if (!res.ok) {
@@ -183,12 +192,46 @@ export function checkMigrations(files: NewMigrationFile[]): CheckResult {
       for (const v of res.violations) notes.push(`- [${v.rule}] ${v.message}`);
     } else if (res.overrideReason !== null) {
       // Auditable pass: the override and its reason stay in the log.
+      // The machine-readable flag below is what publish enforces on.
+      override = res.overrideReason;
       notes.push(`- ${f.path}: PASS with explicit override (${res.overrideReason})`);
+      notes.push(
+        `requires-human-approval: destructive-override (${res.overrideReason})`
+      );
     } else {
       notes.push(`- ${f.path}: additive-only PASS`);
     }
   }
-  return { name: "migration-safety", ok, output: notes.join("\n") };
+  const check: CheckResult = { name: "migration-safety", ok, output: notes.join("\n") };
+  // Last override wins for the message; any override blocks auto-publish.
+  if (ok && override !== null) check.destructiveOverride = override;
+  return check;
+}
+
+/**
+ * Machine-readable destructive-override flag from a recorded validation
+ * result (the shape recordVersion persists: `{ ok, checks }`). Returns the
+ * override reason when the migration-safety gate passed via explicit
+ * override, else null. Unparseable/legacy rows yield null (they predate
+ * the flag and were gated without it).
+ */
+export function destructiveOverrideOf(
+  validation: { checks?: Pick<CheckResult, "name" | "destructiveOverride">[] } | null | undefined
+): string | null {
+  try {
+    for (const c of validation?.checks ?? []) {
+      if (
+        c?.name === "migration-safety" &&
+        typeof c.destructiveOverride === "string" &&
+        c.destructiveOverride.length > 0
+      ) {
+        return c.destructiveOverride;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 /** Absolute path of the Builder-owned clean checkout for one SHA. */

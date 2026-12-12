@@ -22,6 +22,7 @@ import {
 } from "../lib/process";
 import { appDatabaseUrl, dbNameFor, envPrefixFor, redisUrl } from "../lib/provision";
 import { updateRoute } from "./proxy";
+import { destructiveOverrideOf } from "./validate";
 
 /**
  * Task 6 atomic preview publish.
@@ -372,6 +373,13 @@ export interface PublishDeps {
   findPorts?: (slug: string) => Promise<VersionPorts>;
   spawnPreview?: SpawnPreviewFn;
   waitReady?: (url: string) => Promise<void>;
+  /**
+   * Human opt-in for versions whose validation passed via an explicit
+   * destructive-migration override. Default false: auto-publish refuses.
+   * A caller passing true asserts a human reviewed the override reason
+   * recorded on the version's validation_result.
+   */
+  allowDestructiveOverride?: boolean;
 }
 
 export interface PublishResult {
@@ -421,6 +429,40 @@ function flipActiveVersion(ctx: VersionContext, ports: VersionPorts): { previous
 }
 
 /**
+ * Read the recorded validation_result for one version and return the
+ * destructive-override reason when its migration-safety gate passed via
+ * explicit override, else null. Legacy/unparseable rows yield null.
+ */
+export function destructiveOverrideForVersion(versionId: number): string | null {
+  runMigrations();
+  const row = getDb()
+    .prepare("SELECT validation_result FROM preview_versions WHERE id = ?")
+    .get(versionId) as { validation_result?: string | null } | undefined;
+  if (!row?.validation_result) return null;
+  try {
+    return destructiveOverrideOf(JSON.parse(row.validation_result as string) as {
+      checks?: { name: string; destructiveOverride?: string }[];
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refuse auto-publish of override versions: throws naming the recorded
+ * reason and the human step, unless the caller explicitly opted in.
+ */
+export function assertNoPendingDestructiveOverride(versionId: number, allowed: boolean): void {
+  if (allowed) return;
+  const reason = destructiveOverrideForVersion(versionId);
+  if (reason !== null) {
+    throw new Error(
+      `refusing auto-publish of version ${versionId}: validation passed with an explicit destructive-migration override (${reason}) — a human must review the migration and re-run publish with allowDestructiveOverride: true`
+    );
+  }
+}
+
+/**
  * Atomically publish one validated version: build → start on next free
  * ports → readyz → flip route → stop old procs. Failed builds, failed
  * starts, and failed readyz all throw with the previous version still
@@ -430,6 +472,9 @@ function flipActiveVersion(ctx: VersionContext, ports: VersionPorts): { previous
  * second publish waits for the first to finish (flip or throw) instead
  * of racing it, so procs are never orphaned or stopped out from under
  * the live route.
+ *
+ * Versions whose validation passed via an explicit destructive-migration
+ * override are refused here unless deps.allowDestructiveOverride is true.
  */
 export async function publishVersion(
   versionId: number,
@@ -437,6 +482,11 @@ export async function publishVersion(
 ): Promise<PublishResult> {
   runMigrations();
   const ctx = getVersionContext(versionId);
+  // Destructive-override enforcement (Phase 4.2 fix): a version whose
+  // validation passed via an explicit migration override never auto-
+  // publishes. Checked before taking the env lock so a refusal costs
+  // nothing and cannot wedge concurrent publishes.
+  assertNoPendingDestructiveOverride(versionId, deps.allowDestructiveOverride === true);
   const prior = publishLocks.get(ctx.envId) ?? Promise.resolve();
   let releaseLock!: () => void;
   const current = new Promise<void>((resolve) => {
@@ -457,8 +507,7 @@ export async function publishVersion(
 }
 
 /** Publish body: runs under the caller's per-environment lock. */
-async function runPublish(
-  ctx: VersionContext,
+async function runPublish(  ctx: VersionContext,
   versionId: number,
   deps: PublishDeps
 ): Promise<PublishResult> {

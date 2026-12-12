@@ -57,3 +57,27 @@ new migrations, explicit `-- veyra-allow-destructive: <reason>` override);
   recovery already records the log row to review).
 - No sandbox changes: validation gates run via the existing `runCheck` /
   `execFileSync`-in-`cwd` convention, same as before — nothing to bypass.
+
+## Fix round 1/5 — destructive-override enforcement (publish gate)
+Finding: the override marker was audit-echo only; nothing blocked
+auto-publish. Fix threads the override through as data and enforces it:
+
+- `worker/validate.ts`: `CheckResult` gains optional `destructiveOverride`
+  (the reason); `checkMigrations` sets it when the gate passes via override
+  and adds a machine-readable `requires-human-approval:
+  destructive-override (<reason>)` output line. NEW `destructiveOverrideOf`
+  reads the flag back from a recorded `{ ok, checks }` result (null for
+  legacy/unparseable rows, which predate the flag).
+- `worker/publish.ts`: `PublishDeps` gains `allowDestructiveOverride?`
+  (default false). `publishVersion` calls NEW
+  `assertNoPendingDestructiveOverride` (via `destructiveOverrideForVersion`,
+  which reads the version's `validation_result`) before taking the env
+  lock — refusal costs nothing and can't wedge concurrent publishes. Error
+  names the recorded reason and the human step (re-run with opt-in).
+- Tests in `worker/publish.test.ts` (isolated task-6 tmp DB, stubbed deps):
+  override-blocks-autopublish (refuses without opt-in, reason + human step
+  in message, zero builds run), override-publishes-with-opt-in (publishes,
+  route flipped), plain versions unaffected. Existing 15 gate tests green.
+- Verify: `tsc` clean; covering files
+  (publish + validate-gates + validate) 44/44 pass; full `npm test` 28
+  files / 249 tests pass.

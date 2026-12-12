@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 let db: Database.Database | null = null;
 
@@ -15,7 +15,11 @@ export function migrationsDir(): string {
 /** Open (or return the cached) SQLite handle. Enables FK enforcement. */
 export function getDb(): Database.Database {
   if (db) return db;
-  db = new Database(dbPath());
+  const path = dbPath();
+  // better-sqlite3 does not create missing parent dirs, and data/ is
+  // gitignored (never cloned) — ensure it exists for fresh checkouts.
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  db = new Database(path);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   return db;

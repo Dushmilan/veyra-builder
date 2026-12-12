@@ -1,4 +1,4 @@
-import { getDb } from "../lib/db";
+import { getDb, runMigrations } from "../lib/db";
 
 export interface Job {
   id: number;
@@ -7,15 +7,16 @@ export interface Job {
   status: string;
 }
 
-/** Claim the oldest queued job (single worker take). Returns null when idle. */
+/** Claim the oldest queued job atomically (single UPDATE...RETURNING). Returns null when idle. */
 export function claimNextJob(): Job | null {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT id, kind, payload_json, status FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1")
+  const row = getDb()
+    .prepare(
+      `UPDATE jobs SET status = 'running', claimed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = (SELECT id FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1)
+       RETURNING id, kind, payload_json, status`
+    )
     .get() as Job | undefined;
-  if (!row) return null;
-  db.prepare("UPDATE jobs SET status = 'running', claimed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?").run(row.id);
-  return { ...row, status: "running" };
+  return row ?? null;
 }
 
 /** Mark a job terminal. Full dispatch (agent/validate/publish/...) lands in later tasks. */
@@ -23,8 +24,11 @@ export function finishJob(id: number, status: "done" | "failed"): void {
   getDb().prepare("UPDATE jobs SET status = ? WHERE id = ?").run(status, id);
 }
 
-if (require.main === module) {
+// ESM/CJS-safe main guard (works under tsx, ts-node, and plain node
+// regardless of module resolution): run only when this file is the entrypoint.
+if ((process.argv[1] ?? "").replace(/\\/g, "/").endsWith("worker/index.ts")) {
   // Skeleton loop: claim one job per tick, no-op dispatch for now.
+  runMigrations();
   const job = claimNextJob();
   if (!job) {
     console.log("worker: idle, no queued jobs");

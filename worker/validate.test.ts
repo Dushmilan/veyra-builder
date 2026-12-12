@@ -7,6 +7,7 @@ import { closeDb, getDb, runMigrations } from "../lib/db";
 import { mirrorPath } from "../lib/git";
 import {
   ensureValidateWorktree,
+  installFrontendDeps,
   recordVersion,
   validateCommit,
   validateWorktreeDir,
@@ -209,5 +210,12 @@ describe("validation gates", () => {
     // A second inactive version for the same env is allowed (publish activates).
     const id2 = recordVersion({ slug: "acme", commitSha: sha, result: res });
     expect(id2).not.toBe(id);
+  });
+
+  test("installFrontendDeps no-ops without a frontend package", () => {
+    const empty = join(tmpdir(), `veyra-no-fe-${process.pid}`);
+    mkdirSync(empty, { recursive: true });
+    expect(() => installFrontendDeps(empty)).not.toThrow();
+    rmSync(empty, { recursive: true, force: true });
   });
 });

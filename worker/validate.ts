@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, delimiter } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
 import { checkDiff, assertValidSha } from "../lib/diffguard";
 import { dataDir, ensureMirror } from "../lib/git";
@@ -28,7 +28,11 @@ export interface ValidationResult {
 }
 
 /** Runs one toolchain command in `cwd`; injectable so tests skip the toolchain. */
-export type RunCheck = (cmd: string[], cwd: string) => { ok: boolean; output: string };
+export type RunCheck = (
+  cmd: string[],
+  cwd: string,
+  env?: NodeJS.ProcessEnv
+) => { ok: boolean; output: string };
 
 export interface ValidateOptions {
   /**
@@ -68,13 +72,17 @@ function builderEnv(): NodeJS.ProcessEnv {
 }
 
 /** Default toolchain runner: spawn `cmd` in `cwd`, fail closed on any error. */
-export function defaultRunCheck(cmd: string[], cwd: string): { ok: boolean; output: string } {
+export function defaultRunCheck(
+  cmd: string[],
+  cwd: string,
+  env?: NodeJS.ProcessEnv
+): { ok: boolean; output: string } {
   try {
     const out = execFileSync(cmd[0], cmd.slice(1), {
       cwd,
       encoding: "utf8",
       timeout: 10 * 60_000,
-      env: builderEnv(),
+      env: { ...builderEnv(), ...env },
     });
     return { ok: true, output: truncate(out.trim(), PER_CHECK_OUTPUT_LIMIT) };
   } catch (err) {
@@ -197,10 +205,38 @@ export function ensureValidateWorktree(sha: string): string {
       encoding: "utf8",
       env: builderEnv(),
     });
+    installFrontendDeps(dir);
   } catch (err) {
     throw new Error(`cannot check out ${sha} for validation: ${(err as Error).message}`);
   }
   return dir;
+}
+
+/**
+ * Install the checkout's frontend dependencies (`npm ci` off the
+ * committed lockfile). Without this every frontend check resolves
+ * against the Builder's own node_modules — wrong versions, missing
+ * packages (jsdom, @testing-library, next itself) — and the gate
+ * validates nothing. Fail closed: no deps, no validation.
+ */
+export function installFrontendDeps(dir: string): void {
+  const frontend = join(dir, "frontend");
+  if (!existsSync(join(frontend, "package.json"))) return;
+  const args =
+    existsSync(join(frontend, "package-lock.json")) || existsSync(join(frontend, "npm-shrinkwrap.json"))
+      ? ["ci", "--prefix", frontend, "--no-audit", "--no-fund"]
+      : ["install", "--prefix", frontend, "--no-audit", "--no-fund"];
+  try {
+    execFileSync("npm", args, {
+      encoding: "utf8",
+      env: builderEnv(),
+      timeout: 10 * 60_000,
+    });
+  } catch (err) {
+    throw new Error(
+      `cannot install frontend dependencies for validation: ${(err as Error).message}`
+    );
+  }
 }
 
 function toBuildLog(checks: CheckResult[], cmds: Map<string, string>): string {
@@ -251,7 +287,15 @@ export function validateCommit(sha: string, opts: ValidateOptions = {}): Validat
   for (const tool of TOOLCHAIN_CHECKS) {
     cmds.set(tool.name, tool.cmd.join(" "));
     const checkCwd = tool.dir === "root" ? cwd : join(cwd, tool.dir);
-    const res = runCheck(tool.cmd, checkCwd);
+    // Prefer the checkout's own toolchain (frontend/node_modules/.bin)
+    // over whatever the Builder's PATH resolves — versions must match the
+    // code under validation, not the Builder repo.
+    const ownBin = join(checkCwd, "node_modules", ".bin");
+    const checkEnv: NodeJS.ProcessEnv = {
+      ...builderEnv(),
+      PATH: `${ownBin}${delimiter}${builderEnv().PATH ?? ""}`,
+    };
+    const res = runCheck(tool.cmd, checkCwd, checkEnv);
     const output = tool.pass && res.ok ? failWhenPassRuleMisses(tool, res.output) : res.output;
     checks.push({ name: tool.name, ok: res.ok && (!tool.pass || tool.pass(res.output)), output });
   }

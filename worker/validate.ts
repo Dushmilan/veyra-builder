@@ -180,35 +180,41 @@ function resetWorktreeClean(dir: string): boolean {
  * Ensure a fresh detached worktree of the bare mirror at `sha` under
  * `data/validate/<sha>/`. Re-validating the same SHA reuses the checkout
  * only after a `reset --hard` + `clean -fdx` proves it pristine; anything
- * else is deleted and checked out anew.
+ * else is deleted and checked out anew. Frontend dependencies are
+ * (re)installed on every path — the reset wipes node_modules, and a
+ * checkout without them would validate against the Builder's own
+ * toolchain instead of the code's pinned versions.
  */
 export function ensureValidateWorktree(sha: string): string {
   assertValidSha(sha);
   const dir = validateWorktreeDir(sha);
   if (existsSync(dir)) {
-    if (gitHead(dir) === sha && resetWorktreeClean(dir)) return dir;
-    rmSync(dir, { recursive: true, force: true });
+    if (!(gitHead(dir) === sha && resetWorktreeClean(dir))) {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
-  const mirror = ensureMirror();
-  try {
-    // Drop the pruning record of the worktree just deleted (if any) so the
-    // re-add below cannot fail on a stale registration.
+  if (!existsSync(dir)) {
+    const mirror = ensureMirror();
     try {
-      execFileSync("git", ["--git-dir", mirror, "worktree", "prune"], {
+      // Drop the pruning record of the worktree just deleted (if any) so the
+      // re-add below cannot fail on a stale registration.
+      try {
+        execFileSync("git", ["--git-dir", mirror, "worktree", "prune"], {
+          encoding: "utf8",
+          env: builderEnv(),
+        });
+      } catch {
+        // Prune is best-effort; the add below reports the real error.
+      }
+      execFileSync("git", ["--git-dir", mirror, "worktree", "add", "--detach", dir, sha], {
         encoding: "utf8",
         env: builderEnv(),
       });
-    } catch {
-      // Prune is best-effort; the add below reports the real error.
+    } catch (err) {
+      throw new Error(`cannot check out ${sha} for validation: ${(err as Error).message}`);
     }
-    execFileSync("git", ["--git-dir", mirror, "worktree", "add", "--detach", dir, sha], {
-      encoding: "utf8",
-      env: builderEnv(),
-    });
-    installFrontendDeps(dir);
-  } catch (err) {
-    throw new Error(`cannot check out ${sha} for validation: ${(err as Error).message}`);
   }
+  installFrontendDeps(dir);
   return dir;
 }
 

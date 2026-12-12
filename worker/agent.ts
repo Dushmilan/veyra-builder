@@ -1,12 +1,21 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { getDb, runMigrations } from "../lib/db";
 import { assertValidSlug, dataDir, ensureWorktree } from "../lib/git";
 import { appDatabaseUrl, dbNameFor, envPrefixFor } from "../lib/provision";
+import {
+  credentialEnvAdditions,
+  hostAuthPath,
+  killProcessGroup,
+  readHostCredential,
+  sandboxLimits,
+  sandboxedArgv,
+  startRssGuard,
+  writeScopedCredential,
+} from "../lib/sandbox";
 import {
   estimateTokens,
   normalizeUsage,
@@ -53,11 +62,11 @@ export function agentHomeDir(slug: string): string {
 }
 
 /**
- * Host path of the operator's opencode credential file — the single
- * source of truth every sandbox links to (never copied, never committed).
+ * Host path of the operator's opencode credential file — read IN THE PARENT
+ * only (never bound into the sandbox).
  */
 export function authSourcePath(): string {
-  return join(homedir(), ".local", "share", "opencode", "auth.json");
+  return hostAuthPath();
 }
 
 /**
@@ -85,10 +94,11 @@ export function assertAgentCredential(source: string = authSourcePath()): string
 
 /**
  * Prepare the sandbox HOME: fresh dirs, a clean opencode config with no
- * plugins and no MCP servers, and a symlink to the operator's auth.json
- * so non-interactive runs authenticate against the single credential
- * file. Rotating the host key takes effect on the next run — no stale
- * per-org copies. Config stays clean regardless.
+ * plugins and no MCP servers, and a SCOPED credential — a 0600 per-run copy
+ * of the single host key plus an env injection. The host auth.json path is
+ * never symlinked, never bound, and never visible inside the sandbox;
+ * rotating the host key takes effect on the next run. Config stays clean
+ * regardless.
  */
 export function ensureAgentHome(slug: string): string {
   const home = agentHomeDir(slug);
@@ -101,13 +111,11 @@ export function ensureAgentHome(slug: string): string {
     "utf8"
   );
   const src = assertAgentCredential();
-  const dest = join(home, ".local", "share", "opencode", "auth.json");
-  try {
-    unlinkSync(dest);
-  } catch {
-    // Absent — link below.
-  }
-  symlinkSync(src, dest);
+  void src;
+  const cred = readHostCredential(
+    process.env.BUILDER_AGENT_MODEL ?? "opencode-go/muse-ember-1.1-free"
+  );
+  writeScopedCredential(home, cred);
   return home;
 }
 
@@ -289,11 +297,13 @@ export function collectChildUsage(sandboxHome: string, sessionId: string): Child
 }
 
 /**
- * Run `session export` in the sandbox and merge inline + db child usage.
- * The merge is idempotent by session id: a child listed inline in the
- * export AND present as a `parent_id` row counts once. (An inline child
- * without any id cannot be matched to db rows and is always counted, as
- * is every unmatched db row.)
+ * Run `session export` for one session. Runs INSIDE the same sandbox shape
+ * as the agent (bwrap + prlimit, same worktree/home binds): the export
+ * reads the sandbox opencode.db, so it must see the same files. The merge
+ * is idempotent by session id: a child listed inline in the export AND
+ * present as a `parent_id` row counts once. (An inline child without any
+ * id cannot be matched to db rows and is always counted, as is every
+ * unmatched db row.)
  */
 export function exportSessionUsage(
   sessionId: string,
@@ -301,8 +311,15 @@ export function exportSessionUsage(
   cwd: string,
   sandboxHome: string
 ): NormalizedUsage {
-  const res = spawnSync(opencodeBin(), ["session", "export", "--standalone", sessionId], {
-    env,
+  const boxed = sandboxedArgv({
+    worktree: cwd,
+    home: sandboxHome,
+    command: opencodeBin(),
+    cmdArgs: ["session", "export", "--standalone", sessionId],
+    sandboxEnv: env,
+  });
+  const res = spawnSync(boxed.argv[0], boxed.argv.slice(1), {
+    env: outerSpawnEnv(),
     cwd,
     encoding: "utf8",
     timeout: 30_000,
@@ -322,6 +339,15 @@ export function exportSessionUsage(
     output: parts.output,
     children: [...parts.children, ...extra],
   });
+}
+
+/**
+ * Minimal PATH-only environment for the OUTER launcher (bwrap/prlimit/
+ * systemd-run lookup). The agent env allowlist travels inside the sandbox
+ * via --setenv instead, so host secrets never cross the boundary.
+ */
+export function outerSpawnEnv(): NodeJS.ProcessEnv {
+  return { PATH: process.env.PATH ?? "/usr/bin:/bin" } as unknown as NodeJS.ProcessEnv;
 }
 
 /** Find-or-create the org/project/session rows; returns the DB session id. */
@@ -369,9 +395,24 @@ interface Spawned {
 
 function spawnRun(
   args: string[],
-  opts: { env: NodeJS.ProcessEnv; cwd: string }
+  opts: { env: NodeJS.ProcessEnv; cwd: string; home: string }
 ): Spawned {
-  const child = spawn(opencodeBin(), args, { env: opts.env, cwd: opts.cwd });
+  // Detached = own process group: wall-clock timeout and budget ticker
+  // kill(-pgid) so grandchildren (npm, tool servers) die with the agent.
+  // --new-session is deliberately NOT used inside bwrap (it would setsid
+  // the child out of this group and group-kill would miss it).
+  const boxed = sandboxedArgv({
+    worktree: opts.cwd,
+    home: opts.home,
+    command: opencodeBin(),
+    cmdArgs: args,
+    sandboxEnv: opts.env,
+  });
+  const child = spawn(boxed.argv[0], boxed.argv.slice(1), {
+    env: outerSpawnEnv(),
+    cwd: opts.cwd,
+    detached: true,
+  });
   let stdout = "";
   let stderr = "";
   const listeners: ((chunk: string) => void)[] = [];
@@ -394,10 +435,13 @@ function spawnRun(
 
 /**
  * Run one sandboxed agent turn for an org:
- * `opencode run --auto --format json --standalone` with an isolated
- * HOME (clean config: no plugins/MCP), an allowlisted env (app-role
- * DATABASE_URL only), cwd set to the org worktree, a wall-clock timeout,
- * and a 15s usage poll that SIGKILLs the agent on budget breach.
+ * `opencode run --auto --format json --standalone` inside bwrap
+ * (--unshare-pid --die-with-parent, ro /usr, rw worktree + sandbox HOME
+ * only, host auth.json never mounted) under prlimit AS/CPU/NPROC, with an
+ * allowlisted env (app-role DATABASE_URL only) plus the scoped single-key
+ * credential, cwd set to the org worktree, a wall-clock timeout, an RSS
+ * guard, and a 15s usage poll that SIGKILLs the whole process group on
+ * budget breach.
  *
  * Reserves a pre-run estimate (prompt bytes + rolling average), then
  * records actuals parsed from `session export` (subagents rolled in) and
@@ -417,7 +461,16 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   const { path: worktree } = ensureWorktree(args.slug);
   const dbName = dbNameFor(args.slug);
   const home = ensureAgentHome(args.slug);
-  const env = buildAgentEnv(args.slug, appDatabaseUrl(dbName), home);
+  const env = {
+    ...buildAgentEnv(args.slug, appDatabaseUrl(dbName), home),
+    // /tmp inside the namespace is a fresh tmpfs — never the host TMPDIR.
+    TMPDIR: "/tmp",
+    TEMP: "/tmp",
+    TMP: "/tmp",
+    ...credentialEnvAdditions(
+      readHostCredential(process.env.BUILDER_AGENT_MODEL ?? "opencode-go/muse-ember-1.1-free")
+    ),
+  };
 
   const dbSessionId = ensureDbSession(args.slug, args.budget);
   reserveTokens(dbSessionId, estimateTokens(args.prompt));
@@ -434,7 +487,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   cli.push(args.prompt);
 
   const tracker = { sessionId: null as string | null, lastTotal: 0 };
-  const spawned = spawnRun(cli, { env, cwd: worktree });
+  const spawned = spawnRun(cli, { env, cwd: worktree, home });
   spawned.onStdout((chunk) => {
     if (tracker.sessionId) return;
     for (const line of chunk.split("\n")) {
@@ -466,7 +519,16 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
         // Export mid-run can fail (db lock); keep the last known total.
       }
       return tracker.lastTotal;
-    }
+    },
+    15_000,
+    { killGroup: true }
+  );
+  // cgroup-less memory backstop for the whole tree (RLIMIT_AS is enforced
+  // by the kernel per-process; this sees grandchildren too).
+  const stopRss = startRssGuard(
+    spawned.child.pid as number,
+    sandboxLimits().asBytes,
+    5000
   );
 
   let sessionId: string;
@@ -474,11 +536,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   try {
     const timer = setTimeout(() => {
       timedOut = true;
-      try {
-        spawned.child.kill("SIGKILL");
-      } catch {
-        // already exited
-      }
+      killProcessGroup(spawned.child.pid as number, "SIGKILL");
     }, timeoutMs);
     // Timer must not hold the loop if the caller moves on; cleared below.
     timer.unref?.();
@@ -490,14 +548,11 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     }
     sessionId = parseRunOutput(stdout);
   } catch (err) {
-    try {
-      spawned.child.kill("SIGKILL");
-    } catch {
-      // already exited
-    }
+    killProcessGroup(spawned.child.pid as number, "SIGKILL");
     throw err;
   } finally {
     stopPoll();
+    stopRss();
   }
 
   const usage = exportSessionUsage(sessionId, env, worktree, home);

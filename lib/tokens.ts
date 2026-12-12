@@ -1,4 +1,5 @@
 import { getDb, runMigrations } from "./db";
+import { killProcessGroup } from "./sandbox";
 
 /** Token counts for one (sub)agent turn. Children roll into the parent. */
 export interface ChildUsage {
@@ -128,11 +129,27 @@ export function estimateTokens(prompt: string, fallbackAvg = 2000, window = 20):
 
 export type UsageSample = () => number | Promise<number>;
 
+export interface EnforceOptions {
+  /**
+   * Kill the whole process GROUP (kill(-pid)) instead of just pid.
+   * Use with children spawned `detached: true` (own pgid, e.g. the agent
+   * sandbox wrapper) so grandchildren (npm, subagents) die too. With a
+   * non-detached pid this falls back to a direct kill via killProcessGroup.
+   */
+  killGroup?: boolean;
+  /** Injectable killer (tests stub the signal delivery). */
+  kill?: (pid: number, sig: NodeJS.Signals) => void;
+}
+
 /**
  * 15s kill-switch: poll `sample()` every `intervalMs` (default 15s) and
- * SIGKILL `pid` the moment sampled usage reaches `budget`. The ticker also
- * stops itself once the process exits. Returns a stop function; the timer
- * is unref'd so it never holds the event loop open.
+ * SIGKILL the agent the moment sampled usage reaches `budget`. The ticker
+ * also stops itself once the process exits. Returns a stop function; the
+ * timer is unref'd so it never holds the event loop open.
+ *
+ * Phase 2.1: group-kill mode (opts.killGroup) takes down the whole sandbox
+ * tree — plain pid kill left orphaned grandchildren (npm install, tool
+ * servers) holding the worktree and budget.
  *
  * With no sampler the poller is a pure reaper: it just stops tracking when
  * the process exits (runAgent always passes a live sampler).
@@ -141,7 +158,8 @@ export function pollUsageAndEnforce(
   pid: number,
   budget: number,
   sample?: UsageSample,
-  intervalMs = 15_000
+  intervalMs = 15_000,
+  opts: EnforceOptions = {}
 ): () => void {
   let stopped = false;
   const timer = setInterval(() => {
@@ -172,7 +190,13 @@ export function pollUsageAndEnforce(
     }
     if (Number.isFinite(value) && value >= budget) {
       try {
-        process.kill(pid, "SIGKILL");
+        if (opts.kill) {
+          opts.kill(pid, "SIGKILL");
+        } else if (opts.killGroup) {
+          killProcessGroup(pid, "SIGKILL");
+        } else {
+          process.kill(pid, "SIGKILL");
+        }
       } catch {
         // Lost a race with normal exit; nothing to enforce.
       }

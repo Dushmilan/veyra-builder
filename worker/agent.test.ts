@@ -101,11 +101,14 @@ describe("agent credential", () => {
     rmSync(p, { force: true });
   });
 
-  test("ensureAgentHome links (not copies) the host auth.json", () => {
+  test("ensureAgentHome writes a scoped 0600 copy, never a symlink to host auth", () => {
     const home = ensureAgentHome("cred-link-probe");
     const dest = join(home, ".local", "share", "opencode", "auth.json");
-    expect(lstatSync(dest).isSymbolicLink()).toBe(true);
+    // Phase 2.1: the host path must not be linked or mounted — the sandbox
+    // gets a private copy + env key instead.
+    expect(lstatSync(dest).isSymbolicLink()).toBe(false);
     expect(readFileSync(dest, "utf8")).toContain("opencode-go");
+    expect(lstatSync(dest).mode & 0o777).toBe(0o600);
     expect(agentHomeDir("cred-link-probe")).toBe(home);
   });
 });

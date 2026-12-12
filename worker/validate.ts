@@ -3,7 +3,12 @@ import { existsSync, rmSync } from "node:fs";
 import { join, delimiter } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
 import { ensureSharedDeps } from "../lib/deps";
-import { checkDiff, assertValidSha } from "../lib/diffguard";
+import {
+  checkDiff,
+  checkMigrationSafety,
+  scanPatchForSecrets,
+  assertValidSha,
+} from "../lib/diffguard";
 import { dataDir, ensureMirror } from "../lib/git";
 
 /**
@@ -132,6 +137,60 @@ const TOOLCHAIN_CHECKS: ToolchainCheck[] = [
   { name: "next build", cmd: ["next", "build"], dir: "frontend" },
 ];
 
+/**
+ * Gate 2 (pure): secret leakage over the commit's added lines. The caller
+ * supplies the unified patch (read from the clean checkout); this function
+ * only scans. Fail closed: any finding fails the gate.
+ */
+export function checkSecrets(patch: string): CheckResult {
+  const findings = scanPatchForSecrets(patch);
+  if (findings.length === 0) {
+    return { name: "secret-scan", ok: true, output: "no secret-shaped added lines" };
+  }
+  const lines = findings.map(
+    (f) =>
+      `- [${f.kind}] ${f.path}${f.lineNumber !== null ? `:${f.lineNumber}` : ""} ${f.excerpt}`
+  );
+  return {
+    name: "secret-scan",
+    ok: false,
+    output: `secret-shaped material in added lines (remove it, rotate the credential):\n${lines.join("\n")}`,
+  };
+}
+
+/** One new migration file's content for the migration-safety gate. */
+export interface NewMigrationFile {
+  path: string;
+  sql: string;
+}
+
+/**
+ * Gate 3 (pure): every NEW migration file must be additive-only unless it
+ * carries an explicit `-- veyra-allow-destructive: <reason>` override
+ * (auditable in the diff; echoed into the output). Tenancy
+ * (organization_id) is enforced regardless of the override.
+ */
+export function checkMigrations(files: NewMigrationFile[]): CheckResult {
+  if (files.length === 0) {
+    return { name: "migration-safety", ok: true, output: "no new migration files" };
+  }
+  const notes: string[] = [];
+  let ok = true;
+  for (const f of files) {
+    const res = checkMigrationSafety(f.sql, f.path);
+    if (!res.ok) {
+      ok = false;
+      for (const v of res.violations) notes.push(`- [${v.rule}] ${v.message}`);
+    } else if (res.overrideReason !== null) {
+      // Auditable pass: the override and its reason stay in the log.
+      notes.push(`- ${f.path}: PASS with explicit override (${res.overrideReason})`);
+    } else {
+      notes.push(`- ${f.path}: additive-only PASS`);
+    }
+  }
+  return { name: "migration-safety", ok, output: notes.join("\n") };
+}
+
 /** Absolute path of the Builder-owned clean checkout for one SHA. */
 export function validateWorktreeDir(sha: string): string {
   assertValidSha(sha);
@@ -239,6 +298,76 @@ export function installFrontendDeps(dir: string): void {
   ensureSharedDeps(dir);
 }
 
+/**
+ * Unified patch of one commit (or `baseRef...sha`), read in the clean
+ * checkout. Used by the secret-scan gate: only added lines are scanned.
+ */
+export function readCommitPatch(sha: string, repoDir: string, baseRef?: string): string {
+  assertValidSha(sha);
+  const args = baseRef
+    ? ["diff", `${baseRef}...${sha}`, "--", "."]
+    : ["show", "--format=", "--no-ext-diff", "--unified=0", sha];
+  try {
+    return execFileSync("git", args, { cwd: repoDir, encoding: "utf8", env: builderEnv() });
+  } catch (err) {
+    throw new Error(`cannot read commit patch for ${sha}: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * Contents of every migration file ADDED by one commit (or
+ * `baseRef...sha`), read from the clean checkout at `sha`. Edits to landed
+ * migrations are the diff-guard's job (protected-path violation) — this
+ * gate only judges new files.
+ */
+export function readNewMigrationFiles(
+  sha: string,
+  repoDir: string,
+  baseRef?: string
+): NewMigrationFile[] {
+  assertValidSha(sha);
+  let raw: string;
+  try {
+    const args = baseRef
+      ? ["diff", "--name-only", "--diff-filter=A", `${baseRef}...${sha}`, "--", "."]
+      : ["diff-tree", "--no-commit-id", "--name-only", "--diff-filter=A", "-r", "--root", sha];
+    raw = execFileSync("git", args, { cwd: repoDir, encoding: "utf8", env: builderEnv() }).trim();
+  } catch (err) {
+    throw new Error(`cannot list new files for ${sha}: ${(err as Error).message}`);
+  }
+  const files: NewMigrationFile[] = [];
+  for (const line of raw.split("\n")) {
+    const p = line.trim().replace(/^\.\//, "").replace(/^\/+/, "");
+    if (!p.startsWith("backend/migrations/") || !p.endsWith(".sql")) continue;
+    try {
+      const sql = execFileSync("git", ["show", `${sha}:${p}`], {
+        cwd: repoDir,
+        encoding: "utf8",
+        env: builderEnv(),
+      });
+      files.push({ path: p, sql });
+    } catch (err) {
+      throw new Error(`cannot read ${p} at ${sha}: ${(err as Error).message}`);
+    }
+  }
+  return files;
+}
+
+/** Append a static gate result; fail fast (persist + return) when it fails. */
+function failFastGate(
+  sha: string,
+  checks: CheckResult[],
+  cmds: Map<string, string>,
+  gate: CheckResult,
+  recordRun: boolean
+): ValidationResult | null {
+  checks.push(gate);
+  if (gate.ok) return null;
+  const result: ValidationResult = { ok: false, checks, buildLog: toBuildLog(checks, cmds) };
+  if (recordRun) persistValidationRun(sha, result);
+  return result;
+}
+
 function toBuildLog(checks: CheckResult[], cmds: Map<string, string>): string {
   const sections = checks.map((c) => {
     const cmd = cmds.get(c.name);
@@ -258,17 +387,20 @@ function persistValidationRun(commitSha: string, result: ValidationResult): void
 }
 
 /**
- * Validate one agent commit: diff guard first (fail fast — a rejected diff
- * never burns toolchain minutes), then the full build/test toolchain in
- * the clean checkout. Persists a validation_runs row unless
- * `recordRun: false`.
+ * Validate one agent commit: protected paths first (fail fast — a rejected
+ * diff never burns toolchain minutes), then secret-scan over added lines,
+ * then migration-safety over new migration files, then the full
+ * build/test toolchain in the clean checkout. Persists a
+ * validation_runs row unless `recordRun: false`.
  */
 export function validateCommit(sha: string, opts: ValidateOptions = {}): ValidationResult {
   assertValidSha(sha);
   runMigrations();
   const runCheck = opts.runCheck ?? defaultRunCheck;
+  const recordRun = opts.recordRun !== false;
   const cmds = new Map<string, string>();
   const cwd = opts.repoDir ?? ensureValidateWorktree(sha);
+  const checks: CheckResult[] = [];
 
   // Gate 1: protected paths + destructive-SQL scan. Fail fast.
   const diff = checkDiff(sha, { repoDir: cwd, baseRef: opts.baseRef });
@@ -276,14 +408,42 @@ export function validateCommit(sha: string, opts: ValidateOptions = {}): Validat
     diff.violations.length === 0
       ? "no protected paths or unsafe SQL"
       : diff.violations.map((v) => `- [${v.rule}] ${v.path ?? ""} ${v.message}`.trim()).join("\n");
-  const checks: CheckResult[] = [{ name: "diff-guard", ok: diff.ok, output: diffOutput }];
-  if (!diff.ok) {
-    const result: ValidationResult = { ok: false, checks, buildLog: toBuildLog(checks, cmds) };
-    if (opts.recordRun !== false) persistValidationRun(sha, result);
-    return result;
-  }
+  const early = failFastGate(sha, checks, cmds, { name: "diff-guard", ok: diff.ok, output: diffOutput }, recordRun);
+  if (early) return early;
 
-  // Gate 2: full toolchain in the clean checkout.
+  // Gate 2: secret leakage in added lines (patch read from the checkout).
+  let patch: string;
+  try {
+    patch = readCommitPatch(sha, cwd, opts.baseRef);
+  } catch (err) {
+    const failed = failFastGate(
+      sha, checks, cmds,
+      { name: "secret-scan", ok: false, output: (err as Error).message },
+      recordRun
+    );
+    if (failed) return failed;
+    throw new Error("unreachable");
+  }
+  const secretGate = failFastGate(sha, checks, cmds, checkSecrets(patch), recordRun);
+  if (secretGate) return secretGate;
+
+  // Gate 3: new migrations must be additive-only (explicit override excepted).
+  let migrations: NewMigrationFile[];
+  try {
+    migrations = readNewMigrationFiles(sha, cwd, opts.baseRef);
+  } catch (err) {
+    const failed = failFastGate(
+      sha, checks, cmds,
+      { name: "migration-safety", ok: false, output: (err as Error).message },
+      recordRun
+    );
+    if (failed) return failed;
+    throw new Error("unreachable");
+  }
+  const migrationGate = failFastGate(sha, checks, cmds, checkMigrations(migrations), recordRun);
+  if (migrationGate) return migrationGate;
+
+  // Gate 4: full toolchain in the clean checkout.
   for (const tool of TOOLCHAIN_CHECKS) {
     cmds.set(tool.name, tool.cmd.join(" "));
     const checkCwd = tool.dir === "root" ? cwd : join(cwd, tool.dir);
@@ -305,7 +465,7 @@ export function validateCommit(sha: string, opts: ValidateOptions = {}): Validat
     checks,
     buildLog: toBuildLog(checks, cmds),
   };
-  if (opts.recordRun !== false) persistValidationRun(sha, result);
+  if (recordRun) persistValidationRun(sha, result);
   return result;
 }
 

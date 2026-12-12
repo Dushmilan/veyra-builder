@@ -121,7 +121,7 @@ function stripSqlComments(sql: string): string {
     .replace(/(^|\s)--[^\n]*/g, "$1");
 }
 
-function splitStatements(sql: string): string[] {
+export function splitStatements(sql: string): string[] {
   return stripSqlComments(sql)
     .split(";")
     .map((s) => s.trim())
@@ -129,34 +129,62 @@ function splitStatements(sql: string): string[] {
 }
 
 /**
+ * Explicit override flag for destructive migrations: a SQL comment of the
+ * form `-- veyra-allow-destructive: <reason>` in the migration file. The
+ * reason is required (a bare marker does not count) and is echoed into
+ * gate output so the override stays auditable in the diff itself.
+ * String literals are stripped before detection so a marker smuggled into
+ * a data literal cannot waive the scan.
+ */
+export const DESTRUCTIVE_OVERRIDE_TOKEN = "veyra-allow-destructive";
+
+function stripStringLiterals(sql: string): string {
+  return sql.replace(/'(?:[^']|'')*'/g, "''").replace(/"(?:[^"]|"")*"/g, '""');
+}
+
+export function destructiveOverrideReason(sql: string): string | null {
+  const scrubbed = stripStringLiterals(sql);
+  const m = scrubbed.match(/veyra-allow-destructive\s*:\s*([^\n\r*]+)/i);
+  if (!m) return null;
+  const reason = (m[1] ?? "").trim();
+  return reason.length > 0 ? reason : null;
+}
+
+/**
  * Scan one migration file's SQL for destructive statements and for new
  * tables missing the per-org tenancy column. Comment-safe (line and block
  * comments are stripped first); string-literal false positives fail closed,
  * which is the safe direction for a gate.
+ *
+ * A file carrying an explicit `-- veyra-allow-destructive: <reason>`
+ * comment waives the destructive-* rules (the reason is reported by the
+ * migration-safety gate) — but never the organization_id tenancy rule.
  */
 export function scanMigrationSql(sql: string, file: string): Violation[] {
   const violations: Violation[] = [];
+  const override = destructiveOverrideReason(sql);
   for (const stmt of splitStatements(sql)) {
     const at = (rule: Violation["rule"], message: string): void => {
       violations.push({ path: file, rule, message });
     };
     if (/\bALTER\b[\s\S]*\bDROP\b/i.test(stmt)) {
-      at("destructive-alter-drop", `${file}: ALTER ... DROP is destructive: ${preview(stmt)}`);
+      if (!override) at("destructive-alter-drop", `${file}: ALTER ... DROP is destructive: ${preview(stmt)}`);
       continue;
     }
     if (/\bDROP\b/i.test(stmt)) {
-      at("destructive-drop", `${file}: DROP is destructive: ${preview(stmt)}`);
+      if (!override) at("destructive-drop", `${file}: DROP is destructive: ${preview(stmt)}`);
       continue;
     }
     if (/\bTRUNCATE\b/i.test(stmt)) {
-      at("destructive-truncate", `${file}: TRUNCATE is destructive: ${preview(stmt)}`);
+      if (!override) at("destructive-truncate", `${file}: TRUNCATE is destructive: ${preview(stmt)}`);
       continue;
     }
     if (/^\s*(WITH\b[\s\S]*?)?DELETE\s+FROM\b/i.test(stmt) && !/\bWHERE\b/i.test(stmt)) {
-      at(
-        "destructive-delete-without-where",
-        `${file}: DELETE without WHERE wipes the table: ${preview(stmt)}`
-      );
+      if (!override)
+        at(
+          "destructive-delete-without-where",
+          `${file}: DELETE without WHERE wipes the table: ${preview(stmt)}`
+        );
       continue;
     }
     if (/\bCREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED|GLOBAL|LOCAL)\s+)*TABLE\b/i.test(stmt)) {
@@ -174,6 +202,125 @@ export function scanMigrationSql(sql: string, file: string): Violation[] {
 function preview(stmt: string): string {
   const oneLine = stmt.replace(/\s+/g, " ").trim();
   return oneLine.length > 120 ? `${oneLine.slice(0, 117)}...` : oneLine;
+}
+
+/**
+ * Additive-only allowlist for NEW migration files (Phase 4.2). Stricter
+ * than scanMigrationSql: only schema/data additions pass without an
+ * explicit `-- veyra-allow-destructive: <reason>` override —
+ *   CREATE TABLE, CREATE [UNIQUE] INDEX, ALTER TABLE ... ADD COLUMN,
+ *   ALTER TABLE ... ADD CONSTRAINT, INSERT INTO.
+ * Everything else (RENAME, ALTER COLUMN TYPE, UPDATE, DELETE, GRANT,
+ * COMMENT ON, DO blocks, ...) fails closed. The override waives the whole
+ * file; tenancy (organization_id) is enforced separately and never waived.
+ */
+const ADDITIVE_PATTERNS: { kind: string; re: RegExp }[] = [
+  { kind: "CREATE TABLE", re: /^\s*CREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED|GLOBAL|LOCAL)\s+)*TABLE\b/i },
+  { kind: "CREATE INDEX", re: /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\b/i },
+  {
+    kind: "ADD COLUMN",
+    re: /^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?\S+\s+ADD\s+(?:COLUMN\b|CONSTRAINT\b)/i,
+  },
+  { kind: "INSERT", re: /^\s*INSERT\s+INTO\b/i },
+];
+
+export interface MigrationSafetyResult {
+  file: string;
+  ok: boolean;
+  violations: Violation[];
+  /** Non-null when an explicit override waived this file. */
+  overrideReason: string | null;
+}
+
+export function checkMigrationSafety(sql: string, file: string): MigrationSafetyResult {
+  const override = destructiveOverrideReason(sql);
+  const violations: Violation[] = [];
+  if (override === null) {
+    const statements = splitStatements(sql);
+    statements.forEach((stmt, i) => {
+      if (ADDITIVE_PATTERNS.some((p) => p.re.test(stmt))) return;
+      violations.push({
+        path: file,
+        rule: "destructive-drop",
+        message: `${file} statement ${i + 1} is not additive-only: ${preview(stmt)}`,
+      });
+    });
+  }
+  // Tenancy is never waived by the override.
+  for (const v of scanMigrationSql(sql, file)) {
+    if (v.rule === "missing-organization-id") violations.push(v);
+  }
+  return { file, ok: violations.length === 0, violations, overrideReason: override };
+}
+
+/** One secret-shaped added line found in a commit patch. */
+export interface SecretFinding {
+  path: string;
+  /** 1-based line number in the NEW file (null when unparseable). */
+  lineNumber: number | null;
+  kind: string;
+  /** Redacted excerpt (first 8 chars + marker) — never the full secret. */
+  excerpt: string;
+}
+
+const SECRET_PATTERNS: { kind: string; re: RegExp }[] = [
+  { kind: "private-key", re: /-----BEGIN (?:RSA |DSA |EC |OPENSSH )?PRIVATE KEY-----/ },
+  { kind: "aws-access-key", re: /\bAKIA[0-9A-Z]{16}\b/ },
+  { kind: "github-token", re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}/ },
+  { kind: "slack-token", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/ },
+  { kind: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
+  { kind: "anthropic-key", re: /\bsk-ant-[A-Za-z0-9_-]{10,}/ },
+  { kind: "openai-key", re: /\bsk-(?!ant-)[A-Za-z0-9]{20,}/ },
+  { kind: "opencode-key", re: /\boc_sk_[A-Za-z0-9_-]{10,}/ },
+  {
+    kind: "secret-assignment",
+    re: /\b(api[_-]?key|api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|client[_-]?secret)\b\s*[:=]\s*['"]?[A-Za-z0-9_.\-/+]{16,}['"]?/i,
+  },
+];
+
+function redact(line: string, match: string): string {
+  const i = line.indexOf(match);
+  const head = i >= 0 ? line.slice(Math.max(0, i - 24), i + 8) : line.slice(0, 32);
+  return `${head}…<redacted>`;
+}
+
+/**
+ * Scan a unified patch (e.g. `git show <sha>`) for secret-shaped ADDED
+ * lines. Context and removed lines are ignored; `+++ /dev/null` files
+ * contribute no added lines by construction. Fail closed: any match is a
+ * finding (no placeholder carve-outs — test keys belong in env/fixtures,
+ * not in diffs). Pure: the caller supplies the patch text.
+ */
+export function scanPatchForSecrets(patch: string): SecretFinding[] {
+  const findings: SecretFinding[] = [];
+  let path = "";
+  let newLine = 0;
+  for (const raw of patch.split("\n")) {
+    if (raw.startsWith("+++ ")) {
+      const p = raw.slice(4).trim();
+      path = p.replace(/^b\//, "");
+      newLine = 0;
+      continue;
+    }
+    const hunk = raw.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) {
+      newLine = Number(hunk[1]);
+      continue;
+    }
+    if (!raw.startsWith("+") || raw.startsWith("+++")) continue;
+    if (path === "/dev/null" || path === "") continue;
+    const line = raw.slice(1);
+    const lineNumber = newLine > 0 ? newLine : null;
+    if (newLine > 0) newLine += 1;
+    for (const { kind, re } of SECRET_PATTERNS) {
+      const m = line.match(re);
+      if (m) {
+        findings.push({ path, lineNumber, kind, excerpt: redact(line, m[0]) });
+        break; // one finding per line (first/highest-signal match wins)
+      }
+    }
+  }
+  return findings;
 }
 
 export interface CheckDiffOptions {

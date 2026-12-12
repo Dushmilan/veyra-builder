@@ -65,6 +65,8 @@ describe("validation gates", () => {
     expect(res.ok).toBe(true);
     expect(res.checks.map((c) => c.name)).toEqual([
       "diff-guard",
+      "secret-scan",
+      "migration-safety",
       "gofumpt",
       "golangci-lint",
       "go test",

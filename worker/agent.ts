@@ -301,7 +301,7 @@ export function exportSessionUsage(
   cwd: string,
   sandboxHome: string
 ): NormalizedUsage {
-  const res = spawnSync(opencodeBin(), ["session", "export", sessionId], {
+  const res = spawnSync(opencodeBin(), ["session", "export", "--standalone", sessionId], {
     env,
     cwd,
     encoding: "utf8",

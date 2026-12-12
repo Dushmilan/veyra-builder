@@ -62,6 +62,7 @@ function makeFakeOpencode(exportBody: string = DEFAULT_EXPORT_BODY): string {
     bin,
     `#!/bin/sh
 env > "$HOME/env.dump"
+echo "$@" > "$HOME/argv.dump"
 if [ "$1" = "session" ]; then
   cat <<'EOF'
 ${exportBody}
@@ -222,6 +223,21 @@ describe("agent runner", () => {
       const usage = exportSessionUsage("ses_dup", process.env, tmpdir(), home);
       // ses_k1 is inline AND a parent_id row: counted once. ses_k2 only via db.
       expect(usage).toEqual({ input: 133, output: 72, total: 205 });
+    } finally {
+      if (prev !== undefined) process.env.OPENCODE_BIN = prev;
+      else delete process.env.OPENCODE_BIN;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("exportSessionUsage runs standalone to avoid the shared service port", () => {
+    const home = join(tmpdir(), `veyra-argvhome-${process.pid}`);
+    mkdirSync(home, { recursive: true });
+    const prev = process.env.OPENCODE_BIN;
+    process.env.OPENCODE_BIN = makeFakeOpencode();
+    try {
+      exportSessionUsage("ses_fake123", { ...process.env, HOME: home }, tmpdir(), home);
+      expect(readFileSync(join(home, "argv.dump"), "utf8")).toContain("--standalone");
     } finally {
       if (prev !== undefined) process.env.OPENCODE_BIN = prev;
       else delete process.env.OPENCODE_BIN;

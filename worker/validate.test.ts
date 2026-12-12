@@ -79,6 +79,26 @@ describe("validation gates", () => {
     expect(row?.ok).toBe(1);
   });
 
+  test("toolchain checks run in the VEYRA subdirectories, excluding e2e", () => {
+    const { dir, sha } = makeFixtureRepo();
+    const calls: { cmd: string[]; cwd: string }[] = [];
+    const res = validateCommit(sha, {
+      repoDir: dir,
+      runCheck: (cmd, cwd) => {
+        calls.push({ cmd, cwd });
+        return { ok: true, output: "" };
+      },
+    });
+    expect(res.ok).toBe(true);
+    const byName = Object.fromEntries(calls.map((c) => [c.cmd[0], c]));
+    expect(byName["golangci-lint"].cwd).toBe(join(dir, "backend"));
+    expect(byName["go"].cwd).toBe(join(dir, "backend"));
+    expect(byName["tsc"].cwd).toBe(join(dir, "frontend"));
+    expect(byName["vitest"].cwd).toBe(join(dir, "frontend"));
+    expect(byName["vitest"].cmd).toContain("**/e2e/**");
+    expect(byName["next"].cwd).toBe(join(dir, "frontend"));
+  });
+
   test("validateCommit fails when a toolchain check fails", () => {
     const { dir, sha } = makeFixtureRepo();
     const runCheck: RunCheck = (cmd) =>

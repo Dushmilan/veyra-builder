@@ -61,7 +61,10 @@ function truncate(text: string, limit: number): string {
 
 /** Builder-owned env for toolchain runs: the Builder's own process env. */
 function builderEnv(): NodeJS.ProcessEnv {
-  return { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  // Validation must be hermetic against the operator's shell: `next dev`
+  // exports NODE_ENV=development, which makes `next build` refuse to
+  // produce a production build. Pin production for every check.
+  return { ...process.env, NODE_ENV: "production", GIT_TERMINAL_PROMPT: "0" };
 }
 
 /** Default toolchain runner: spawn `cmd` in `cwd`, fail closed on any error. */
@@ -86,6 +89,13 @@ export function defaultRunCheck(cmd: string[], cwd: string): { ok: boolean; outp
 interface ToolchainCheck {
   name: string;
   cmd: string[];
+  /**
+   * Subdirectory of the clean checkout the command runs in. VEYRA keeps
+   * Go in backend/ and the Next app in frontend/ — running at the root
+   * makes `go test ./...` fail with "directory prefix . does not contain
+   * main module", and running tsc at the root can pass vacuously.
+   */
+  dir: "root" | "backend" | "frontend";
   /** Extra pass rule beyond exit 0 (e.g. gofumpt lists files but exits 0). */
   pass?: (output: string) => boolean;
 }
@@ -94,13 +104,16 @@ const TOOLCHAIN_CHECKS: ToolchainCheck[] = [
   {
     name: "gofumpt",
     cmd: ["gofumpt", "-l", "."],
+    dir: "root",
     pass: (output) => output.trim() === "",
   },
-  { name: "golangci-lint", cmd: ["golangci-lint", "run", "./..."] },
-  { name: "go test", cmd: ["go", "test", "./..."] },
-  { name: "tsc --noEmit", cmd: ["tsc", "--noEmit"] },
-  { name: "vitest run", cmd: ["vitest", "run"] },
-  { name: "next build", cmd: ["next", "build"] },
+  { name: "golangci-lint", cmd: ["golangci-lint", "run", "./..."], dir: "backend" },
+  { name: "go test", cmd: ["go", "test", "./..."], dir: "backend" },
+  { name: "tsc --noEmit", cmd: ["tsc", "--noEmit"], dir: "frontend" },
+  // Unit suite only: frontend/e2e holds Playwright specs (no browsers in
+  // the clean checkout), so collect them would fail the gate spuriously.
+  { name: "vitest run", cmd: ["vitest", "run", "--exclude", "**/e2e/**"], dir: "frontend" },
+  { name: "next build", cmd: ["next", "build"], dir: "frontend" },
 ];
 
 /** Absolute path of the Builder-owned clean checkout for one SHA. */
@@ -237,7 +250,8 @@ export function validateCommit(sha: string, opts: ValidateOptions = {}): Validat
   // Gate 2: full toolchain in the clean checkout.
   for (const tool of TOOLCHAIN_CHECKS) {
     cmds.set(tool.name, tool.cmd.join(" "));
-    const res = runCheck(tool.cmd, cwd);
+    const checkCwd = tool.dir === "root" ? cwd : join(cwd, tool.dir);
+    const res = runCheck(tool.cmd, checkCwd);
     const output = tool.pass && res.ok ? failWhenPassRuleMisses(tool, res.output) : res.output;
     checks.push({ name: tool.name, ok: res.ok && (!tool.pass || tool.pass(res.output)), output });
   }

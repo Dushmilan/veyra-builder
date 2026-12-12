@@ -2,11 +2,16 @@ import { describe, expect, test, beforeAll, afterAll } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { rmSync } from "node:fs";
+import argon2 from "argon2";
 import { seedPreviewDb, resetPreviewData, buildSeedPlan } from "./seed";
 import { consultingProfile } from "./seed-templates/consulting";
 import { agencyProfile } from "./seed-templates/agency";
 import { servicesProfile } from "./seed-templates/services";
 import { closeDb, runMigrations } from "./db";
+
+// Dev-only plaintext for seeded users. Test-local on purpose: production
+// code paths (lib/seed.ts) export only the hash and cannot import this.
+const SEED_PASSWORD = "Preview123!";
 
 // Isolate Builder sqlite side effects under tmp so seed tests never touch
 // the developer checkout's data/ dir.
@@ -55,10 +60,15 @@ describe("profile-driven preview seeding", () => {
     );
   }, 180_000);
 
-  test("seeded password hash matches the VEYRA argon2id login path", () => {
+  test("seeded password hash matches the VEYRA argon2id login path", async () => {
     const plan = buildSeedPlan("seed-consult", consultingProfile);
+    expect(plan.users.length).toBeGreaterThan(0);
     for (const u of plan.users) {
       expect(u.passwordHash).toMatch(/^\$argon2id\$v=19\$m=65536,t=3,p=2\$/);
+      // Real verify round-trip: the stored hash must accept the dev-only
+      // password and reject anything else, as `password.Verify` would.
+      await expect(argon2.verify(u.passwordHash, SEED_PASSWORD)).resolves.toBe(true);
+      await expect(argon2.verify(u.passwordHash, "wrong-password")).resolves.toBe(false);
     }
   });
 

@@ -22,6 +22,7 @@
     "@types/node": "^20.0.0",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
+    "argon2": "^0.45.3",
     "playwright": "^1.49.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",

@@ -33,18 +33,21 @@ const TEMPLATES: Record<BusinessType, SeedTemplate> = {
 };
 
 /**
- * Dev-only login credential for seeded users.
+ * Dev-only login credential hash for seeded users.
  *
- * Password hashes must use the format the VEYRA login path accepts:
- * argon2id PHC (`$argon2id$v=19$m=65536,t=3,p=2$<salt>$<key>`) as produced
- * by `backend/internal/platform/password.Hash` (m=65536, t=3, p=2,
+ * Only the hash is exported: production code paths must never be able to
+ * import the plaintext (the test suite holds it locally for its
+ * verify round-trip).
+ *
+ * The hash must use the format the VEYRA login path accepts: argon2id PHC
+ * (`$argon2id$v=19$m=65536,t=3,p=2$<salt>$<key>`) as produced by
+ * `backend/internal/platform/password.Hash` (m=65536, t=3, p=2,
  * 16-byte salt, 32-byte key, RawStdEncoding) and checked by
  * `password.Verify`, which parses the params out of the string itself.
- * The constant below is a real argon2id hash of "Preview123!" generated
- * with those exact parameters (see task-7 report for the generator).
+ * The constant below is a real argon2id hash of the dev-only password
+ * generated with those exact parameters (see task-7 report for details).
  * NEVER use this outside local preview environments.
  */
-export const SEED_PASSWORD_PLAINTEXT = "Preview123!";
 export const SEED_PASSWORD_HASH =
   "$argon2id$v=19$m=65536,t=3,p=2$UajRDlPod7IBVS6oXAUFHA$ghl+TFQuaZd6I4aRBJrbsxPvCvOHuD38pE1fQC5G2v4";
 

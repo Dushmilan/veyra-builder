@@ -8,3 +8,9 @@
 - Task 4.2: fix round 1/5 dispatched (override enforcement: publish blocks auto-publish on override without explicit opt-in).
 - Task 4.2: fix round 1/5 (1 addressed, 0 open — override enforcement; commits c9c3cdf..0480feb)
 - Task 4.2: complete (re-review ADDRESSED, no new breakage). Concerns triaged: legacy rows without flag fail open — accepted (predate feature, correct migration path); publishVersion not verifying validation ok — deferred to final whole-branch review list.
+- Task 4.3: in progress (ses_d93e6b9cbffePTkcOTNiwXygzd, owns lib/impact.ts + lib/impact.test.ts only).
+- Task 3.x: in progress (ses_d93e6b9b5ffetGm6UxzSrpupSo, owns app/** + specs tests; must not touch impact/diffguard/validate).
+- Task 3.x: complete (commits e1afa4a..be1bc97, review clean: SPEC ✅ / QUALITY approved, 0 Critical/Important). Controller verified: tsc clean, 34 files / 282 tests green.
+- Task 3.x minors deferred (3): list header 'Updated' vs detail 'Last status change' wording; success view hardcodes status draft instead of server value; redundant role field on POST needs a clarifying comment. All for a later polish pass.
+- Task 4.3: complete (commit e1afa4a, review clean: SPEC ✅ / QUALITY approved, 0 Critical/Important). Reviewer live-ran lib/impact.test.ts (13 pass) + tsc; controller full suite 34/282 green covers both commits.
+- Task 4.3 minors deferred (4): diff-header regex breaks on quoted spaced paths; REWRITE_HUNK matches bare source/routes words; route-literal scan noisy + per-file fallback only on zero literals; classifyFileArea exported beyond spec. All for a later polish pass.

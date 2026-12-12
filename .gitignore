@@ -6,3 +6,8 @@ node_modules/
 *.db-wal
 *.db-shm
 tsconfig.tsbuildinfo
+# Real env files are never committed. .env.local stays tracked: it holds
+# only the BUILDER_AGENT_MODEL pin, no secrets.
+.env
+.env.*
+!.env.local

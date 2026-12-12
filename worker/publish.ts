@@ -243,6 +243,10 @@ export function previewEnvFor(slug: string, apiPort: number, webPort: number): N
     DATABASE_URL: appDatabaseUrl(dbNameFor(slug)),
     VEYRA_ENV_PREFIX: envPrefixFor(slug),
     REDIS_URL: redisUrl(),
+    // The Web proc's Next rewrite fronts the API on the same host: the
+    // browser's Origin names the web port while the API sees its own, so
+    // the SameOrigin check must compare against X-Forwarded-Host.
+    TRUST_PROXY_HEADERS: "1",
     API_URL: `http://127.0.0.1:${apiPort}`,
     NEXT_PUBLIC_VEYRA_PREVIEW: "1",
     PORT: String(apiPort),

@@ -352,6 +352,9 @@ describe("preview env hygiene", () => {
     expect(env.GOCACHE).toBeTruthy();
     expect(env.GOMODCACHE).toBeTruthy();
     expect(buildEnvExtra().HOME).toBe(buildHomeDir());
+    // Same-host Next rewrite fronts the API: trust X-Forwarded-Host so the
+    // SameOrigin check compares the browser-facing host, not the API port.
+    expect(env.TRUST_PROXY_HEADERS).toBe("1");
   });
 });
 

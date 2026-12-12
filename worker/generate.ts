@@ -59,6 +59,8 @@ export interface GenerateDeps {
   publishVersion?: (versionId: number) => Promise<PublishResult>;
   /** Token budget gate (default: real isBudgetExhausted). */
   isBudgetExhausted?: (slug: string) => boolean;
+  /** Wall-clock cap for the agent turn (default: 30 min — first builds are long). */
+  timeoutMs?: number;
   /** Ledger reserve (default: real reserveTokens). */
   reserveTokens?: (sessionId: number, n: number) => number;
   /** Pre-run estimate (default: real estimateTokens). */
@@ -192,7 +194,12 @@ export async function generateInitialVersion(
     reserve(sessionId, estimate(prompt));
 
     const agent = deps.runAgent ?? defaultRunAgent;
-    const result = await agent({ slug, prompt, budget: tokenBudget });
+    const result = await agent({
+      slug,
+      prompt,
+      budget: tokenBudget,
+      timeoutMs: deps.timeoutMs ?? 30 * 60_000,
+    });
 
     const validate = deps.validateCommit ?? ((sha: string) => defaultValidateCommit(sha, { recordRun: false }));
     const validation = validate(result.commitSha);

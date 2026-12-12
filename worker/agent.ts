@@ -470,8 +470,10 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   );
 
   let sessionId: string;
+  let timedOut = false;
   try {
     const timer = setTimeout(() => {
+      timedOut = true;
       try {
         spawned.child.kill("SIGKILL");
       } catch {
@@ -483,7 +485,8 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     const { code, stdout, stderr } = await spawned.done;
     clearTimeout(timer);
     if (code !== 0) {
-      throw new Error(`opencode run exited ${code}: ${stderr.slice(-2000) || stdout.slice(-2000)}`);
+      const why = timedOut ? ` (wall-clock timeout ${Math.round(timeoutMs / 1000)}s)` : " (SIGKILL: budget kill? see ledger)";
+      throw new Error(`opencode run exited ${code}${why}: ${stderr.slice(-2000) || stdout.slice(-2000)}`);
     }
     sessionId = parseRunOutput(stdout);
   } catch (err) {

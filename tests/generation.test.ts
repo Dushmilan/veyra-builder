@@ -233,8 +233,33 @@ describe("front door: create org → generate → iterate → approve → releas
     expect(body.budget.exhausted).toBe(false);
     expect(body.activeVersion).toBe(v2);
   }, 30_000);
-  test("credential preflight fails the job before provisioning anything", async () => {
+  test("generate passes a 30-minute default timeout, overridable per call", async () => {
     createOrganization({
+      name: "Timeout",
+      slug: "timeout",
+      businessType: "consulting",
+      tokenBudget: 500000,
+    });
+    const seen: { timeoutMs?: number }[] = [];
+    const capturing = {
+      ...greenGenerateDeps({ head: SHA_V1 }),
+      runAgent: (async (args: { timeoutMs?: number }) => {
+        seen.push({ timeoutMs: args.timeoutMs });
+        return {
+          commitSha: SHA_V1,
+          sessionId: "ses_test",
+          usage: { input: 1, output: 1, total: 2 },
+        };
+      }) as GenerateDeps["runAgent"],
+    };
+    await generateInitialVersion("timeout", capturing);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].timeoutMs).toBe(30 * 60_000);
+    await generateInitialVersion("timeout", { ...capturing, timeoutMs: 12345 });
+    expect(seen[1].timeoutMs).toBe(12345);
+  });
+
+  test("credential preflight fails the job before provisioning anything", async () => {    createOrganization({
       name: "Cred Gate",
       slug: "credgate",
       businessType: "services",

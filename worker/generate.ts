@@ -2,6 +2,7 @@ import { getDb, runMigrations, enqueueJob } from "../lib/db";
 import { getOrganization } from "../lib/orgs";
 import { appUrlFor, provisionOrg as defaultProvisionOrg } from "../lib/provision";
 import {
+  assertAgentCredential as defaultAssertAgentCredential,
   runAgent as defaultRunAgent,
   type AgentResult,
   type RunAgentArgs,
@@ -64,6 +65,8 @@ export interface GenerateDeps {
   estimateTokens?: (prompt: string) => number;
   /** Preview URL (default: real appUrlFor — pure, no I/O). */
   appUrlFor?: (slug: string) => string;
+  /** Credential preflight (default: real assertAgentCredential — fails the job before any spend). */
+  assertAgentCredential?: () => string;
 }
 
 export interface GenerateResult {
@@ -170,6 +173,9 @@ export async function generateInitialVersion(
   const jobId = enqueueJob("generate", { slug });
   setJobRunning(jobId);
   try {
+    const credential = deps.assertAgentCredential ?? defaultAssertAgentCredential;
+    credential();
+
     const exhausted = deps.isBudgetExhausted ?? defaultIsBudgetExhausted;
     if (exhausted(slug)) {
       throw new Error(

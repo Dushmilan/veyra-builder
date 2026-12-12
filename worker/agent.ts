@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -24,7 +24,7 @@ export interface RunAgentArgs {
   budget: number;
   /** Wall-clock cap for the whole `opencode run` (default 10 minutes). */
   timeoutMs?: number;
-  /** Passed as `--model` when set; otherwise the sandbox default applies. */
+  /** Passed as `--model` when set; otherwise BUILDER_AGENT_MODEL, otherwise the sandbox default. */
   model?: string;
 }
 
@@ -53,10 +53,42 @@ export function agentHomeDir(slug: string): string {
 }
 
 /**
+ * Host path of the operator's opencode credential file — the single
+ * source of truth every sandbox links to (never copied, never committed).
+ */
+export function authSourcePath(): string {
+  return join(homedir(), ".local", "share", "opencode", "auth.json");
+}
+
+/**
+ * Preflight: the sandbox authenticates through a symlink to the
+ * operator's auth.json, so a missing/empty file here means every agent
+ * turn would fail with a raw provider blob. Fail fast with the fix.
+ * Accepts an explicit path for tests; production uses authSourcePath().
+ */
+export function assertAgentCredential(source: string = authSourcePath()): string {
+  let raw: string;
+  try {
+    raw = readFileSync(source, "utf8");
+  } catch {
+    throw new Error(
+      `agent credential missing at ${source} — run \`opencode auth login\` on the host, then retry`
+    );
+  }
+  if (raw.trim().length === 0) {
+    throw new Error(
+      `agent credential empty at ${source} — run \`opencode auth login\` on the host, then retry`
+    );
+  }
+  return source;
+}
+
+/**
  * Prepare the sandbox HOME: fresh dirs, a clean opencode config with no
- * plugins and no MCP servers, and (best-effort) a copy of the operator's
- * auth.json so non-interactive runs can authenticate to the model
- * provider. Config stays clean even when auth is copied.
+ * plugins and no MCP servers, and a symlink to the operator's auth.json
+ * so non-interactive runs authenticate against the single credential
+ * file. Rotating the host key takes effect on the next run — no stale
+ * per-org copies. Config stays clean regardless.
  */
 export function ensureAgentHome(slug: string): string {
   const home = agentHomeDir(slug);
@@ -68,14 +100,14 @@ export function ensureAgentHome(slug: string): string {
     JSON.stringify({ plugin: [], mcp: {} }, null, 2),
     "utf8"
   );
-  const srcAuth = join(homedir(), ".local", "share", "opencode", "auth.json");
-  if (existsSync(srcAuth)) {
-    try {
-      copyFileSync(srcAuth, join(home, ".local", "share", "opencode", "auth.json"));
-    } catch {
-      // Auth copy is a convenience; the run fails loudly without it.
-    }
+  const src = assertAgentCredential();
+  const dest = join(home, ".local", "share", "opencode", "auth.json");
+  try {
+    unlinkSync(dest);
+  } catch {
+    // Absent — link below.
   }
+  symlinkSync(src, dest);
   return home;
 }
 
@@ -377,6 +409,9 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   if (!Number.isFinite(args.budget) || args.budget <= 0) {
     throw new Error(`budget must be a positive token count, got ${args.budget}`);
   }
+  // Fail before touching the worktree or ledger: without this file every
+  // turn dies with a raw provider blob.
+  assertAgentCredential();
   const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   const { path: worktree } = ensureWorktree(args.slug);
@@ -392,7 +427,10 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   const runId = runRow.id;
 
   const cli: string[] = ["run", "--auto", "--format", "json", "--standalone"];
-  if (args.model) cli.push("--model", args.model);
+  // Explicit arg wins; BUILDER_AGENT_MODEL pins the sandbox model
+  // operator-wide (unset = provider default).
+  const model = args.model ?? process.env.BUILDER_AGENT_MODEL ?? undefined;
+  if (model) cli.push("--model", model);
   cli.push(args.prompt);
 
   const tracker = { sessionId: null as string | null, lastTotal: 0 };

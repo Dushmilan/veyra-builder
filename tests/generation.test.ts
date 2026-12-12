@@ -101,6 +101,7 @@ function greenGenerateDeps({ head }: { head: string }): GenerateDeps & {
 } {
   const validateCommit = vi.fn((_sha: string) => ({ ok: true, checks: [], buildLog: "all checks passed" }));
   return {
+    assertAgentCredential: () => join(tmpdir(), "test-auth.json"),
     provisionOrg: async (slug: string) => ({ worktree: join(tmpdir(), `wt-gen-${slug}`) }),
     runAgent: async () => ({
       commitSha: head,
@@ -232,6 +233,28 @@ describe("front door: create org → generate → iterate → approve → releas
     expect(body.budget.exhausted).toBe(false);
     expect(body.activeVersion).toBe(v2);
   }, 30_000);
+  test("credential preflight fails the job before provisioning anything", async () => {
+    createOrganization({
+      name: "Cred Gate",
+      slug: "credgate",
+      businessType: "services",
+      tokenBudget: 500000,
+    });
+    const provisionOrg = vi.fn(async (_slug: string) => ({ worktree: join(tmpdir(), "wt-never") }));
+    const deps = {
+      ...greenGenerateDeps({ head: SHA_V1 }),
+      provisionOrg,
+      assertAgentCredential: () => {
+        throw new Error("agent credential missing at /nonexistent/auth.json — run `opencode auth login` on the host, then retry");
+      },
+    };
+    await expect(generateInitialVersion("credgate", deps)).rejects.toThrow(/agent credential missing/);
+    expect(provisionOrg).not.toHaveBeenCalled();
+    const { getGenerationStatus } = await import("../worker/generate");
+    const status = getGenerationStatus("credgate");
+    expect(status.status).toBe("failed");
+    expect(status.error).toMatch(/agent credential missing/);
+  });
 });
 
 describe("front door server actions", () => {

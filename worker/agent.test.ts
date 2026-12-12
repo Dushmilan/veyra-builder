@@ -2,10 +2,13 @@ import { describe, expect, test, beforeAll, beforeEach } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import {
+  agentHomeDir,
+  assertAgentCredential,
   buildAgentEnv,
   collectChildUsage,
+  ensureAgentHome,
   exportSessionUsage,
   opencodeBin,
   parseRunOutput,
@@ -72,6 +75,36 @@ echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}
   chmodSync(bin, 0o755);
   return bin;
 }
+
+describe("agent credential", () => {
+  test("assertAgentCredential throws a fix-it error when the file is missing", () => {
+    expect(() => assertAgentCredential(join(tmpdir(), "veyra-no-such-auth.json"))).toThrow(
+      /agent credential missing.*opencode auth login/
+    );
+  });
+
+  test("assertAgentCredential throws a fix-it error when the file is empty", () => {
+    const p = join(tmpdir(), `veyra-empty-auth-${process.pid}.json`);
+    writeFileSync(p, "  \n", "utf8");
+    expect(() => assertAgentCredential(p)).toThrow(/agent credential empty.*opencode auth login/);
+    rmSync(p, { force: true });
+  });
+
+  test("assertAgentCredential returns the path when a credential exists", () => {
+    const p = join(tmpdir(), `veyra-good-auth-${process.pid}.json`);
+    writeFileSync(p, JSON.stringify({ "opencode-go": { type: "api", key: "x" } }), "utf8");
+    expect(assertAgentCredential(p)).toBe(p);
+    rmSync(p, { force: true });
+  });
+
+  test("ensureAgentHome links (not copies) the host auth.json", () => {
+    const home = ensureAgentHome("cred-link-probe");
+    const dest = join(home, ".local", "share", "opencode", "auth.json");
+    expect(lstatSync(dest).isSymbolicLink()).toBe(true);
+    expect(readFileSync(dest, "utf8")).toContain("opencode-go");
+    expect(agentHomeDir("cred-link-probe")).toBe(home);
+  });
+});
 
 describe("agent runner", () => {
   test("opencodeBin resolves via env override with PATH fallback", () => {

@@ -6,6 +6,9 @@ node_modules/
 *.db-wal
 *.db-shm
 tsconfig.tsbuildinfo
+# Graphify knowledge graph: regenerable via `graphify update .` (AST-only,
+# no API cost). Never commit the cache.
+graphify-out/
 # Real env files are never committed. .env.local stays tracked: it holds
 # only the BUILDER_AGENT_MODEL pin, no secrets.
 .env

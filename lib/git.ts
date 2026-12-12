@@ -1,10 +1,27 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** Local VEYRA checkout that org mirrors/worktrees are cloned from. */
 export function veyraPath(): string {
   return process.env.VEYRA_PATH ?? join(process.cwd(), "..", "Modern-Clickup");
+}
+
+/**
+ * Canonical source for the bare mirror. Defaults to the local checkout
+ * (localhost dev: no network, no credentials). Set to a git URL to decouple
+ * the Builder from the filesystem (production shape).
+ */
+export function sourceRepo(): string {
+  return process.env.BUILDER_SOURCE_REPO ?? veyraPath();
+}
+
+/**
+ * Source ref new orgs branch from. Explicit — never clone-time HEAD.
+ * Default is the current integration branch; change when it merges.
+ */
+export function sourceRef(): string {
+  return process.env.BUILDER_SOURCE_REF ?? "feat/builder-prereqs";
 }
 
 /** Builder working-data root (bare mirror + org worktrees live under here). */
@@ -44,18 +61,124 @@ function git(args: string[]): string {
 }
 
 /**
- * Ensure the bare mirror of the LOCAL VEYRA checkout exists.
- * Idempotent: an existing mirror is returned untouched (no fetch).
+ * Ensure the bare mirror of the VEYRA source exists, then synchronize it.
+ * Idempotent: safe to call on every provision.
+ *
+ * Sync writes ONLY to refs/remotes/origin/* — never to refs/heads/* — so a
+ * fetch can never move a checked-out org branch. Existing worktrees are
+ * untouched; only new orgs see new commits (via resolveSourceSha).
+ *
+ * Fetch failures leave remote-tracking refs as-is (git fetch is atomic per
+ * ref) and surface as a thrown error — the mirror stays usable at its
+ * previous state.
  */
 export function ensureMirror(): string {
   const mirror = mirrorPath();
-  if (existsSync(join(mirror, "HEAD"))) return mirror;
-  const src = veyraPath();
-  if (!existsSync(join(src, ".git")) && !existsSync(join(src, "HEAD"))) {
-    throw new Error(`VEYRA source is not a git repo: ${src} (set VEYRA_PATH)`);
+  if (!existsSync(join(mirror, "HEAD"))) {
+    const src = sourceRepo();
+    if (!isGitRepo(src)) {
+      throw new Error(`VEYRA source is not a git repo: ${src} (set BUILDER_SOURCE_REPO or VEYRA_PATH)`);
+    }
+    git(["clone", "--bare", src, mirror]);
   }
-  git(["clone", "--bare", src, mirror]);
+  syncMirror(mirror);
   return mirror;
+}
+
+/** True when `p` is a git repo (worktree checkout or bare, local path). */
+function isGitRepo(p: string): boolean {
+  // Remote URLs (https://, git@, ssh://) are not local paths — let git
+  // itself validate them at clone/fetch time.
+  if (/^(https?:\/\/|git@|ssh:\/\/|[^/]+@[^:]+:)/.test(p)) return true;
+  return existsSync(join(p, ".git")) || existsSync(join(p, "HEAD"));
+}
+
+/** Directory holding the fetch lock: <dataDir>/mirror.fetch.lock/ */
+function fetchLockDir(): string {
+  return join(dataDir(), "mirror.fetch.lock");
+}
+
+const LOCK_STALE_MS = 5 * 60_000;
+
+/**
+ * Run `fn` under an exclusive mkdir-based lock. Stale locks (crashed
+ * holder, older than LOCK_STALE_MS) are broken. Concurrent provisioners
+ * spin briefly then proceed serially — the mirror can never be fetched
+ * into a torn state.
+ */
+function withFetchLock<T>(fn: () => T): T {
+  const lock = fetchLockDir();
+  mkdirSync(dataDir(), { recursive: true });
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch {
+      // Lock held — check staleness via the pid file inside.
+      try {
+        const pidRaw = readFileSync(join(lock, "pid"), "utf8").trim();
+        const parts = pidRaw.split(":");
+        const at = Number(parts[1] ?? 0);
+        if (Date.now() - at > LOCK_STALE_MS) {
+          rmSync(lock, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        // No pid file yet (racer just created the dir) or unreadable —
+        // treat as live and retry.
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`timed out waiting for mirror fetch lock: ${lock}`);
+      }
+      // Brief backoff; 100ms keeps contention cheap without busy-spinning.
+      const end = Date.now() + 100;
+      while (Date.now() < end) {
+        // spin
+      }
+    }
+  }
+  try {
+    writeFileSync(join(lock, "pid"), `${process.pid}:${Date.now()}`, "utf8");
+    return fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Fetch the source into refs/remotes/origin/* only. Never touches
+ * refs/heads/*, so active org worktrees cannot move under us.
+ */
+export function syncMirror(mirror: string = mirrorPath()): string {
+  if (!existsSync(join(mirror, "HEAD"))) {
+    return ensureMirror();
+  }
+  const src = sourceRepo();
+  withFetchLock(() => {
+    // Explicit refspec into the remote-tracking namespace: even if the
+    // source's HEAD moves, no local branch ref is created or updated.
+    // Tags are excluded (no --tags) to keep the mirror small.
+    git(["--git-dir", mirror, "fetch", "--prune", src, "+refs/heads/*:refs/remotes/origin/*"]);
+  });
+  return mirror;
+}
+
+/**
+ * Resolve the SHA new orgs branch from: origin/<sourceRef>.
+ * Throws when the ref is absent (misconfigured BUILDER_SOURCE_REF or a
+ * source that never pushed that branch) — fail closed, never fall back
+ * to a stale HEAD.
+ */
+export function resolveSourceSha(mirror: string = mirrorPath()): string {
+  const ref = sourceRef();
+  try {
+    return git(["--git-dir", mirror, "rev-parse", "--verify", `refs/remotes/origin/${ref}`]);
+  } catch {
+    throw new Error(
+      `source ref ${JSON.stringify(ref)} not found in mirror ${mirror} (set BUILDER_SOURCE_REF to a branch pushed by ${sourceRepo()})`
+    );
+  }
 }
 
 function registeredWorktree(mirror: string, path: string): boolean {
@@ -83,9 +206,10 @@ function branchExists(mirror: string, branch: string): boolean {
 
 /**
  * Ensure the per-org worktree exists: `git worktree add
- * data/worktrees/<slug> -b org/<slug>` (checks out the existing branch
- * when a previous provision already created it).
- * Idempotent: a registered worktree is returned untouched.
+ * data/worktrees/<slug> -b org/<slug> <sourceSha>` (checks out the existing
+ * branch when a previous provision already created it).
+ * Idempotent: a registered worktree is returned untouched — existing orgs
+ * stay pinned to their original baseline, never auto-advanced by sync.
  */
 export function ensureWorktree(slug: string): { path: string; branch: string } {
   assertValidSlug(slug);
@@ -101,7 +225,8 @@ export function ensureWorktree(slug: string): { path: string; branch: string } {
   if (branchExists(mirror, branch)) {
     git(["--git-dir", mirror, "worktree", "add", path, branch]);
   } else {
-    git(["--git-dir", mirror, "worktree", "add", path, "-b", branch]);
+    const base = resolveSourceSha(mirror);
+    git(["--git-dir", mirror, "worktree", "add", path, "-b", branch, base]);
   }
   return { path, branch };
 }

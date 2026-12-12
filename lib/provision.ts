@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { Client, type ClientConfig } from "pg";
 import { getDb, runMigrations } from "./db";
-import { assertValidSlug, ensureWorktree, veyraPath, worktreePathFor } from "./git";
+import { assertValidSlug, ensureMirror, ensureWorktree, resolveSourceSha, sourceRef, veyraPath, worktreePathFor } from "./git";
 import { allocatePorts } from "./ports";
 
 export interface DatabaseInfo {
@@ -201,13 +201,27 @@ function versionOf(file: string): number {
 
 function recordDataEnvironment(slug: string, dbName: string): void {
   const db = getDb();
-  let org = db.prepare("SELECT id FROM organizations WHERE slug = ?").get(slug) as
-    | { id: number }
+  let org = db.prepare("SELECT id, baseline_sha AS baselineSha FROM organizations WHERE slug = ?").get(slug) as
+    | { id: number; baselineSha: string | null }
     | undefined;
   if (!org) {
     org = db
       .prepare("INSERT INTO organizations (slug, name) VALUES (?, ?) RETURNING id")
-      .get(slug, slug) as { id: number };
+      .get(slug, slug) as { id: number; baselineSha: string | null };
+  }
+  // Pin the source SHA at creation; never overwrite — existing orgs stay
+  // on their original baseline even as the mirror advances.
+  if (!org.baselineSha) {
+    try {
+      const sha = resolveSourceSha(ensureMirror());
+      db.prepare("UPDATE organizations SET baseline_sha = ?, baseline_ref = ? WHERE id = ?").run(
+        sha,
+        sourceRef(),
+        org.id
+      );
+    } catch {
+      // Mirror without the ref (fixture mirrors in tests): leave NULL.
+    }
   }
   const existing = db
     .prepare("SELECT id FROM preview_data_environments WHERE organization_id = ? AND db_name = ?")

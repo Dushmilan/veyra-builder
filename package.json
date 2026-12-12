@@ -3,9 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 4000",
+    "dev": "next dev -p 4001",
     "build": "next build",
-    "start": "next start -p 4000",
+    "start": "next start -p 4001",
+    "proxy": "tsx scripts/proxy.ts",
     "test": "vitest run",
     "test:acceptance": "vitest run tests/acceptance.test.ts",
     "worker": "tsx worker/index.ts"

@@ -35,7 +35,10 @@ beforeEach(() => {
 function makeFixtureRepo(): { repo: string; head: string } {
   const repo = join(tmpdir(), `veyra-agent-src-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
   mkdirSync(repo, { recursive: true });
-  execFileSync("git", ["init", "-q"], { cwd: repo });
+  // Explicit branch: ensureWorktree() branches new orgs from
+  // origin/<BUILDER_SOURCE_REF> (default feat/builder-prereqs), so the
+  // fixture must provide that ref like the real source does.
+  execFileSync("git", ["init", "-q", "-b", "feat/builder-prereqs"], { cwd: repo });
   execFileSync("git", ["config", "user.email", "t@t.t"], { cwd: repo });
   execFileSync("git", ["config", "user.name", "t"], { cwd: repo });
   writeFileSync(join(repo, "README.md"), "# fixture\n");

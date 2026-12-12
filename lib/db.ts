@@ -22,6 +22,9 @@ export function getDb(): Database.Database {
   db = new Database(path);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  // Proxy + Builder share this file (feedback writes vs job writes).
+  // Without a busy timeout the second writer hits SQLITE_BUSY instantly.
+  db.pragma("busy_timeout = 5000");
   return db;
 }
 

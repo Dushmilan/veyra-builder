@@ -57,6 +57,7 @@ export function proxyHeadersFor(hostHeader: string): Record<string, string> {
 /** Publish flips both SQLite (`is_active`) and this in-memory entry. */
 export function updateRoute(target: RouteTarget): void {
   liveRoutes.set(target.host, target);
+  dbRouteCache.delete(target.host);
 }
 
 export function resetRoutesForTests(): void {
@@ -100,10 +101,64 @@ function routeFromDb(host: string): RouteTarget | null {
  * in-memory route flipped by publishVersion; falls back to the SQLite
  * rows (active version with its persisted flip-time ports) so a fresh
  * boot still routes before any publish in this process.
+ *
+ * Cross-process note: a standalone proxy process never sees this
+ * process's liveRoutes (different address space). It resolves purely via
+ * routeFromDb — the TTL cache below keeps that to ~1 query per 2s/host.
  */
+const dbRouteCache = new Map<string, { at: number; target: RouteTarget | null }>();
+const DB_ROUTE_TTL_MS = 2000;
+
 export function route(hostHeader: string): RouteTarget | null {
   const host = normalizeHost(hostHeader);
-  return liveRoutes.get(host) ?? routeFromDb(host);
+  const live = liveRoutes.get(host);
+  if (live) return live;
+  const now = Date.now();
+  const cached = dbRouteCache.get(host);
+  if (cached && now - cached.at < DB_ROUTE_TTL_MS) return cached.target;
+  const target = routeFromDb(host);
+  dbRouteCache.set(host, { at: now, target });
+  return target;
+}
+
+/** Clear the DB route cache (tests + publish flip). */
+export function resetRouteCacheForTests(): void {
+  dbRouteCache.clear();
+}
+
+/**
+ * SSRF guard: the upstream port must belong to the target org — either the
+ * org's allocated preview ports or a port persisted on one of its preview
+ * versions. A tampered DB row pointing at an arbitrary port (e.g. internal
+ * infra) is rejected. Returns true when the port is allowed.
+ */
+export function isPortAllowedForOrg(slug: string, port: number): boolean {
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return false;
+  try {
+    runMigrations();
+    const db = getDb();
+    const base = db
+      .prepare("SELECT api_port AS apiPort, web_port AS webPort FROM org_ports WHERE slug = ? AND kind = 'preview'")
+      .get(slug) as { apiPort: number; webPort: number } | undefined;
+    if (base && (port === base.apiPort || port === base.webPort)) return true;
+    const env = db
+      .prepare(
+        `SELECT e.id AS envId FROM preview_environments e
+         JOIN organizations o ON o.id = e.organization_id
+         WHERE o.slug = ? AND e.kind = 'preview'`
+      )
+      .get(slug) as { envId: number } | undefined;
+    if (!env) return false;
+    const hit = db
+      .prepare(
+        `SELECT 1 FROM preview_versions
+         WHERE environment_id = ? AND (api_port = ? OR web_port = ?)`
+      )
+      .get(env.envId, port, port);
+    return !!hit;
+  } catch {
+    return false;
+  }
 }
 
 export type RouteKind = "api" | "web";
@@ -198,6 +253,11 @@ function hopByHopHeaders(): Set<string> {
   ]);
 }
 
+/** Headers a client must never control on the upstream request. */
+function untrustedForwardHeaders(): Set<string> {
+  return new Set(["x-forwarded-host", "x-forwarded-proto", "x-forwarded-for", "forwarded"]);
+}
+
 /**
  * Forward one request to the preview proc and return the upstream
  * Response untouched: the body stream is NEVER buffered, so SSE /
@@ -215,6 +275,10 @@ export async function forwardRequest(
   headers.delete("host");
   headers.delete("content-length");
   for (const name of hopByHopHeaders()) headers.delete(name);
+  // A client-supplied X-Forwarded-Host would survive into the upstream
+  // request and poison SameOriginWithTrust + audit logs. Strip all
+  // forwarding headers; the proxy sets its own via proxyHeadersFor.
+  for (const name of untrustedForwardHeaders()) headers.delete(name);
   return doFetch(upstreamUrl, {
     ...init,
     headers,

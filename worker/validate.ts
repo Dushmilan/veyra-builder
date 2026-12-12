@@ -228,12 +228,16 @@ export function ensureValidateWorktree(sha: string): string {
 export function installFrontendDeps(dir: string): void {
   const frontend = join(dir, "frontend");
   if (!existsSync(join(frontend, "package.json"))) return;
-  const args =
-    existsSync(join(frontend, "package-lock.json")) || existsSync(join(frontend, "npm-shrinkwrap.json"))
-      ? ["ci", "--prefix", frontend, "--no-audit", "--no-fund"]
-      : ["install", "--prefix", frontend, "--no-audit", "--no-fund"];
+  const lockfile = existsSync(join(frontend, "package-lock.json")) || existsSync(join(frontend, "npm-shrinkwrap.json"));
+  // NOTE: run with cwd=frontend, not `npm --prefix`. With --prefix npm
+  // resolves the project root from the caller cwd and installs a partial
+  // tree (43 packages, no .bin) instead of the lockfile's 340.
+  const args = lockfile
+    ? ["ci", "--no-audit", "--no-fund"]
+    : ["install", "--no-audit", "--no-fund"];
   try {
     execFileSync("npm", args, {
+      cwd: frontend,
       encoding: "utf8",
       env: builderEnv(),
       timeout: 10 * 60_000,

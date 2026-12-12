@@ -6,6 +6,8 @@ import { closeDb, getDb, runMigrations } from "../lib/db";
 import { appDatabaseUrl, dbNameFor } from "../lib/provision";
 import { recordVersion } from "./validate";
 import {
+  buildEnvExtra,
+  buildHomeDir,
   buildRelease,
   previewEnvFor,
   publishVersion,
@@ -335,6 +337,16 @@ describe("preview env hygiene", () => {
         else process.env[key] = value;
       }
     }
+  });
+
+  test("preview builds run under a dedicated HOME with warm Go caches", () => {
+    const env = previewEnvFor("acme", 4312, 5312);
+    expect(env.HOME).toBe(buildHomeDir());
+    expect(buildHomeDir().startsWith(process.env.BUILDER_DATA_DIR as string)).toBe(true);
+    expect(env.HOME).not.toBe(process.env.HOME);
+    expect(env.GOCACHE).toBeTruthy();
+    expect(env.GOMODCACHE).toBeTruthy();
+    expect(buildEnvExtra().HOME).toBe(buildHomeDir());
   });
 });
 

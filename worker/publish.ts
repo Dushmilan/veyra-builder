@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
 import { dataDir, worktreePathFor } from "../lib/git";
@@ -71,7 +72,13 @@ export type RunCmd = (
 ) => void;
 
 function defaultRunCmd(cmd: string[], cwd: string, env: NodeJS.ProcessEnv): void {
-  execFileSync(cmd[0], cmd.slice(1), { cwd, env, stdio: "ignore", timeout: 15 * 60_000 });
+  try {
+    execFileSync(cmd[0], cmd.slice(1), { cwd, env, stdio: "pipe", timeout: 15 * 60_000 });
+  } catch (err) {
+    const e = err as { stdout?: unknown; stderr?: unknown; message?: string };
+    const out = [e.stdout?.toString() ?? "", e.stderr?.toString() ?? ""].join("\n").trim();
+    throw new Error(`Command failed: ${cmd.join(" ")}${out ? `\n${out.slice(-2000)}` : ""}`);
+  }
 }
 
 /**
@@ -105,6 +112,31 @@ export function safeBaseEnv(): NodeJS.ProcessEnv {
   return env as NodeJS.ProcessEnv;
 }
 
+/**
+ * Dedicated HOME + warm Go caches for preview builds and procs. Go and
+ * Next need a writable HOME (GOCACHE, telemetry); the operator HOME is
+ * off-limits because it holds the opencode credential, and an unset HOME
+ * makes `go build` fail outright. Module/build caches point at the
+ * operator's warm shared caches (content-addressed module zips only, no
+ * secrets) so every version doesn't re-download the world.
+ */
+export function buildHomeDir(): string {
+  const dir = join(dataDir(), "build-home");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function buildEnvExtra(): NodeJS.ProcessEnv {
+  const goPath = process.env.GOPATH ?? join(homedir(), "go");
+  const env: Record<string, string> = {
+    HOME: buildHomeDir(),
+    GOPATH: goPath,
+    GOCACHE: process.env.GOCACHE ?? join(homedir(), ".cache", "go-build"),
+    GOMODCACHE: process.env.GOMODCACHE ?? join(goPath, "pkg", "mod"),
+  };
+  return env as NodeJS.ProcessEnv;
+}
+
 export interface BuildReleaseOptions {
   /** API port baked into the web build as API_URL (per-version, not shared). */
   apiPort?: number;
@@ -129,9 +161,11 @@ export async function buildRelease(
   mkdirSync(releaseDir, { recursive: true });
   run(["go", "build", "-o", join(releaseDir, "api"), "./cmd/api"], join(worktree, "backend"), {
     ...safeBaseEnv(),
+    ...buildEnvExtra(),
   });
   run(["next", "build"], join(worktree, "frontend"), {
     ...safeBaseEnv(),
+    ...buildEnvExtra(),
     NEXT_PUBLIC_VEYRA_PREVIEW: "1",
     API_URL: `http://127.0.0.1:${apiPort}`,
   });
@@ -183,6 +217,7 @@ export type SpawnPreviewFn = (
 export function previewEnvFor(slug: string, apiPort: number, webPort: number): NodeJS.ProcessEnv {
   return {
     ...safeBaseEnv(),
+    ...buildEnvExtra(),
     DATABASE_URL: appDatabaseUrl(dbNameFor(slug)),
     VEYRA_ENV_PREFIX: envPrefixFor(slug),
     REDIS_URL: redisUrl(),

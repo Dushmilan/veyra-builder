@@ -1,4 +1,5 @@
 import { getDb, runMigrations } from "../../../lib/db";
+import { assertRoleForTransition, roleFromRequest } from "../../../lib/roles";
 import {
   createSpec,
   getSpec,
@@ -17,6 +18,13 @@ import {
  * never consulted). GET lists one org's specs (`slug` required, optional
  * `status` + `environmentId` filters). PATCH moves one spec through the
  * status machine. No UI here — that is 3.x.
+ *
+ * Roles (see lib/roles.ts for the model): GET and POST are open to both
+ * roles — org scoping is the enforcement there. PATCH enforces
+ * owner-vs-customer: the `role` JSON field (or the `x-veyra-role` header)
+ * defaults to `customer`; only `draft -> submitted` is customer-safe and
+ * anything else answers 403. Server-rendered customer pages stamp the
+ * customer role server-side.
  */
 
 function json(data: unknown, status: number): Response {
@@ -128,12 +136,18 @@ export async function PATCH(req: Request): Promise<Response> {
   }
   const current = getSpec(body.id);
   if (!current) return json({ error: `unknown spec id ${body.id}` }, 404);
+  const role = roleFromRequest(req, (body as Record<string, unknown>).role);
   try {
+    assertRoleForTransition(current.status, body.status, role);
     const updated = updateSpecStatus(body.id, body.status);
     return json({ spec: updated }, 200);
   } catch (err) {
-    if (/illegal spec transition/.test((err as Error).message)) {
-      return json({ error: (err as Error).message }, 409);
+    const message = (err as Error).message;
+    if (/owner required/.test(message)) {
+      return json({ error: message }, 403);
+    }
+    if (/illegal spec transition/.test(message)) {
+      return json({ error: message }, 409);
     }
     throw err;
   }

@@ -37,13 +37,14 @@ export interface AgentResult {
 }
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
-const KNOWN_OPENCODE_BIN = "/home/dushmilan/.opencode/bin/opencode";
 
-/** Opencode binary: explicit override wins, then the known install, then PATH. */
+/**
+ * Opencode binary: the OPENCODE_BIN override wins, otherwise plain PATH
+ * lookup. No machine-specific install paths are baked in — the sandbox
+ * relies on the operator's PATH (tests point OPENCODE_BIN at a fake).
+ */
 export function opencodeBin(): string {
-  if (process.env.OPENCODE_BIN) return process.env.OPENCODE_BIN;
-  if (existsSync(KNOWN_OPENCODE_BIN)) return KNOWN_OPENCODE_BIN;
-  return "opencode";
+  return process.env.OPENCODE_BIN ?? "opencode";
 }
 
 /** Isolated HOME for one org's agent: data/agent-home/<slug>. */
@@ -159,12 +160,35 @@ function num(value: unknown): number {
 }
 
 /**
- * Parse `opencode session export` JSON into normalized usage. Reads the
- * authoritative `info.tokens` (input/output), plus inline `children` /
- * `childSessions` arrays when present (forward-compatible; real exports
- * carry children only via parent_id rows, collected separately).
+ * Non-aggregated export parts: the session's own base tokens plus inline
+ * child entries (kept separate so callers can merge them with `parent_id`
+ * rows without double-counting). Inline children carry their session id
+ * when the export provides one.
  */
-export function parseSessionExport(data: unknown): NormalizedUsage {
+export interface ExportParts {
+  input: number;
+  output: number;
+  children: (ChildUsage & { id?: string })[];
+}
+
+/** A subagent session row: child usage keyed by its opencode session id. */
+export interface ChildSession extends ChildUsage {
+  id: string;
+}
+
+function childId(row: Record<string, unknown>): string | undefined {
+  const id = row.id ?? row.sessionID ?? row.sessionId ?? row.session_id;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
+}
+
+/**
+ * Parse `opencode session export` JSON into base tokens + inline children.
+ * Reads the authoritative `info.tokens` (input/output), plus inline
+ * `children` / `childSessions` arrays when present (forward-compatible;
+ * real exports carry children only via parent_id rows, collected
+ * separately with collectChildSessions).
+ */
+export function parseExportParts(data: unknown): ExportParts {
   const doc = (data ?? {}) as Record<string, unknown>;
   const info = (doc.info ?? doc.session ?? {}) as Record<string, unknown>;
   const tokens = (info.tokens ?? info.usage ?? {}) as Record<string, unknown>;
@@ -172,30 +196,50 @@ export function parseSessionExport(data: unknown): NormalizedUsage {
   const input = num(tokens.input) || num(info.tokens_input) || num(usageDoc.input);
   const output = num(tokens.output) || num(info.tokens_output) || num(usageDoc.output);
   const inline = (doc.children ?? doc.childSessions ?? []) as unknown[];
-  const children: ChildUsage[] = Array.isArray(inline)
+  const children: ExportParts["children"] = Array.isArray(inline)
     ? inline.map((c) => {
         const row = (c ?? {}) as Record<string, unknown>;
-        return { input: num(row.input ?? row.tokens_input), output: num(row.output ?? row.tokens_output) };
+        const child: ChildUsage & { id?: string } = {
+          input: num(row.input ?? row.tokens_input),
+          output: num(row.output ?? row.tokens_output),
+        };
+        const id = childId(row);
+        if (id !== undefined) child.id = id;
+        return child;
       })
     : [];
-  return normalizeUsage({ input, output, children });
+  return { input, output, children };
 }
 
 /**
- * Sum tokens of subagent (child) sessions from the sandbox's opencode.db
- * (`session.parent_id = ?`). Returns [] when the db is absent/unreadable —
- * child accounting is best-effort, the main export always counts.
+ * Parse `opencode session export` JSON into normalized usage (base tokens
+ * with inline children rolled in).
  */
-export function collectChildUsage(sandboxHome: string, sessionId: string): ChildUsage[] {
+export function parseSessionExport(data: unknown): NormalizedUsage {
+  const parts = parseExportParts(data);
+  return normalizeUsage({ input: parts.input, output: parts.output, children: parts.children });
+}
+
+/**
+ * Subagent (child) sessions from the sandbox's opencode.db, keyed by
+ * session id (`session.parent_id = ?`). Returns [] when the db is
+ * absent/unreadable — child accounting is best-effort, the main export
+ * always counts.
+ */
+export function collectChildSessions(sandboxHome: string, sessionId: string): ChildSession[] {
   try {
     const dbPath = join(sandboxHome, ".local", "share", "opencode", "opencode.db");
     if (!existsSync(dbPath)) return [];
     const db = new Database(dbPath, { readonly: true });
     try {
       const rows = db
-        .prepare("SELECT tokens_input, tokens_output FROM session WHERE parent_id = ?")
-        .all(sessionId) as { tokens_input: number; tokens_output: number }[];
-      return rows.map((r) => ({ input: num(r.tokens_input), output: num(r.tokens_output) }));
+        .prepare("SELECT id, tokens_input, tokens_output FROM session WHERE parent_id = ?")
+        .all(sessionId) as { id: string; tokens_input: number; tokens_output: number }[];
+      return rows.map((r) => ({
+        id: String(r.id),
+        input: num(r.tokens_input),
+        output: num(r.tokens_output),
+      }));
     } finally {
       db.close();
     }
@@ -204,7 +248,21 @@ export function collectChildUsage(sandboxHome: string, sessionId: string): Child
   }
 }
 
-/** Run `session export` in the sandbox and merge inline + db child usage. */
+/** Child usage totals (id-stripped view of collectChildSessions). */
+export function collectChildUsage(sandboxHome: string, sessionId: string): ChildUsage[] {
+  return collectChildSessions(sandboxHome, sessionId).map(({ input, output }) => ({
+    input,
+    output,
+  }));
+}
+
+/**
+ * Run `session export` in the sandbox and merge inline + db child usage.
+ * The merge is idempotent by session id: a child listed inline in the
+ * export AND present as a `parent_id` row counts once. (An inline child
+ * without any id cannot be matched to db rows and is always counted, as
+ * is every unmatched db row.)
+ */
 export function exportSessionUsage(
   sessionId: string,
   env: NodeJS.ProcessEnv,
@@ -222,13 +280,15 @@ export function exportSessionUsage(
       `session export ${sessionId} failed: ${(res.stderr ?? "").toString().slice(0, 500)}`
     );
   }
-  const parsed = parseSessionExport(JSON.parse(res.stdout as string));
-  const dbChildren = collectChildUsage(sandboxHome, sessionId);
-  if (dbChildren.length === 0) return parsed;
+  const parts = parseExportParts(JSON.parse(res.stdout as string));
+  const inlineIds = new Set(
+    parts.children.map((c) => c.id).filter((id): id is string => typeof id === "string")
+  );
+  const extra = collectChildSessions(sandboxHome, sessionId).filter((c) => !inlineIds.has(c.id));
   return normalizeUsage({
-    input: parsed.input,
-    output: parsed.output,
-    children: dbChildren,
+    input: parts.input,
+    output: parts.output,
+    children: [...parts.children, ...extra],
   });
 }
 

@@ -6,6 +6,8 @@ import { chmodSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:
 import {
   buildAgentEnv,
   collectChildUsage,
+  exportSessionUsage,
+  opencodeBin,
   parseRunOutput,
   parseSessionExport,
   runAgent,
@@ -45,7 +47,11 @@ function makeFixtureRepo(): { repo: string; head: string } {
  * `session export` with a canned export (main + inline children), and
  * dumps its environment to $HOME/env.dump for the allowlist assertion.
  */
-function makeFakeOpencode(): string {
+const DEFAULT_EXPORT_BODY = `{"info": {"id": "ses_fake123", "tokens": {"input": 100, "output": 50}},
+ "children": [{"input": 30, "output": 20}],
+ "messages": []}`;
+
+function makeFakeOpencode(exportBody: string = DEFAULT_EXPORT_BODY): string {
   const dir = join(tmpdir(), `veyra-fake-opencode-${process.pid}`);
   mkdirSync(dir, { recursive: true });
   const bin = join(dir, "opencode");
@@ -55,9 +61,7 @@ function makeFakeOpencode(): string {
 env > "$HOME/env.dump"
 if [ "$1" = "session" ]; then
   cat <<'EOF'
-{"info": {"id": "ses_fake123", "tokens": {"input": 100, "output": 50}},
- "children": [{"input": 30, "output": 20}],
- "messages": []}
+${exportBody}
 EOF
   exit 0
 fi
@@ -70,6 +74,16 @@ echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}
 }
 
 describe("agent runner", () => {
+  test("opencodeBin resolves via env override with PATH fallback", () => {
+    const prev = process.env.OPENCODE_BIN;
+    process.env.OPENCODE_BIN = "/tmp/fake-opencode-bin";
+    expect(opencodeBin()).toBe("/tmp/fake-opencode-bin");
+    delete process.env.OPENCODE_BIN;
+    // No machine-specific paths baked in: plain PATH lookup.
+    expect(opencodeBin()).toBe("opencode");
+    if (prev !== undefined) process.env.OPENCODE_BIN = prev;
+  });
+
   test("parseRunOutput extracts the session id from JSONL", () => {
     const out = [
       '{"type": "info", "timestamp": 1, "sessionID": "ses_abc123"}',
@@ -148,6 +162,38 @@ describe("agent runner", () => {
     expect(collectChildUsage(home, "ses_missing")).toEqual([]);
     expect(collectChildUsage(join(tmpdir(), "veyra-nohome-here"), "ses_parent")).toEqual([]);
     rmSync(home, { recursive: true, force: true });
+  });
+
+  test("exportSessionUsage counts a child present inline and in db only once", async () => {
+    const Database = (await import("better-sqlite3")).default;
+    const home = join(tmpdir(), `veyra-duphome-${process.pid}`);
+    mkdirSync(join(home, ".local", "share", "opencode"), { recursive: true });
+    const db = new Database(join(home, ".local", "share", "opencode", "opencode.db"));
+    db.exec(
+      "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, tokens_input INTEGER DEFAULT 0, tokens_output INTEGER DEFAULT 0)"
+    );
+    db.exec(
+      "INSERT INTO session (id, parent_id, tokens_input, tokens_output) VALUES " +
+        "('ses_dup', NULL, 100, 50), " +
+        "('ses_k1', 'ses_dup', 30, 20), " +
+        "('ses_k2', 'ses_dup', 3, 2)"
+    );
+    db.close();
+    const prev = process.env.OPENCODE_BIN;
+    process.env.OPENCODE_BIN = makeFakeOpencode(
+      `{"info": {"id": "ses_dup", "tokens": {"input": 100, "output": 50}},
+        "children": [{"id": "ses_k1", "input": 30, "output": 20}],
+        "messages": []}`
+    );
+    try {
+      const usage = exportSessionUsage("ses_dup", process.env, tmpdir(), home);
+      // ses_k1 is inline AND a parent_id row: counted once. ses_k2 only via db.
+      expect(usage).toEqual({ input: 133, output: 72, total: 205 });
+    } finally {
+      if (prev !== undefined) process.env.OPENCODE_BIN = prev;
+      else delete process.env.OPENCODE_BIN;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("runAgent end-to-end with fake opencode", async () => {

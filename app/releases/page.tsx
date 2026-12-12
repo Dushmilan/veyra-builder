@@ -96,20 +96,6 @@ function listProdReleases(slug?: string): ProdReleaseRow[] {
     .all(slug ?? null, slug ?? null) as ProdReleaseRow[];
 }
 
-const btn: React.CSSProperties = {
-  padding: "6px 14px",
-  borderRadius: 6,
-  border: "1px solid #ccc",
-  background: "#f5f5f5",
-  cursor: "pointer",
-};
-
-const btnDisabled: React.CSSProperties = {
-  ...btn,
-  opacity: 0.45,
-  cursor: "not-allowed",
-};
-
 export default async function ReleasesPage({
   searchParams,
 }: {
@@ -157,17 +143,17 @@ export default async function ReleasesPage({
 
       <section style={{ marginBottom: 24 }}>
         <h2>Start actions</h2>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" style={exhausted ? btnDisabled : btn} disabled={exhausted} title={exhausted ? "Paused: token budget exhausted" : "Approve the active preview version"} data-testid="approve-button">
-            Approve version
-          </button>
-          <button type="button" style={exhausted ? btnDisabled : btn} disabled={exhausted} title={exhausted ? "Paused: token budget exhausted" : "Release the approved version to production"} data-testid="release-button">
-            Release to production
-          </button>
-          <button type="button" style={exhausted ? btnDisabled : btn} disabled={exhausted} title={exhausted ? "Paused: token budget exhausted" : "Start an iteration over pending feedback"} data-testid="iterate-button">
-            Start iteration
-          </button>
-        </div>
+        {slug ? (
+          <p style={{ fontSize: 14 }}>
+            Approve, release, iteration, and rollback run per organization —{" "}
+            <a href={`/orgs/${encodeURIComponent(slug)}`}>open the {slug} dashboard</a> to act.
+          </p>
+        ) : (
+          <p style={{ fontSize: 14 }}>
+            Approve, release, iteration, and rollback run per organization —{" "}
+            <a href="/orgs">open an org dashboard</a> to act (or filter with ?slug=&lt;org&gt;).
+          </p>
+        )}
       </section>
 
       <section style={{ marginBottom: 24 }}>

@@ -49,10 +49,26 @@ export default async function OrgDashboardPage({
   const pendingCount = listFeedback({ slug, status: "pending" }).length;
   const approvals = await loadApprovalDisplays(slug);
 
-  const generate = generateAction.bind(null, slug);
-  const iterate = iterateAction.bind(null, slug);
-  const rollback = rollbackAction.bind(null, slug);
-  const resetPreview = resetPreviewAction.bind(null, slug);
+  // Plain server-action forms discard return values (no useActionState):
+  // these inline wrappers run the Task 4 actions for their effects. Each
+  // carries its own "use server" so Next serializes it as a server
+  // reference; only plain data (slug, version id) is captured.
+  const runGenerate = async (formData: FormData) => {
+    "use server";
+    await generateAction(slug, formData);
+  };
+  const runIterate = async (formData: FormData) => {
+    "use server";
+    await iterateAction(slug, formData);
+  };
+  const runRollback = async (formData: FormData) => {
+    "use server";
+    await rollbackAction(slug, formData);
+  };
+  const runResetPreview = async (formData: FormData) => {
+    "use server";
+    await resetPreviewAction(slug, formData);
+  };
 
   return (
     <main className="vb-body">
@@ -133,7 +149,7 @@ export default async function OrgDashboardPage({
       <section className="vb-card">
         <h2>Actions</h2>
         <div className="vb-btn-row">
-          <form action={generate}>
+          <form action={runGenerate}>
             <button
               className="vb-btn"
               type="submit"
@@ -144,7 +160,7 @@ export default async function OrgDashboardPage({
               Generate
             </button>
           </form>
-          <form action={iterate}>
+          <form action={runIterate}>
             <button
               className="vb-btn"
               type="submit"
@@ -155,7 +171,7 @@ export default async function OrgDashboardPage({
               Start iteration
             </button>
           </form>
-          <form action={rollback}>
+          <form action={runRollback}>
             <button
               className="vb-btn"
               type="submit"
@@ -165,7 +181,7 @@ export default async function OrgDashboardPage({
               Rollback
             </button>
           </form>
-          <form action={resetPreview}>
+          <form action={runResetPreview}>
             <input type="hidden" name="confirm" value="true" />
             <button
               className="vb-btn"
@@ -202,8 +218,14 @@ export default async function OrgDashboardPage({
             </thead>
             <tbody>
               {versions.map((entry) => {
-                const approve = approveAction.bind(null, slug, entry.id);
-                const release = releaseAction.bind(null, slug, entry.id);
+                const runApprove = async (formData: FormData) => {
+                  "use server";
+                  await approveAction(slug, entry.id, formData);
+                };
+                const runRelease = async (formData: FormData) => {
+                  "use server";
+                  await releaseAction(slug, entry.id, formData);
+                };
                 return (
                   <tr key={entry.id} data-testid={`version-${entry.id}`}>
                     <td>
@@ -235,7 +257,7 @@ export default async function OrgDashboardPage({
                     <td style={{ fontSize: 12, color: "#5b6577" }}>{entry.createdAt}</td>
                     <td>
                       <div className="vb-btn-row">
-                        <form action={approve}>
+                        <form action={runApprove}>
                           <button
                             className="vb-btn"
                             type="submit"
@@ -246,7 +268,7 @@ export default async function OrgDashboardPage({
                             Approve
                           </button>
                         </form>
-                        <form action={release}>
+                        <form action={runRelease}>
                           <button
                             className="vb-btn"
                             type="submit"

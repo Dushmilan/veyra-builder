@@ -32,7 +32,12 @@ export default async function OrgsPage() {
 
       <section className="vb-card">
         <h2>New organization</h2>
-        <form action={createOrgAction}>
+        <form
+          action={async (formData: FormData) => {
+            "use server";
+            await createOrgAction(formData);
+          }}
+        >
           <div
             style={{
               display: "grid",

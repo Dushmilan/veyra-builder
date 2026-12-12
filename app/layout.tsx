@@ -17,6 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </div>
             <nav className="vb-nav">
               <a href="/">Home</a>
+              <a href="/orgs">Organizations</a>
               <a href="/feedback">Feedback inbox</a>
               <a href="/versions">Versions</a>
               <a href="/releases">Releases</a>

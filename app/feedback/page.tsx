@@ -1,8 +1,119 @@
-export default function FeedbackPage() {
+import { getDb, runMigrations } from "../../lib/db";
+import { bboxOverlayStyle } from "../../lib/feedback";
+
+/**
+ * Task 8 feedback inbox: operator view over `feedback_items` with the
+ * Playwright screenshot and the reporter's bbox highlight overlaid.
+ *
+ * Each card pins its submit-time `preview_version_id` (immutable by DB
+ * guard) so items stay attributable across later publishes.
+ */
+
+interface InboxItem {
+  id: number;
+  organization_id: number;
+  slug: string;
+  preview_version_id: number;
+  page: string;
+  target: string | null;
+  bbox_json: string | null;
+  viewport_json: string | null;
+  message: string;
+  category: string | null;
+  status: string;
+  created_at: string;
+  hasScreenshot: boolean;
+}
+
+function loadInbox(slug?: string, status?: string): InboxItem[] {
+  runMigrations();
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT f.*, o.slug AS slug,
+        EXISTS (SELECT 1 FROM feedback_attachments a
+                WHERE a.feedback_id = f.id AND a.kind = 'screenshot') AS hasScreenshot
+       FROM feedback_items f
+       JOIN organizations o ON o.id = f.organization_id
+       WHERE (? IS NULL OR o.slug = ?) AND (? IS NULL OR f.status = ?)
+       ORDER BY f.created_at DESC, f.id DESC`
+    )
+    .all(slug ?? null, slug ?? null, status ?? null, status ?? null) as (Omit<
+      InboxItem,
+      "hasScreenshot"
+    > & { hasScreenshot: number })[];
+  return rows.map((r) => ({ ...r, hasScreenshot: r.hasScreenshot === 1 }));
+}
+
+/** BBox (submit-time pixels) → CSS percentages over the screenshot. */
+
+export default async function FeedbackPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ slug?: string; status?: string }>;
+}) {
+  const { slug, status } = await searchParams;
+  const items = loadInbox(slug, status);
   return (
-    <main style={{ fontFamily: "system-ui", padding: 32 }}>
+    <main style={{ fontFamily: "system-ui", padding: 32, maxWidth: 960 }}>
       <h1>Feedback inbox</h1>
-      <p>No feedback yet. The inbox UI lands in Task 8.</p>
+      <p style={{ color: "#555" }}>
+        {items.length} item{items.length === 1 ? "" : "s"}
+        {slug ? ` for ${slug}` : ""}
+        {status ? ` with status ${status}` : ""}. Versions shown are pinned at submit time.
+      </p>
+      {items.length === 0 ? (
+        <p>No feedback yet.</p>
+      ) : (
+        <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: 24 }}>
+          {items.map((item) => {
+            const overlay = bboxOverlayStyle(item.bbox_json, item.viewport_json);
+            return (
+              <li
+                key={item.id}
+                style={{ border: "1px solid #ddd", borderRadius: 8, padding: 16 }}
+                data-testid={`feedback-${item.id}`}
+              >
+                <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                  <strong>#{item.id}</strong>
+                  <span
+                    style={{
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      background: "#f1f5f9",
+                      fontSize: 12,
+                    }}
+                  >
+                    {item.status}
+                  </span>
+                  <span style={{ fontSize: 12, color: "#555" }}>
+                    {item.slug} · version {item.preview_version_id} · {item.page}
+                  </span>
+                </div>
+                <p style={{ margin: "8px 0" }}>{item.message}</p>
+                {item.target || item.category ? (
+                  <p style={{ margin: "0 0 8px", fontSize: 12, color: "#555" }}>
+                    {[item.target, item.category].filter(Boolean).join(" · ")}
+                  </p>
+                ) : null}
+                {item.hasScreenshot ? (
+                  <div style={{ position: "relative", display: "inline-block", maxWidth: "100%" }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`/api/feedback/${item.id}/screenshot`}
+                      alt={`Screenshot for feedback #${item.id}`}
+                      style={{ maxWidth: "100%", display: "block", borderRadius: 4 }}
+                    />
+                    {overlay ? <div style={overlay} data-testid={`feedback-${item.id}-bbox`} /> : null}
+                  </div>
+                ) : (
+                  <p style={{ fontSize: 12, color: "#888" }}>Screenshot pending — the worker captures it shortly.</p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </main>
   );
 }

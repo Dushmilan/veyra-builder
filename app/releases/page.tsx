@@ -1,5 +1,5 @@
 import { getDb, runMigrations } from "../../lib/db";
-import { isBudgetExhausted, prodDbNameFor } from "../../worker/release";
+import { approvalStatus, isBudgetExhausted, prodDbNameFor, type ReleaseDeps } from "../../worker/release";
 
 /**
  * Task 10 releases UI: customer approvals (frozen SHA + live validity),
@@ -37,6 +37,37 @@ interface ProdReleaseRow {
 function shortHash(value: string | null, len = 12): string {
   if (!value) return "—";
   return value.length > len ? value.slice(0, len) : value;
+}
+
+export interface ApprovalDisplay extends ApprovalRow {
+  /** Live validity: frozen SHA recomputed against the current branch HEAD. */
+  liveValid: boolean;
+  liveReason: string | null;
+}
+
+/**
+ * Approvals annotated with live validity. The stored `valid` column only
+ * records explicit operator revocation — a post-approval commit invalidates
+ * the approval in the backend (`approvalStatus` HEAD comparison) without
+ * touching the row, so the UI must recompute per row instead of trusting
+ * the column. `releaseDeps` is injectable for tests (production uses the
+ * real branch-HEAD reader; an unreadable HEAD falls back to the column).
+ */
+export async function loadApprovalDisplays(
+  slug?: string,
+  releaseDeps: ReleaseDeps = {}
+): Promise<ApprovalDisplay[]> {
+  const rows = listApprovals(slug);
+  return Promise.all(
+    rows.map(async (row) => {
+      try {
+        const live = await approvalStatus(row.id, releaseDeps);
+        return { ...row, liveValid: live.valid, liveReason: live.reason };
+      } catch {
+        return { ...row, liveValid: row.valid === 1, liveReason: null };
+      }
+    })
+  );
 }
 
 function listApprovals(slug?: string): ApprovalRow[] {
@@ -86,7 +117,7 @@ export default async function ReleasesPage({
 }) {
   const { slug } = await searchParams;
   runMigrations();
-  const approvals = listApprovals(slug);
+  const approvals = await loadApprovalDisplays(slug);
   const releases = listProdReleases(slug);
   const exhausted = slug ? isBudgetExhausted(slug) : false;
   const active = releases.find((r) => r.status === "active") ?? null;
@@ -166,10 +197,12 @@ export default async function ReleasesPage({
                     {shortHash(a.frozen_artifact_digest)}
                   </td>
                   <td style={{ padding: 8 }}>
-                    {a.valid === 1 ? (
+                    {a.liveValid ? (
                       <span style={{ color: "#15803d" }}>valid</span>
                     ) : (
-                      <span style={{ color: "#b91c1c" }}>invalid — branch moved after approval</span>
+                      <span style={{ color: "#b91c1c" }} title={a.liveReason ?? ""}>
+                        invalid — branch moved after approval
+                      </span>
                     )}
                   </td>
                 </tr>

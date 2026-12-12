@@ -71,7 +71,7 @@ function okReleaseDeps(overrides: Partial<ReleaseDeps> = {}): ReleaseDeps {
   return {
     buildRelease: async (_worktree, versionId) => join("prod-releases", String(versionId)),
     worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
-    provisionProdDb: async (slug) => ({ dbName: `bop_prod_${slug}` }),
+    provisionProdDb: async (slug) => ({ dbName: `bop_prod_${slug.replace(/-/g, "_")}` }),
     runMigrationsForward: async () => {},
     snapshotDb: async (dbName, slug) => {
       const p = join(tmpdir(), `snap-${slug}-${snapshots.length}.dump`);
@@ -200,5 +200,66 @@ describe("production release + rollback", () => {
       session.id
     );
     expect(isBudgetExhausted("budget-org")).toBe(true);
+  });
+
+  test("prod ports are allocated once: baked and bound ports match", async () => {
+    const v = seedVersion("port-org", SHA_A);
+    const tracker = headTracker(SHA_A);
+    await approveVersion(v, tracker.deps);
+    // A scanner that hands out a different pair per call: two scans would
+    // bake API_URL for the first pair but bind the second.
+    const issued = [
+      { apiPort: 4310, webPort: 4320 },
+      { apiPort: 4330, webPort: 4340 },
+    ];
+    let calls = 0;
+    let baked: number | null = null;
+    const res = await releaseToProduction(v, {
+      ...okReleaseDeps(),
+      getBranchHead: tracker.deps.getBranchHead,
+      findPorts: async () => {
+        const p = issued[Math.min(calls, issued.length - 1)];
+        calls += 1;
+        return p;
+      },
+      buildRelease: async (_wt, _vid, opts) => {
+        baked = opts?.apiPort ?? null;
+        return join("prod-releases", String(_vid));
+      },
+    });
+    expect(calls).toBe(1);
+    expect(baked).toBe(4310);
+    expect(res.apiPort).toBe(4310);
+    expect(res.webPort).toBe(4320);
+  });
+
+  test("rollback stops already-started procs when a later spawn fails", async () => {
+    const v4 = seedVersion("leak-org", SHA_A);
+    const v5 = seedVersion("leak-org", SHA_B);
+    const t4 = headTracker(SHA_A);
+    await approveVersion(v4, t4.deps);
+    const base = okReleaseDeps({ getBranchHead: t4.deps.getBranchHead });
+    await releaseToProduction(v4, base);
+    const t5 = headTracker(SHA_B);
+    await approveVersion(v5, t5.deps);
+    await releaseToProduction(v5, { ...base, getBranchHead: t5.deps.getBranchHead });
+    let apiStops = 0;
+    await expect(
+      rollbackProduction("leak-org", {
+        ...base,
+        spawnProd: async (kind) => {
+          if (kind === "web") throw new Error("web spawn blew up");
+          return {
+            stop: async () => {
+              apiStops += 1;
+            },
+          };
+        },
+      })
+    ).rejects.toThrow(/blew up/);
+    // The already-started api proc was reaped, not leaked.
+    expect(apiStops).toBe(1);
+    // The failed rollback flips nothing: v5 stays active.
+    expect((await prodStatus("leak-org")).version).toBe(v5);
   });
 });

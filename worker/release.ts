@@ -44,7 +44,7 @@ export interface ReleaseDeps {
   /** Live org-branch HEAD (default: `git rev-parse HEAD` in the worktree). */
   getBranchHead?: (slug: string) => string | null;
   /** Clean rebuild from the frozen SHA (default: real clean-checkout build). */
-  buildRelease?: (worktree: string, versionId: number) => Promise<string>;
+  buildRelease?: (worktree: string, versionId: number, opts?: { apiPort: number }) => Promise<string>;
   /** Org checkout (default: the org worktree path). */
   worktreeFor?: (slug: string) => string;
   /** Provision the prod DB (default: real CREATE DATABASE + app role). */
@@ -421,14 +421,18 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
 
   // Clean rebuild from the frozen SHA — never byte-promotion of preview
   // artifacts (API_URL is baked into `.next/routes-manifest.json`).
+  //
+  // Ports are allocated ONCE and reused for both the build and the bind: a
+  // second scan could diverge under a concurrent allocation and bake the
+  // wrong API_URL into the web bundle.
+  const ports = await (deps.findPorts ?? findProdPorts)(ctx.slug);
   const worktree = (deps.worktreeFor ?? worktreePathFor)(ctx.slug);
   const releaseDir = await (deps.buildRelease ??
-    (async (wt, vid) => {
+    (async (wt, vid, opts) => {
       const { buildRelease } = await import("./publish");
-      return buildRelease(wt, vid, { apiPort: (await (deps.findPorts ?? findProdPorts)(ctx.slug)).apiPort });
-    }))(worktree, versionId);
+      return buildRelease(wt, vid, { apiPort: opts?.apiPort ?? ports.apiPort });
+    }))(worktree, versionId, { apiPort: ports.apiPort });
 
-  const ports = await (deps.findPorts ?? findProdPorts)(ctx.slug);
   const env = prodEnvFor(ctx.slug, dbName, ports.apiPort, ports.webPort);
   const spawn = deps.spawnProd ?? defaultSpawnProd;
   const spawnOpts: ProdSpawnOpts = { releaseDir, apiPort: ports.apiPort, webPort: ports.webPort, env };
@@ -530,19 +534,34 @@ export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {})
   await (deps.restoreDb ?? defaultRestoreDb)(dbName, current.snapshot_path);
 
   const priorCtx = getVersionContext(prior.version_id);
+  // Reuse the retained ports; scan only when the prior release predates
+  // port persistence (single scan — see the release path note above).
+  const needFreshPorts = prior.api_port == null || prior.web_port == null;
+  const freshPorts = needFreshPorts ? await (deps.findPorts ?? findProdPorts)(slug) : null;
+  const ports: ProdPorts = {
+    apiPort: prior.api_port ?? (freshPorts as ProdPorts).apiPort,
+    webPort: prior.web_port ?? (freshPorts as ProdPorts).webPort,
+  };
   const worktree = (deps.worktreeFor ?? worktreePathFor)(slug);
   const releaseDir = await (deps.buildRelease ?? (async () => prodReleaseDirFor(prior.version_id)))(
     worktree,
-    prior.version_id
+    prior.version_id,
+    { apiPort: ports.apiPort }
   );
-  const ports: ProdPorts = {
-    apiPort: prior.api_port ?? (await (deps.findPorts ?? findProdPorts)(slug)).apiPort,
-    webPort: prior.web_port ?? (await (deps.findPorts ?? findProdPorts)(slug)).webPort,
-  };
   const env = prodEnvFor(slug, dbName, ports.apiPort, ports.webPort);
   const spawn = deps.spawnProd ?? defaultSpawnProd;
   const spawnOpts: ProdSpawnOpts = { releaseDir, apiPort: ports.apiPort, webPort: ports.webPort, env };
-  const procs: Stoppable[] = [await spawn("api", spawnOpts), await spawn("web", spawnOpts), await spawn("worker", spawnOpts)];
+  // Same push-with-cleanup pattern as the release path: a failing later
+  // spawn must not leak the already-started procs.
+  const procs: Stoppable[] = [];
+  try {
+    procs.push(await spawn("api", spawnOpts));
+    procs.push(await spawn("web", spawnOpts));
+    procs.push(await spawn("worker", spawnOpts));
+  } catch (err) {
+    await Promise.all(procs.map((p) => p.stop()));
+    throw err;
+  }
   const wait = deps.waitReady ?? ((url: string) => waitForReadyz(url));
   try {
     await wait(`http://127.0.0.1:${ports.apiPort}/api/v1/readyz`);

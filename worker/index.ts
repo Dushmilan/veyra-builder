@@ -9,10 +9,13 @@ export interface Job {
 
 /** Claim the oldest queued job atomically (single UPDATE...RETURNING). Returns null when idle. */
 export function claimNextJob(): Job | null {
+  // Screenshot jobs are owned by the iteration pipeline (claimItemScreenshots
+  // in worker/iterations.ts) — the daemon has no screenshot handler, so it
+  // must leave them queued instead of claiming and dropping them.
   const row = getDb()
     .prepare(
       `UPDATE jobs SET status = 'running', claimed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE id = (SELECT id FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1)
+       WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND kind != 'screenshot' ORDER BY id LIMIT 1)
        RETURNING id, kind, payload_json, status`
     )
     .get() as Job | undefined;

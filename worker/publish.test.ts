@@ -344,6 +344,7 @@ describe("preview env hygiene", () => {
     expect(env.HOME).toBe(buildHomeDir());
     expect(buildHomeDir().startsWith(process.env.BUILDER_DATA_DIR as string)).toBe(true);
     expect(env.HOME).not.toBe(process.env.HOME);
+    expect(env.NODE_ENV).toBe("production");
     expect(env.GOCACHE).toBeTruthy();
     expect(env.GOMODCACHE).toBeTruthy();
     expect(buildEnvExtra().HOME).toBe(buildHomeDir());

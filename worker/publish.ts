@@ -130,6 +130,11 @@ export function buildEnvExtra(): NodeJS.ProcessEnv {
   const goPath = process.env.GOPATH ?? join(homedir(), "go");
   const env: Record<string, string> = {
     HOME: buildHomeDir(),
+    // Production builds AND production serving: the Builder dev server's
+    // NODE_ENV=development must never leak in (Next refuses to build, and
+    // `next start` must serve the production bundle). This overrides the
+    // allowlisted NODE_ENV from safeBaseEnv.
+    NODE_ENV: "production",
     GOPATH: goPath,
     GOCACHE: process.env.GOCACHE ?? join(homedir(), ".cache", "go-build"),
     GOMODCACHE: process.env.GOMODCACHE ?? join(goPath, "pkg", "mod"),

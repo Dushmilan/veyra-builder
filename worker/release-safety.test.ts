@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
+import { findFreePort, isPortFree, spawnPreviewProc } from "../lib/process";
 import { frontendDirFor, lockfileHash, sharedDepsDirFor } from "../lib/deps";
 import { recordVersion } from "./validate";
 import { __resetPublishForTests, publishVersion, type PublishDeps } from "./publish";
@@ -14,8 +15,10 @@ import {
   defaultSpawnProd,
   prodSpawnPlan,
   prodStatus,
+  recordProdPid,
   releaseToProduction,
   rollbackProduction,
+  stopOrphanedProdProcs,
   __resetReleaseForTests,
   type ProdSpawnOpts,
   type ReleaseDeps,
@@ -558,6 +561,82 @@ describe("release safety: rollback retry", () => {
     ]);
   });
 });
+describe("orphan prod proc reconcile (review I3)", () => {
+  // Real bound-port sleeper (node net server via spawnPreviewProc).
+  async function boundSleeper(port: number) {
+    const proc = spawnPreviewProc({
+      cmd: process.execPath,
+      args: ["-e", `require("node:net").createServer().listen(${port}, "127.0.0.1")`],
+      cwd: tmpdir(),
+      env: process.env,
+    });
+    const deadline = Date.now() + 10_000;
+    while ((await isPortFree(port)) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    if (!proc.alive) throw new Error(`sleeper on ${port} died before binding`);
+    return proc;
+  }
+
+  test("pidfile-known orphan bound to the port is stopped and the port freed", async () => {
+    const apiPort = await findFreePort(19_000 + (process.pid % 500));
+    const webPort = apiPort + 1;
+    const proc = await boundSleeper(apiPort);
+    try {
+      expect(proc.pid).toBeGreaterThan(0);
+      recordProdPid({ apiPort, webPort }, "api", proc.pid as number, [String(apiPort)]);
+      const stopped = await stopOrphanedProdProcs({ apiPort, webPort });
+      expect(stopped).toEqual([proc.pid]);
+      expect(await isPortFree(apiPort)).toBe(true);
+      expect(proc.alive).toBe(false);
+    } finally {
+      await proc.stop();
+    }
+  }, 20_000);
+
+  test("cmdline mismatch: unknown binder is never killed", async () => {
+    const apiPort = await findFreePort(19_500 + (process.pid % 500));
+    const webPort = apiPort + 1;
+    const proc = await boundSleeper(apiPort);
+    try {
+      recordProdPid({ apiPort, webPort }, "api", proc.pid as number, ["no-such-substring-xyz"]);
+      const stopped = await stopOrphanedProdProcs({ apiPort, webPort });
+      expect(stopped).toEqual([]);
+      expect(proc.alive).toBe(true);
+    } finally {
+      await proc.stop();
+    }
+  }, 20_000);
+
+  test("rollback refuses on taken retained ports BEFORE any DB restore", async () => {
+    const v1 = seedVersion("gate-rbports", SHA_A);
+    const h1 = () => SHA_A;
+    await approveVersion(v1, { getBranchHead: h1 });
+    await releaseToProduction(v1, okReleaseDeps({ getBranchHead: h1 }));
+    const v2 = seedVersion("gate-rbports", SHA_B);
+    const h2 = () => SHA_B;
+    await approveVersion(v2, { getBranchHead: h2 });
+    await releaseToProduction(v2, okReleaseDeps({ getBranchHead: h2 }));
+    let restores = 0;
+    await expect(
+      rollbackProduction(
+        "gate-rbports",
+        okReleaseDeps({
+          checkPortsFree: async () => {
+            throw new Error("api port 4210 is already bound (ports_not_free)");
+          },
+          restoreDb: async () => {
+            restores += 1;
+          },
+        })
+      )
+    ).rejects.toThrow(/ports_not_free/);
+    // The ports gate now precedes the restore: refusal untouched DB+pointer.
+    expect(restores).toBe(0);
+    expect((await prodStatus("gate-rbports")).version).toBe(v2);
+  });
+});
+
 describe("release safety: rollback stack", () => {
   test("rollback restores the prior release and marks the bad release superseded", async () => {
     const v1 = seedVersion("gate-rb", SHA_A);

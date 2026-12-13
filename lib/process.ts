@@ -20,6 +20,8 @@ export interface PreviewProc extends Stoppable {
   stop: () => Promise<void>;
   /** True while the underlying child is believed alive. */
   readonly alive: boolean;
+  /** OS pid of the child (undefined when the OS did not assign one). */
+  readonly pid: number | undefined;
 }
 
 class ChildPreviewProc implements PreviewProc {
@@ -37,30 +39,43 @@ class ChildPreviewProc implements PreviewProc {
     return this._alive && this.child?.exitCode === null;
   }
 
+  get pid(): number | undefined {
+    return this.child?.pid;
+  }
+
   async stop(): Promise<void> {
     const child = this.child;
-    if (!child || child.exitCode !== null) {
+    // Already-exited covers BOTH exit paths: a signal-killed child has
+    // exitCode === null but signalCode set — without the signalCode check
+    // the once("exit") below would never fire and stop() would hang.
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
       this._alive = false;
       return;
     }
     await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
       const timer = setTimeout(() => {
         try {
           child.kill("SIGKILL");
         } catch {
-          // Already gone; the close handler below still resolves.
+          // Already gone; the exit handler below still resolves.
         }
       }, 5000);
       timer.unref?.();
-      child.once("exit", () => {
-        clearTimeout(timer);
-        resolve();
-      });
+      // Re-check after arming the timer: exited between the guard above
+      // and listener registration must not strand the promise.
+      if (child.exitCode !== null || child.signalCode !== null) {
+        done();
+        return;
+      }
+      child.once("exit", done);
       try {
         child.kill("SIGTERM");
       } catch {
-        clearTimeout(timer);
-        resolve();
+        done();
       }
     });
     this._alive = false;

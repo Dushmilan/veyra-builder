@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { frontendDirFor, lockfileHash, sharedDepsDirFor } from "../lib/deps";
 import { getDb, runMigrations } from "../lib/db";
@@ -665,6 +665,127 @@ export function prodSpawnPlan(
   };
 }
 
+/** Pidfile for one prod port pair: `data/prod-pids/<apiPort>-<webPort>.json`. */
+export function prodPidFileFor(ports: ProdPorts): string {
+  return join(dataDir(), "prod-pids", `${ports.apiPort}-${ports.webPort}.json`);
+}
+
+interface ProdPidEntry {
+  pid: number;
+  /** Substrings that must ALL appear in /proc/<pid>/cmdline before we kill it. */
+  expect: string[];
+}
+
+type ProdPidFile = Partial<Record<"api" | "web" | "worker", ProdPidEntry>>;
+
+/**
+ * Persist one spawned prod proc's identity outside the in-process
+ * `runningProd` map, so a later process (post-restart rollback, a fresh
+ * driver) can reconcile orphans by port instead of blindly refusing
+ * `ports_not_free` — or worse, flipping around live stale procs.
+ */
+export function recordProdPid(
+  ports: ProdPorts,
+  kind: "api" | "web" | "worker",
+  pid: number,
+  expect: string[]
+): void {
+  const path = prodPidFileFor(ports);
+  mkdirSync(join(dataDir(), "prod-pids"), { recursive: true });
+  let current: ProdPidFile = {};
+  try {
+    current = JSON.parse(readFileSync(path, "utf8")) as ProdPidFile;
+  } catch {
+    current = {};
+  }
+  current[kind] = { pid, expect };
+  writeFileSync(path, JSON.stringify(current));
+}
+
+function pidCmdlineMatches(pid: number, expect: string[]): boolean {
+  try {
+    const cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
+    return expect.every((s) => cmdline.includes(s));
+  } catch {
+    return false; // unreadable (dead or foreign-owned): never kill blind
+  }
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stop orphaned prod procs known ONLY by their pidfile for this port pair
+ * (spawned by a previous, now-dead Builder/driver process): kill a pid
+ * only when it is alive AND its /proc cmdline matches the recorded
+ * expectation (the exact binary / `next start -p <port>`), SIGTERM first,
+ * SIGKILL if the ports stay bound. Unknown binders are left alone — the
+ * caller's `checkPortsFree` then refuses safely. Returns stopped pids.
+ *
+ * Bounded hardening, not a supervisor: nothing restarts or health-checks
+ * procs (that remains the parked daemon task); this only makes
+ * rollback/restart safe against orphans from this fix onward.
+ */
+export async function stopOrphanedProdProcs(ports: ProdPorts): Promise<number[]> {
+  const path = prodPidFileFor(ports);
+  let entries: ProdPidFile;
+  try {
+    entries = JSON.parse(readFileSync(path, "utf8")) as ProdPidFile;
+  } catch {
+    return [];
+  }
+  const targets: number[] = [];
+  for (const entry of Object.values(entries)) {
+    if (!entry || typeof entry.pid !== "number") continue;
+    if (pidAlive(entry.pid) && pidCmdlineMatches(entry.pid, entry.expect ?? [])) {
+      targets.push(entry.pid);
+    }
+  }
+  if (targets.length === 0) return [];
+  for (const pid of targets) {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // Raced exit: fine.
+    }
+  }
+  const bothFree = async (): Promise<boolean> =>
+    (await isPortFree(ports.apiPort)) && (await isPortFree(ports.webPort));
+  const deadline = Date.now() + 5_000;
+  while (!(await bothFree()) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!(await bothFree())) {
+    for (const pid of targets) {
+      if (pidAlive(pid)) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Raced exit: fine.
+        }
+      }
+    }
+    const deadline2 = Date.now() + 2_000;
+    while (!(await bothFree()) && Date.now() < deadline2) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  if (await bothFree()) {
+    try {
+      rmSync(path, { force: true });
+    } catch {
+      // Pidfile cleanup is best-effort; binders are what matter.
+    }
+  }
+  return targets.filter((pid) => !pidAlive(pid));
+}
+
 export function defaultSpawnProd(
   kind: "api" | "web" | "worker",
   opts: ProdSpawnOpts
@@ -675,7 +796,18 @@ export function defaultSpawnProd(
     // Return an already-stopped handle so release/rollback flow uniformly.
     return { stop: async () => {} };
   }
-  return spawnPreviewProc(plan);
+  const proc = spawnPreviewProc(plan);
+  if (proc.pid !== undefined) {
+    try {
+      recordProdPid({ apiPort: opts.apiPort, webPort: opts.webPort }, kind, proc.pid, [
+        plan.cmd,
+        ...plan.args,
+      ]);
+    } catch {
+      // Pidfile is a reconcile aid, never a spawn blocker.
+    }
+  }
+  return proc;
 }
 
 export interface ReleaseResult {
@@ -956,35 +1088,49 @@ export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {})
   assertProdDbName(dbName, slug);
   if (!current.snapshot_path) throw new Error(`active release ${current.id} has no pre-flip snapshot; refusing rollback`);
 
-  // Ordering decision (deliberate restore-first): the restore runs BEFORE
-  // the rebuild/spawn/readyz below. Rebuilding first would run the OLD
-  // code against the NEW (bad-release) schema for readyz — a
-  // backward-incompatible migration would fail readyz spuriously even
-  // though the rollback itself would succeed. Restore-first guarantees
-  // readyz runs against the exact snapshot state the prior release serves.
-  //
-  // Known skew on rollback FAILURE: if the rebuild/spawn/readyz below
-  // fails, the prod DB is already restored while the pointer still names
-  // the bad release (restored data, bad pointer). That state is safe and
-  // self-healing: the snapshot restore is idempotent, nothing flipped, and
-  // a RETRY re-reads the same active row (snapshot_path intact) and walks
-  // the same restore → rebuild → readyz → flip path to consistency. Never
-  // "fix" a failed rollback by hand-editing the pointer — just retry the
-  // rollback. (Proven by the retry-after-failure test in
-  // worker/release-safety.test.ts.)
-  await (deps.restoreDb ?? defaultRestoreDb)(dbName, current.snapshot_path);
-
   const priorCtx = getVersionContext(prior.version_id);
   // Reuse the retained frozen ports; scan only when the prior release predates
-  // port persistence (single scan — see the release path note above). The
-  // reused pair must still probe free before anything spawns.
+  // port persistence (single scan — see the release path note above).
   const needFreshPorts = prior.api_port == null || prior.web_port == null;
   const freshPorts = needFreshPorts ? await (deps.findPorts ?? findProdPorts)(slug) : null;
   const ports: ProdPorts = {
     apiPort: prior.api_port ?? (freshPorts as ProdPorts).apiPort,
     webPort: prior.web_port ?? (freshPorts as ProdPorts).webPort,
   };
+  // Ports gate BEFORE the DB restore (review I3): reconcile orphaned procs
+  // by pidfile (a previous Builder/driver process may have left them
+  // bound with an empty in-process map), then require the retained pair
+  // free. A refusal here leaves DB + pointer untouched — previously this
+  // check ran after restore-first, stranding restored data under the bad
+  // pointer. Unknown binders still refuse (safe, pre-restore).
+  await stopOrphanedProdProcs(ports);
   await (deps.checkPortsFree ?? checkProdPortsFree)(ports);
+  // Also take down the bad release's orphaned procs (pidfile-known only)
+  // so they stop serving the bad code once the rollback proceeds; the
+  // in-process handles are stopped post-flip below as before.
+  if (current.api_port != null && current.web_port != null) {
+    await stopOrphanedProdProcs({ apiPort: current.api_port, webPort: current.web_port });
+  }
+
+  // Ordering decision (deliberate restore-before-rebuild): the restore runs
+  // BEFORE the rebuild/spawn/readyz below (but AFTER the ports gate above).
+  // Rebuilding first would run the OLD code against the NEW (bad-release)
+  // schema for readyz — a backward-incompatible migration would fail
+  // readyz spuriously even though the rollback itself would succeed.
+  // Restore-first guarantees readyz runs against the exact snapshot state
+  // the prior release serves.
+  //
+  // Known skew on rollback FAILURE: if the rebuild/spawn/readyz below
+  // fails, the prod DB is already restored while the pointer still names
+  // the bad release (restored data, bad pointer). That state is safe and
+  // self-healing: the snapshot restore is idempotent, nothing flipped, and
+  // a RETRY re-reads the same active row (snapshot_path intact) and walks
+  // the same ports-gate → restore → rebuild → readyz → flip path to
+  // consistency. Never "fix" a failed rollback by hand-editing the
+  // pointer — just retry the rollback. (Proven by the retry-after-failure
+  // test in worker/release-safety.test.ts.)
+  await (deps.restoreDb ?? defaultRestoreDb)(dbName, current.snapshot_path);
+
   // Frozen rebuild of the prior release: pristine checkout of the SHA the
   // prior release shipped (recorded at release time, falling back to the
   // version's current SHA) — never the live org worktree. The default

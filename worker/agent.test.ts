@@ -9,6 +9,7 @@ import {
   buildAgentEnv,
   collectChildUsage,
   ensureAgentHome,
+  ensureCommitted,
   exportSessionUsage,
   opencodeBin,
   parseRunOutput,
@@ -272,4 +273,61 @@ describe("agent runner", () => {
       delete process.env.OPENCODE_BIN;
     }
   }, 60_000);
+});
+
+describe("ensureCommitted (agent commit fallback)", () => {
+  function tmpRepo(): { dir: string; head: string } {
+    const dir = join(tmpdir(), `veyra-commit-fallback-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+    mkdirSync(dir, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+    writeFileSync(join(dir, "a.txt"), "baseline\n");
+    execFileSync("git", ["add", "."], { cwd: dir });
+    execFileSync("git", ["commit", "-qm", "baseline"], { cwd: dir });
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+    return { dir, head };
+  }
+
+  const env = (): NodeJS.ProcessEnv => ({ ...process.env });
+
+  test("clean tree at the same HEAD: returns HEAD, creates no commit", () => {
+    const { dir, head } = tmpRepo();
+    try {
+      expect(ensureCommitted(dir, env(), head)).toBe(head);
+      const n = execFileSync("git", ["rev-list", "--count", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+      expect(n).toBe("1");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("dirty tree at the same HEAD: commits the edits and returns the new SHA", () => {
+    const { dir, head } = tmpRepo();
+    try {
+      writeFileSync(join(dir, "a.txt"), "changed\n");
+      writeFileSync(join(dir, "b.txt"), "new\n");
+      const sha = ensureCommitted(dir, env(), head);
+      expect(sha).not.toBe(head);
+      const status = execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }).trim();
+      expect(status).toBe("");
+      const shown = execFileSync("git", ["show", `${sha}:a.txt`], { cwd: dir, encoding: "utf8" });
+      expect(shown).toContain("changed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("HEAD already moved: returns the new HEAD untouched", () => {
+    const { dir, head } = tmpRepo();
+    try {
+      writeFileSync(join(dir, "a.txt"), "agent commit\n");
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "agent"], { cwd: dir });
+      const moved = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+      expect(ensureCommitted(dir, env(), head)).toBe(moved);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

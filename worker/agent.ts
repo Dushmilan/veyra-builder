@@ -387,6 +387,32 @@ function gitHead(cwd: string, env: NodeJS.ProcessEnv): string {
   return execFileSync("git", ["rev-parse", "HEAD"], { cwd, env, encoding: "utf8" }).trim();
 }
 
+/**
+ * Guarantee the agent's edits land in a commit: if HEAD did not move
+ * during the turn but the tree is dirty, commit on the agent's behalf
+ * (prompt already instructs the agent to commit; some turns exit 0
+ * without doing so). Without this the pipeline would validate/publish
+ * the PRE-turn HEAD while building the dirty tree — the recorded SHA
+ * would silently not match the shipped code. Returns the HEAD to record.
+ */
+export function ensureCommitted(worktree: string, env: NodeJS.ProcessEnv, headBefore: string): string {
+  const head = gitHead(worktree, env);
+  if (head !== headBefore) return head;
+  const dirty = execFileSync("git", ["status", "--porcelain"], { cwd: worktree, env, encoding: "utf8" }).trim();
+  if (!dirty) return head;
+  execFileSync("git", ["add", "-A"], { cwd: worktree, env });
+  execFileSync(
+    "git",
+    [
+      "-c", "user.name=VEYRA Builder",
+      "-c", "user.email=builder@localhost",
+      "commit", "-qm", "veyra: agent changes (pipeline commit-on-behalf)",
+    ],
+    { cwd: worktree, env }
+  );
+  return gitHead(worktree, env);
+}
+
 interface Spawned {
   child: ChildProcess;
   done: Promise<{ code: number | null; stdout: string; stderr: string }>;
@@ -473,6 +499,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   };
 
   const dbSessionId = ensureDbSession(args.slug, args.budget);
+  const headBefore = gitHead(worktree, env);
   reserveTokens(dbSessionId, estimateTokens(args.prompt));
   const runRow = getDb()
     .prepare("INSERT INTO agent_runs (session_id) VALUES (?) RETURNING id")
@@ -557,7 +584,9 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
 
   const usage = exportSessionUsage(sessionId, env, worktree, home);
   recordActual(runId, usage);
-  const commitSha = gitHead(worktree, env);
+  // Commit-on-behalf fallback: never return a SHA that predates the
+  // agent's edits while the tree carries them uncommitted.
+  const commitSha = ensureCommitted(worktree, env, headBefore);
   getDb().prepare("UPDATE agent_runs SET commit_sha = ? WHERE id = ?").run(commitSha, runId);
   return { commitSha, sessionId, usage };
 }

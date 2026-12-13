@@ -101,3 +101,91 @@ pre-existing `lib/seed.test.ts` role-drift failures (BASE-identical, untouched).
   documented dev-stack assumption in code; override via env elsewhere.
 - Demo driver lived in `/tmp/opencode` (runtime only, uncommitted); all
   durable state is in builder.db / worktrees / PG as produced by the app.
+
+---
+
+# Fix round 1 (task-demo review — commits 9234c76, 3c4049f, bc3edee)
+
+## I1 — moved-HEAD + dirty lineage hole: ADDRESSED (9234c76)
+`ensureCommitted(worktree, env)` no longer takes `headBefore`: after every
+agent turn it commits whenever the tree is dirty — agent never committed,
+or committed then kept editing — so the recorded SHA's tree always equals
+the tree preview built from (preview builds the live worktree; release
+rebuilds the frozen SHA). Choice rationale: commit (not fail) in both
+branches — the worktree is dedicated to this org's agent pipeline, so
+anything dirty at turn end is turn output, and the validation gates still
+judge the committed result; failing moved+dirty turns would churn
+needs-clarification for harmless leftovers. The `git add -A` sweep facet
+(the demo's vitest.config.ts observation) is inherent to that contract
+and documented on the function.
+Covering tests (`worker/agent.test.ts`): clean→HEAD untouched;
+dirty-unmoved→commit; moved-clean→new HEAD; **new moved+dirty→leftovers
+committed, tree clean, both contents present in the returned SHA tree**.
+Command: `npx vitest run worker/agent.test.ts` → 19 passed.
+
+## I2 — streamed snapshot durability + untested docker fallback: ADDRESSED (3c4049f)
+`runPgToolStreamed` rewritten settle-once: success requires child exit 0
+**and** the output WriteStream `finish` (awaited in the close handler);
+`child.stdin`/`child.stdout`/output-file/input-file all wire `error` →
+reject (+child kill); dump success now also requires a non-empty file
+(`statSync.size > 0`, not mere `existsSync`). `runPgToolStreamed`,
+`defaultSnapshotDb`, `defaultRestoreDb` exported for tests.
+Covering tests (`worker/release-safety.test.ts`, fake `docker` node stub
+on a stub-only PATH forcing the fallback hermetically): dump streams to a
+complete file (exact length + marker) before resolving; restore streams
+snapshot bytes through stdin intact (byte-equal capture); tool exit 3
+rejects with the code surfaced. (The flush race fixed here is
+timing-dependent, so no deterministic RED existed for the old resolve —
+honest note; the other two tests guard the seams.)
+Command: `npx vitest run worker/release-safety.test.ts` → 28 passed.
+
+## I3 — unsupervised orphan prod procs: BOUNDED HARDENING DONE, supervisor OPEN (bc3edee)
+Addressed within this round:
+- `PreviewProc.pid` exposed (`lib/process.ts`); `defaultSpawnProd` persists
+  per-port-pair pidfiles (`data/prod-pids/<api>-<web>.json`) with cmdline
+  expectations (binary path / `next start -p <port>`) at spawn time.
+- `stopOrphanedProdProcs(ports)`: kills only pidfile-known pids whose
+  /proc cmdline matches (SIGTERM→poll→SIGKILL), unlinks the pidfile once
+  ports are free; unknown binders untouched.
+- Rollback reordered: retained-ports reconcile + `checkPortsFree` now run
+  **before** `restoreDb` (restore-before-rebuild rationale unchanged), and
+  the bad release's pidfile-known orphans are stopped pre-restore too. A
+  `ports_not_free` refusal now leaves DB + pointer untouched (previously:
+  restored data under the bad pointer).
+- Bonus latent bug found by the new test: `ChildPreviewProc.stop()` hung
+  forever on signal-killed children (`exitCode=null, signalCode≠null`
+  missed the guard; `once("exit")` never fired) — fixed with signalCode
+  checks + post-arm recheck. This also affected preview teardown paths.
+Covering tests (`worker/release-safety.test.ts`): real bound-port sleeper
+spawned via `spawnPreviewProc`, pidfile-recorded → stopped, port freed,
+`proc.alive=false` (this test exposed the stop() hang); cmdline-mismatch
+sleeper → never killed, still alive; rollback with taken retained ports →
+rejects `ports_not_free` with `restoreDb` call count still 0.
+**Open remainder (parked, with evidence):** a full supervisor — boot-time
+reattach/respawn of recorded procs, health monitoring, restart-on-crash —
+is the pre-existing daemon task and is NOT implemented here. Why it must
+stay parked rather than half-built in one round: reattach would require
+porting the in-process `runningProd` lifecycle to a daemon owning spawn
+supervision across Builder restarts (spawn-on-behalf, pid ownership,
+log capture — stdio is currently ignored), which is an architecture-level
+change touching the daemon task's scope; the bounded hardening above
+makes the reachable failure modes (orphan-blocked rollback, stale-proc
+serving after driver exit) safe and testable without pretending to
+supervise. Orphans from pre-fix releases have no pidfile: rollback then
+refuses pre-restore (safe) instead of corrupting state.
+Command: `npx vitest run worker/release-safety.test.ts` → 28 passed.
+
+## Verification
+- `npx tsc --noEmit` clean.
+- `npm test` → 336 passed, 4 failed — only the pre-existing
+  `lib/seed.test.ts` role-drift failures (untouched, unrelated).
+- Amended-code suites: `worker/agent.test.ts` 19/19;
+  `worker/release-safety.test.ts` 28/28; `worker/release.test.ts` green.
+
+## Review open question 1 (driver invocation / knob restart)
+Confirmed: the demo driver imported the server actions directly in its
+own tsx process (the :4001 server was untouched), which is why
+`BUILDER_TOKEN_BUDGET` took effect without a server restart.
+`resolveIterationBudget()` reads `process.env` at each `startIteration`
+call; in a long-lived server process the env is fixed at launch, so
+operators must restart the Builder server for a knob change to apply.

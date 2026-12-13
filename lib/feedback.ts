@@ -70,6 +70,8 @@ export interface FeedbackRow {
   category: string | null;
   status: FeedbackStatus;
   created_at: string;
+  /** Data-root-relative upload path (`feedback/<slug>/<id>.<ext>`), null when none attached. */
+  screenshot_path: string | null;
 }
 
 export interface SubmitFeedbackInput {
@@ -81,6 +83,12 @@ export interface SubmitFeedbackInput {
   viewport?: FeedbackViewport | string | null;
   message: string;
   category?: string | null;
+  /**
+   * Optional customer screenshot upload. Validated and stored by
+   * recordFeedback (PNG/JPEG magic, 5 MiB cap); when present the Playwright
+   * capture job is skipped — the item already has its image.
+   */
+  screenshot?: { bytes: Buffer | Uint8Array; filename?: string } | null;
 }
 
 /**
@@ -163,7 +171,9 @@ export function parseFeedbackBody(raw: unknown): ParsedFeedbackBody {
  * Submit feedback for an org's live preview. Resolves the org + ACTIVE
  * preview version server-side from the routing table via the org's preview
  * host — client-supplied org/version ids are not part of the input type and
- * are never consulted. Returns the new row id and enqueues a screenshot job.
+ * are never consulted. Returns the new row id and enqueues a screenshot job,
+ * unless the caller attached an upload (the item already has its image, so
+ * no Playwright capture is queued).
  */
 export function submitFeedback(input: SubmitFeedbackInput): { id: number } {
   if (!input.slug || typeof input.slug !== "string") {
@@ -178,8 +188,11 @@ export function submitFeedback(input: SubmitFeedbackInput): { id: number } {
     viewportJson: parsed.viewportJson,
     message: parsed.message,
     category: parsed.category,
+    screenshot: input.screenshot ?? null,
   });
-  enqueueJob("screenshot", { feedbackId: id, slug: input.slug });
+  if (!input.screenshot?.bytes || input.screenshot.bytes.length === 0) {
+    enqueueJob("screenshot", { feedbackId: id, slug: input.slug });
+  }
   return { id };
 }
 

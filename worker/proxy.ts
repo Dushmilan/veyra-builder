@@ -1,4 +1,9 @@
 import { getDb, runMigrations } from "../lib/db";
+import {
+  ScreenshotUploadError,
+  validateFeedbackScreenshot,
+  writeFeedbackScreenshot,
+} from "../lib/feedback-screenshots";
 
 /**
  * Task 6 preview proxy routing (Task 6).
@@ -194,6 +199,14 @@ export interface FeedbackInput {
   bboxJson?: string | null;
   viewportJson?: string | null;
   category?: string | null;
+  /**
+   * Optional customer screenshot upload (`screenshot` file field). Validated
+   * (PNG/JPEG magic, 5 MiB cap, safe filename) BEFORE any insert; stored
+   * under `data/feedback/<slug>/<feedbackId>.<ext>` inside the same
+   * transaction that inserts the row, so a storage failure leaves no
+   * half-written row. Null/undefined keeps the file-less flow unchanged.
+   */
+  screenshot?: { bytes: Buffer | Uint8Array; filename?: string } | null;
 }
 
 /**
@@ -201,10 +214,20 @@ export interface FeedbackInput {
  * + active version and persist to `feedback_items` (consumed by the Task 8
  * inbox). Throws when the host has no live route — fail closed rather than
  * attributing feedback to the wrong version.
+ *
+ * With `screenshot`: magic bytes and the size cap are checked before the
+ * insert, then the row insert + file store + `screenshot_path` update commit
+ * atomically — validation failures throw before any DB change, and storage
+ * failures roll the insert back (a partial file is unlinked).
  */
 export function recordFeedback(input: FeedbackInput): number {
   if (!input.message || input.message.trim().length === 0) {
     throw new Error("feedback message must not be empty");
+  }
+  const screenshotBytes = input.screenshot?.bytes ?? null;
+  if (screenshotBytes && screenshotBytes.length > 0) {
+    // Fail before any insert: wrong magic/size must leave zero trace.
+    validateFeedbackScreenshot(screenshotBytes, input.screenshot?.filename);
   }
   const target = route(input.host);
   if (!target) {
@@ -216,9 +239,14 @@ export function recordFeedback(input: FeedbackInput): number {
     | { id: number }
     | undefined;
   if (!org) throw new Error(`unknown org for host ${JSON.stringify(input.host)}`);
-  const row = db
-    .prepare(
-      `INSERT INTO feedback_items
+  const upload =
+    screenshotBytes && screenshotBytes.length > 0 && input.screenshot
+      ? { bytes: screenshotBytes, filename: input.screenshot.filename }
+      : null;
+  const insert = db.transaction((screenshot: { bytes: Buffer | Uint8Array; filename?: string } | null): number => {
+    const row = db
+      .prepare(
+        `INSERT INTO feedback_items
          (organization_id, preview_version_id, page, target, bbox_json, viewport_json, message, category)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
     )
@@ -232,7 +260,18 @@ export function recordFeedback(input: FeedbackInput): number {
       input.message,
       input.category ?? null
     ) as { id: number };
-  return row.id;
+    if (screenshot) {
+      try {
+        const rel = writeFeedbackScreenshot(target.orgSlug, row.id, screenshot.bytes);
+        db.prepare("UPDATE feedback_items SET screenshot_path = ? WHERE id = ?").run(rel, row.id);
+      } catch (err) {
+        if (err instanceof ScreenshotUploadError) throw err;
+        throw new ScreenshotUploadError("screenshot_storage_failed", (err as Error).message);
+      }
+    }
+    return row.id;
+  });
+  return insert(upload);
 }
 
 export interface ForwardDeps {

@@ -1,5 +1,6 @@
 import { getDb, runMigrations } from "../../lib/db";
 import { bboxOverlayStyle } from "../../lib/feedback";
+import { ScreenshotUploadForm } from "./upload-form";
 
 /**
  * Task 8 feedback inbox: operator view over `feedback_items` with the
@@ -22,6 +23,7 @@ interface InboxItem {
   category: string | null;
   status: string;
   created_at: string;
+  screenshot_path: string | null;
   hasScreenshot: boolean;
 }
 
@@ -31,8 +33,8 @@ function loadInbox(slug?: string, status?: string): InboxItem[] {
   const rows = db
     .prepare(
       `SELECT f.*, o.slug AS slug,
-        EXISTS (SELECT 1 FROM feedback_attachments a
-                WHERE a.feedback_id = f.id AND a.kind = 'screenshot') AS hasScreenshot
+        (f.screenshot_path IS NOT NULL OR EXISTS (SELECT 1 FROM feedback_attachments a
+                WHERE a.feedback_id = f.id AND a.kind = 'screenshot')) AS hasScreenshot
        FROM feedback_items f
        JOIN organizations o ON o.id = f.organization_id
        WHERE (? IS NULL OR o.slug = ?) AND (? IS NULL OR f.status = ?)
@@ -109,6 +111,7 @@ export default async function FeedbackPage({
                 ) : (
                   <p style={{ fontSize: 12, color: "#888" }}>Screenshot pending — the worker captures it shortly.</p>
                 )}
+                {!item.hasScreenshot ? <ScreenshotUploadForm id={item.id} slug={item.slug} /> : null}
               </li>
             );
           })}

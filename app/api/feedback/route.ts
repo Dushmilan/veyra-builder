@@ -1,5 +1,9 @@
 import { getDb, runMigrations } from "../../../lib/db";
 import {
+  ScreenshotUploadError,
+  validateFeedbackScreenshot,
+} from "../../../lib/feedback-screenshots";
+import {
   getFeedback,
   isFeedbackStatus,
   listFeedback,
@@ -17,7 +21,14 @@ import {
  * `{page, target, bbox, viewport, category}` fields) and stamps
  * org + ACTIVE preview_version_id server-side from the routing table —
  * client-supplied organization/version ids are not read, never trusted.
- * A screenshot job is enqueued per item for the Playwright worker.
+ * A screenshot job is enqueued per item for the Playwright worker, unless
+ * the caller attached an upload (then the item already has its image).
+ *
+ * Uploads ride as multipart/form-data: the same text fields plus an optional
+ * `screenshot` file (PNG/JPEG magic only, 5 MiB cap, server-chosen filename
+ * `data/feedback/<slug>/<id>.<ext>`). Wrong magic → 400
+ * `invalid_screenshot_type`, oversize → 413 `screenshot_too_large`, storage
+ * failure → 500 with no half-written row. The JSON flow below is unchanged.
  */
 
 function json(data: unknown, status: number): Response {
@@ -31,6 +42,10 @@ function orgExists(slug: string): boolean {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const contentType = req.headers.get("content-type") ?? "";
+  if (contentType.includes("multipart/form-data")) {
+    return postMultipart(req);
+  }
   let raw: unknown;
   try {
     raw = await req.json();
@@ -66,6 +81,77 @@ export async function POST(req: Request): Promise<Response> {
     });
     return json({ id }, 201);
   } catch (err) {
+    if (/no live preview route/.test((err as Error).message)) {
+      return json({ error: "no active preview version for this organization" }, 409);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Multipart variant of POST: same text fields (read as strings) plus an
+ * optional `screenshot` file. An empty file part (plain form submit with no
+ * file chosen) counts as no upload — the file-less flow stays unchanged.
+ */
+async function postMultipart(req: Request): Promise<Response> {
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    return json({ error: "invalid multipart body" }, 400);
+  }
+  const text: Record<string, unknown> = {};
+  for (const [key, value] of form.entries()) {
+    if (typeof value === "string") text[key] = value;
+  }
+  if (typeof text.slug !== "string" || text.slug.length === 0) {
+    return json({ error: "slug is required" }, 400);
+  }
+  const file = form.get("screenshot");
+  let screenshot: { bytes: Buffer; filename?: string } | null = null;
+  if (file instanceof File && file.size > 0) {
+    const bytes = Buffer.from(await file.arrayBuffer());
+    try {
+      validateFeedbackScreenshot(bytes, file.name);
+    } catch (err) {
+      if (err instanceof ScreenshotUploadError) {
+        if (err.code === "screenshot_too_large") return json({ error: err.code }, 413);
+        return json({ error: err.code }, 400);
+      }
+      throw err;
+    }
+    screenshot = { bytes, filename: file.name };
+  }
+  let parsed;
+  try {
+    parsed = parseFeedbackBody(text);
+  } catch (err) {
+    return json({ error: (err as Error).message }, 400);
+  }
+  if (parsed.message.trim().length === 0) {
+    return json({ error: "feedback message must not be empty" }, 400);
+  }
+  if (!orgExists(text.slug)) {
+    return json({ error: `unknown organization ${JSON.stringify(text.slug)}` }, 404);
+  }
+  try {
+    const { id } = submitFeedback({
+      slug: text.slug,
+      page: parsed.page,
+      target: parsed.target,
+      bbox: parsed.bboxJson,
+      viewport: parsed.viewportJson,
+      message: parsed.message,
+      category: parsed.category,
+      screenshot,
+    });
+    return json({ id }, 201);
+  } catch (err) {
+    if (err instanceof ScreenshotUploadError) {
+      if (err.code === "screenshot_too_large") return json({ error: err.code }, 413);
+      if (err.code === "screenshot_storage_failed") return json({ error: err.code }, 500);
+      return json({ error: err.code }, 400);
+    }
     if (/no live preview route/.test((err as Error).message)) {
       return json({ error: "no active preview version for this organization" }, 409);
     }

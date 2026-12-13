@@ -19,6 +19,7 @@
 import { createServer, type IncomingMessage, type ServerResponse, request as httpRequest } from "node:http";
 import { connect as netConnect } from "node:net";
 import { isFeedbackRequest, isPortAllowedForOrg, normalizeHost, proxyHeadersFor, recordFeedback, resolveProxy } from "../worker/proxy";
+import { ScreenshotUploadError, parseMultipartFeedback } from "../lib/feedback-screenshots";
 
 export function proxyPort(): number {
   return Number(process.env.BUILDER_PROXY_PORT ?? 4000);
@@ -113,6 +114,35 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (resolution.intercepted === "feedback" && resolution.target) {
     try {
       const raw = await readBody(req);
+      // Upload-based screenshots arrive as multipart/form-data (file field
+      // `screenshot` + the same text fields as the JSON shape). The plain
+      // JSON flow below is untouched — byte-identical when no file rides.
+      const contentType = (req.headers["content-type"] as string | undefined) ?? "";
+      if (contentType.includes("multipart/form-data")) {
+        let fields: Record<string, string>;
+        let screenshot: { bytes: Buffer; filename: string } | null;
+        try {
+          ({ fields, screenshot } = parseMultipartFeedback(raw, contentType));
+        } catch {
+          sendJson(res, 400, { error: "invalid multipart body" });
+          return;
+        }
+        const id = recordFeedback({
+          host: hostHeader,
+          page: typeof fields.page === "string" ? fields.page : "/",
+          message: typeof fields.message === "string" ? fields.message : "",
+          target: typeof fields.target === "string" ? fields.target : null,
+          bboxJson: typeof fields.bboxJson === "string" ? fields.bboxJson : null,
+          viewportJson: typeof fields.viewportJson === "string" ? fields.viewportJson : null,
+          category: typeof fields.category === "string" ? fields.category : null,
+          screenshot:
+            screenshot && screenshot.bytes.length > 0
+              ? { bytes: screenshot.bytes, filename: screenshot.filename }
+              : null,
+        });
+        sendJson(res, 200, { id });
+        return;
+      }
       let payload: Record<string, unknown> = {};
       try {
         payload = JSON.parse(raw.toString("utf8") || "{}") as Record<string, unknown>;
@@ -131,6 +161,21 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       });
       sendJson(res, 200, { id });
     } catch (err) {
+      if (err instanceof ScreenshotUploadError) {
+        // Coded upload failures: wrong magic → 400, oversize → 413,
+        // storage error → 500. The non-file flow still falls through to
+        // the legacy 400 below, byte-identical.
+        if (err.code === "invalid_screenshot_type") {
+          sendJson(res, 400, { error: "invalid_screenshot_type" });
+          return;
+        }
+        if (err.code === "screenshot_too_large") {
+          sendJson(res, 413, { error: "screenshot_too_large" });
+          return;
+        }
+        sendJson(res, 500, { error: "screenshot_storage_failed" });
+        return;
+      }
       sendJson(res, 400, { error: (err as Error).message });
     }
     return;

@@ -567,3 +567,58 @@ export function recordVersion(input: RecordVersionInput): number {
     ) as { id: number };
   return row.id;
 }
+
+/**
+ * Recorded validation outcome for one preview version, read back from the
+ * `validation_result` column that `recordVersion` wrote.
+ *
+ * Grandfather rule: rows that predate recorded validation (NULL/empty text)
+ * or carry an unparseable payload fail OPEN with a logged warning — they
+ * were created before the gate existed, and blocking them would strand
+ * every legacy preview version. New rows always carry `{ ok, checks }`,
+ * so only genuinely old rows take this path. The warning goes to
+ * `console.warn` (not the throw path) so operators notice the gap.
+ */
+export function readRecordedValidation(versionId: number): { present: boolean; ok: boolean } {
+  runMigrations();
+  const row = getDb()
+    .prepare("SELECT validation_result FROM preview_versions WHERE id = ?")
+    .get(versionId) as { validation_result?: string | null } | undefined;
+  if (!row) throw new Error(`unknown preview version ${versionId}`);
+  const raw = row.validation_result;
+  if (!raw) return { present: false, ok: false };
+  try {
+    const parsed = JSON.parse(raw) as { ok?: unknown } | null;
+    if (parsed && typeof parsed === "object" && typeof parsed.ok === "boolean") {
+      return { present: true, ok: parsed.ok };
+    }
+  } catch {
+    // Unparseable payload: same grandfather path as a missing one.
+  }
+  return { present: false, ok: false };
+}
+
+/**
+ * Refuse to publish or production-release a version whose RECORDED
+ * validation result is not ok (closes the Phase 4.2 deferred item
+ * "publishVersion not verifying validation ok"). Reads the stored result —
+ * never re-runs validation, never trusts a caller-supplied flag — so an
+ * agent cannot talk its way past the gate. Legacy rows without a recorded
+ * result fail open with a `console.warn` (see `readRecordedValidation`).
+ * Throws carrying `validation_not_ok` otherwise.
+ */
+export function assertVersionValidated(versionId: number): void {
+  const rec = readRecordedValidation(versionId);
+  if (!rec.present) {
+    console.warn(
+      `version ${versionId} has no recorded validation result (legacy row predates validation_result); ` +
+        `allowing publish/release with a grandfather warning — re-validate before trusting this version`
+    );
+    return;
+  }
+  if (!rec.ok) {
+    throw new Error(
+      `refusing to ship version ${versionId}: its recorded validation result is not ok (validation_not_ok) — fix the failing checks and record a passing version first`
+    );
+  }
+}

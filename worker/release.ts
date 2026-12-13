@@ -1,13 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
 import { assertValidSha } from "../lib/diffguard";
-import { assertValidSlug, dataDir, worktreePathFor } from "../lib/git";
+import { assertValidSlug, dataDir, ensureMirror, worktreePathFor } from "../lib/git";
 import { allocatePorts } from "../lib/ports";
 import { envPrefixFor, redisUrl } from "../lib/provision";
 import { isPortFree, waitForReadyz, type Stoppable } from "../lib/process";
 import { ledgerTotal } from "../lib/tokens";
+import { assertVersionValidated } from "./validate";
 import { getVersionContext, type VersionContext } from "./publish";
 
 /**
@@ -19,16 +20,29 @@ import { getVersionContext, type VersionContext } from "./publish";
  * 2. ANY post-approval commit to the org branch invalidates the approval:
  *    `approvalStatus` compares the live branch HEAD against the frozen SHA
  *    at read time AND at release time — a mismatch reads invalid and
- *    `releaseToProduction` refuses to ship it.
- * 3. `releaseToProduction` rebuilds from the frozen SHA in a clean checkout
- *    (rebuild-at-release per the approved design: `next.config.ts` bakes
- *    API_URL into `.next/routes-manifest.json`, so preview artifacts are
- *    never byte-promoted), provisions `bop_prod_<slug>`, runs migrations
- *    forward, takes a `pg_dump` snapshot BEFORE the flip, starts
- *    API+web+worker, gates on `/api/v1/readyz`, then flips the active
- *    production release — retaining the prior release for rollback.
+ *    `releaseToProduction` refuses to ship it. The release gate additionally
+ *    requires a live `approved` row referencing the EXACT version id +
+ *    EXACT commit SHA (`approval_required` / `approval_sha_mismatch`):
+ *    stale approvals and hand-inserted rows can never ship.
+ * 3. `releaseToProduction` first refuses versions whose RECORDED
+ *    validation result is not ok (`validation_not_ok`; legacy rows without
+ *    a recorded result fail open with a logged warning), then rebuilds
+ *    from the frozen SHA in a clean checkout (rebuild-at-release per the
+ *    approved design: `next.config.ts` bakes API_URL into
+ *    `.next/routes-manifest.json`, so preview artifacts are never
+ *    byte-promoted), checks the target ports are free (`ports_not_free`),
+ *    requires the pre-flip snapshot (`snapshot_missing`), provisions
+ *    `bop_prod_<slug>`, runs migrations forward, takes a `pg_dump`
+ *    snapshot BEFORE the flip, starts API+web+worker, gates on
+ *    `/api/v1/readyz`, then flips the active production release —
+ *    retaining the prior release for rollback. Any spawn/readyz failure
+ *    tears the attempt down with the prior release still active (no
+ *    half-flipped state).
  * 4. `rollbackProduction` restores the dump + restarts the prior release
- *    (never `migrate down`).
+ *    (never `migrate down`), marks the bad release `superseded`, and flips
+ *    the pointer back. History is a stack walk via `prior_release_id` —
+ *    rolling back again walks to the next-older release, never a single
+ *    undo slot.
  *
  * Seed isolation: deterministic seed data is written ONLY to the preview
  * database `bop_org_<slug>` (see lib/seed.ts `seedPreviewDb`, which builds
@@ -43,9 +57,17 @@ export type OrgRef = string | number;
 export interface ReleaseDeps {
   /** Live org-branch HEAD (default: `git rev-parse HEAD` in the worktree). */
   getBranchHead?: (slug: string) => string | null;
+  /**
+   * Clean checkout of the frozen SHA to build from (default: a detached
+   * `git worktree add` of the SHA under `data/prod-checkouts/<sha>`).
+   * Production NEVER builds from the live org worktree: the worktree HEAD
+   * can move, and preview artifacts bake a per-environment API_URL — a
+   * prod build must come from a pristine tree at the exact frozen SHA.
+   */
+  cleanCheckout?: (sha: string) => Promise<string> | string;
   /** Clean rebuild from the frozen SHA (default: real clean-checkout build). */
   buildRelease?: (worktree: string, versionId: number, opts?: { apiPort: number }) => Promise<string>;
-  /** Org checkout (default: the org worktree path). */
+  /** Org checkout (legacy seam, kept for callers; the release/rollback paths build from `cleanCheckout`, not the live worktree). */
   worktreeFor?: (slug: string) => string;
   /** Provision the prod DB (default: real CREATE DATABASE + app role). */
   provisionProdDb?: (slug: string) => Promise<{ dbName: string }>;
@@ -59,6 +81,12 @@ export interface ReleaseDeps {
   spawnProd?: (kind: "api" | "web" | "worker", opts: ProdSpawnOpts) => Promise<Stoppable> | Stoppable;
   /** Next free prod port pair (default: scan up from the prod allocation). */
   findPorts?: (slug: string) => Promise<ProdPorts>;
+  /**
+   * Assert the chosen prod ports are actually free (default: probe both
+   * with `isPortFree`, refusing with `ports_not_free`). Injectable so
+   * tests stay hermetic (no real sockets).
+   */
+  checkPortsFree?: (ports: ProdPorts) => Promise<void> | void;
   /** Readyz gate (default: real poll of `/api/v1/readyz`). */
   waitReady?: (url: string) => Promise<void>;
   /** Budget gate override (default: ledger-vs-budget check). */
@@ -95,6 +123,79 @@ export function prodReleaseDirFor(versionId: number): string {
     throw new Error(`invalid version id ${JSON.stringify(versionId)}`);
   }
   return join(dataDir(), "prod-releases", String(versionId));
+}
+
+/** Absolute path of the Builder-owned clean prod checkout for one SHA. */
+export function releaseCheckoutDirFor(sha: string): string {
+  assertValidSha(sha);
+  return join(dataDir(), "prod-checkouts", sha);
+}
+
+function prodGitEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+}
+
+/**
+ * Ensure a pristine detached checkout of `sha` for production builds:
+ * `git worktree add --detach data/prod-checkouts/<sha> <sha>` off the bare
+ * mirror. A reused checkout is trusted only after it still reads the same
+ * SHA with a clean status; anything else is deleted and checked out anew.
+ * Production builds run ONLY in the returned dir — never in the live org
+ * worktree (whose HEAD can move mid-build) and never from byte-promoted
+ * preview artifacts (API_URL bakes per-environment into the web bundle at
+ * build time).
+ */
+export function ensureReleaseCheckout(sha: string): string {
+  assertValidSha(sha);
+  const dir = releaseCheckoutDirFor(sha);
+  const pristine = (d: string): boolean => {
+    try {
+      const head = execFileSync("git", ["-C", d, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+        env: prodGitEnv(),
+      }).trim();
+      if (head !== sha) return false;
+      const status = execFileSync("git", ["-C", d, "status", "--porcelain"], {
+        encoding: "utf8",
+        env: prodGitEnv(),
+      }).trim();
+      return status.length === 0;
+    } catch {
+      return false;
+    }
+  };
+  if (existsSync(dir)) {
+    if (pristine(dir)) return dir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const mirror = ensureMirror();
+  try {
+    try {
+      execFileSync("git", ["--git-dir", mirror, "worktree", "prune"], {
+        encoding: "utf8",
+        env: prodGitEnv(),
+      });
+    } catch {
+      // Prune is best-effort; the add below reports the real error.
+    }
+    execFileSync("git", ["--git-dir", mirror, "worktree", "add", "--detach", dir, sha], {
+      encoding: "utf8",
+      env: prodGitEnv(),
+    });
+  } catch (err) {
+    throw new Error(`cannot check out ${sha} for production build: ${(err as Error).message}`);
+  }
+  return dir;
+}
+
+/** Refuse already-bound prod ports: both must probe free, else `ports_not_free`. */
+export async function checkProdPortsFree(ports: ProdPorts): Promise<void> {
+  if (!(await isPortFree(ports.apiPort))) {
+    throw new Error(`cannot start production procs: api port ${ports.apiPort} is already bound (ports_not_free)`);
+  }
+  if (!(await isPortFree(ports.webPort))) {
+    throw new Error(`cannot start production procs: web port ${ports.webPort} is already bound (ports_not_free)`);
+  }
 }
 
 /**
@@ -222,11 +323,15 @@ export async function approvalStatus(approvalId: number, deps: ReleaseDeps = {})
   return { id: row.id, versionId: row.versionId, slug: row.slug, frozenSha: row.frozenSha, frozenDigest: row.frozenDigest, valid: true, reason: null };
 }
 
-/** Latest computed-valid approval for a version (null when none). */
+/** Latest live-valid approval in `approved` state for a version (null when none). */
 async function validApprovalFor(versionId: number, deps: ReleaseDeps): Promise<ApprovalStatus | null> {
   runMigrations();
+  // Both predicates are enforced in SQL so no manual DB edit can widen
+  // the gate: a row whose operator state is not an explicit `approved`
+  // (pending/revoked/anything else) or whose `valid` flag is cleared is
+  // invisible here, and the caller additionally checks the frozen SHA.
   const rows = getDb()
-    .prepare("SELECT id FROM customer_approvals WHERE version_id = ? AND valid = 1 ORDER BY id DESC")
+    .prepare("SELECT id FROM customer_approvals WHERE version_id = ? AND status = 'approved' AND valid = 1 ORDER BY id DESC")
     .all(versionId) as { id: number }[];
   for (const r of rows) {
     const status = await approvalStatus(r.id, deps);
@@ -385,11 +490,17 @@ function prodEnvFor(slug: string, dbName: string, apiPort: number, webPort: numb
 }
 
 /**
- * Ship an approved version to production: verify the approval is still
- * valid against the live branch HEAD (release-time compare), check the
- * token budget, clean-rebuild from the frozen SHA, provision the prod DB,
- * run migrations forward, snapshot before the flip, start API+web+worker,
- * gate on readyz, then flip — retaining the prior release.
+ * Ship an approved version to production: token-budget gate, recorded-
+ * validation gate, live approval gate (exact version id + exact frozen
+ * SHA), release-time HEAD compare, clean-rebuild the frozen SHA in a
+ * pristine checkout, provision the prod DB, run migrations forward,
+ * snapshot before the flip, start API+web+worker, gate on readyz, then
+ * flip — retaining the prior release.
+ *
+ * Every refusal throws BEFORE any side effect (no procs, no DB flip), and
+ * every error carries a machine-readable code: `approval_required`,
+ * `approval_sha_mismatch`, `validation_not_ok`, `ports_not_free`,
+ * `snapshot_missing`.
  */
 export async function releaseToProduction(versionId: number, deps: ReleaseDeps = {}): Promise<ReleaseResult> {
   runMigrations();
@@ -398,15 +509,34 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
   if (exhausted(ctx.slug)) {
     throw new Error(`token budget exhausted for org ${JSON.stringify(ctx.slug)}: release paused, preview keeps serving`);
   }
+  // Validation gate (closes the Phase 4.2 deferred item): the version's
+  // RECORDED validation result must be ok. Legacy rows without a recorded
+  // result fail open with a logged warning (see assertVersionValidated).
+  assertVersionValidated(versionId);
   const approval = await validApprovalFor(versionId, deps);
   if (!approval) {
-    throw new Error(`cannot release version ${versionId}: no valid customer approval (missing, revoked, or invalidated by a later commit — approve it first)`);
+    throw new Error(`cannot release version ${versionId}: no live approval in approved state for this exact version (approval_required: missing, revoked, non-approved status, or invalidated by a later commit — approve it first)`);
+  }
+  // Approval gate: the live approval row must reference this EXACT version
+  // id and its EXACT commit SHA. A stale approval frozen at a different
+  // SHA — or a hand-inserted row with a NULL/wrong SHA — can never pass:
+  // there is no manual-DB-edit path around the release-time compare.
+  if (approval.versionId !== versionId) {
+    throw new Error(
+      `cannot release version ${versionId}: live approval ${approval.id} references version ${approval.versionId} (approval_sha_mismatch: approvals are per-version — approve version ${versionId} itself)`
+    );
+  }
+  if (approval.frozenSha === null || approval.frozenSha !== ctx.commitSha) {
+    throw new Error(
+      `cannot release version ${versionId}: live approval ${approval.id} is frozen at ${approval.frozenSha} but the version is at ${ctx.commitSha} (approval_sha_mismatch: re-approve the current SHA)`
+    );
   }
   // Release-time compare: the branch may have moved since approvalStatus
   // was last read — compare the live HEAD against the frozen SHA now.
+  // (Non-null: the exact-match gate above already refused NULL/wrong SHAs.)
   const head = (deps.getBranchHead ?? defaultBranchHead)(ctx.slug);
-  const frozen = approval.frozenSha;
-  if (head !== null && frozen !== null && head !== frozen) {
+  const frozen: string = approval.frozenSha as string;
+  if (head !== null && head !== frozen) {
     throw new Error(
       `cannot release version ${versionId}: approval is invalid — org branch moved to ${head} after approval of ${frozen}`
     );
@@ -416,22 +546,30 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
   assertProdDbName(dbName, ctx.slug);
   await (deps.runMigrationsForward ?? (async () => {}))(dbName);
 
-  // Snapshot BEFORE the flip: rollback restores exactly this.
+  // Snapshot BEFORE the flip: rollback restores exactly this. An empty
+  // snapshot path means there is nothing to roll back to — refuse rather
+  // than flipping without a safety net.
   const snapshotPath = await (deps.snapshotDb ?? defaultSnapshotDb)(dbName, ctx.slug);
+  if (typeof snapshotPath !== "string" || snapshotPath.length === 0) {
+    throw new Error(`cannot release version ${versionId}: pre-flip snapshot is missing (snapshot_missing: refusing to flip without a rollback snapshot)`);
+  }
 
-  // Clean rebuild from the frozen SHA — never byte-promotion of preview
-  // artifacts (API_URL is baked into `.next/routes-manifest.json`).
-  //
   // Ports are allocated ONCE and reused for both the build and the bind: a
   // second scan could diverge under a concurrent allocation and bake the
-  // wrong API_URL into the web bundle.
+  // wrong API_URL into the web bundle. The chosen pair must probe free
+  // before anything spawns — a taken pair refuses with `ports_not_free`.
   const ports = await (deps.findPorts ?? findProdPorts)(ctx.slug);
-  const worktree = (deps.worktreeFor ?? worktreePathFor)(ctx.slug);
+  await (deps.checkPortsFree ?? checkProdPortsFree)(ports);
+  // Frozen rebuild: production builds MUST come from a pristine checkout
+  // of the frozen commit SHA — never the live org worktree (its HEAD can
+  // move) and never byte-promotion of preview artifacts (API_URL is baked
+  // into `.next/routes-manifest.json` per environment).
+  const checkoutDir = await (deps.cleanCheckout ?? ensureReleaseCheckout)(frozen);
   const releaseDir = await (deps.buildRelease ??
     (async (wt, vid, opts) => {
       const { buildRelease } = await import("./publish");
       return buildRelease(wt, vid, { apiPort: opts?.apiPort ?? ports.apiPort });
-    }))(worktree, versionId, { apiPort: ports.apiPort });
+    }))(checkoutDir, versionId, { apiPort: ports.apiPort });
 
   const env = prodEnvFor(ctx.slug, dbName, ports.apiPort, ports.webPort);
   const spawn = deps.spawnProd ?? defaultSpawnProd;
@@ -494,9 +632,16 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
 
 /**
  * Roll back production: restore the pre-flip `pg_dump` snapshot into the
- * prod DB, restart the prior release's procs, gate on readyz, and flip the
- * active pointer back. Forward-only migrations are never undone with
- * `migrate down` — the dump restore is the rollback.
+ * prod DB, re-publish the prior release (clean rebuild of its frozen SHA
+ * with its retained frozen ports), gate on readyz, and flip the active
+ * pointer back — marking the bad release `superseded`. Forward-only
+ * migrations are never undone with `migrate down` — the dump restore is
+ * the rollback.
+ *
+ * History is a stack walk, never a single undo slot: the bad release's
+ * `prior_release_id` chain is untouched, so rolling back again walks to
+ * the next-older retained release (and a later release re-anchors the
+ * stack at the current active row).
  */
 export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {}): Promise<ReleaseResult & { version: number }> {
   runMigrations();
@@ -524,7 +669,7 @@ export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {})
   const prior = db
     .prepare("SELECT * FROM production_releases WHERE id = ?")
     .get(current.prior_release_id) as
-    | { id: number; version_id: number; prod_db_name: string | null; api_port: number | null; web_port: number | null }
+    | { id: number; version_id: number; frozen_commit_sha: string | null; prod_db_name: string | null; api_port: number | null; web_port: number | null }
     | undefined;
   if (!prior) throw new Error(`prior production release ${current.prior_release_id} is gone; cannot roll back`);
   const dbName = current.prod_db_name ?? prodDbNameFor(slug);
@@ -534,17 +679,23 @@ export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {})
   await (deps.restoreDb ?? defaultRestoreDb)(dbName, current.snapshot_path);
 
   const priorCtx = getVersionContext(prior.version_id);
-  // Reuse the retained ports; scan only when the prior release predates
-  // port persistence (single scan — see the release path note above).
+  // Reuse the retained frozen ports; scan only when the prior release predates
+  // port persistence (single scan — see the release path note above). The
+  // reused pair must still probe free before anything spawns.
   const needFreshPorts = prior.api_port == null || prior.web_port == null;
   const freshPorts = needFreshPorts ? await (deps.findPorts ?? findProdPorts)(slug) : null;
   const ports: ProdPorts = {
     apiPort: prior.api_port ?? (freshPorts as ProdPorts).apiPort,
     webPort: prior.web_port ?? (freshPorts as ProdPorts).webPort,
   };
-  const worktree = (deps.worktreeFor ?? worktreePathFor)(slug);
+  await (deps.checkPortsFree ?? checkProdPortsFree)(ports);
+  // Frozen rebuild of the prior release: pristine checkout of the SHA the
+  // prior release shipped (recorded at release time, falling back to the
+  // version's current SHA) — never the live org worktree.
+  const priorSha = prior.frozen_commit_sha ?? priorCtx.commitSha;
+  const checkoutDir = await (deps.cleanCheckout ?? ensureReleaseCheckout)(priorSha);
   const releaseDir = await (deps.buildRelease ?? (async () => prodReleaseDirFor(prior.version_id)))(
-    worktree,
+    checkoutDir,
     prior.version_id,
     { apiPort: ports.apiPort }
   );
@@ -571,7 +722,7 @@ export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {})
   }
 
   const tx = db.transaction(() => {
-    db.prepare("UPDATE production_releases SET status = 'rolled-back' WHERE id = ?").run(current.id);
+    db.prepare("UPDATE production_releases SET status = 'superseded' WHERE id = ?").run(current.id);
     db.prepare("UPDATE production_releases SET status = 'active' WHERE id = ?").run(prior.id);
   });
   tx();

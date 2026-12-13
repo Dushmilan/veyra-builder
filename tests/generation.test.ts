@@ -143,6 +143,7 @@ function greenIterationDeps(sha: string): IterationDeps {
 
 function fakeReleaseDeps(overrides: Partial<ReleaseDeps> = {}): ReleaseDeps {
   return {
+    cleanCheckout: async (sha) => join(tmpdir(), `prod-checkout-${sha.slice(0, 12)}`),
     buildRelease: async (_worktree, versionId) => join("prod-releases", String(versionId)),
     worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
     provisionProdDb: async (slug) => ({ dbName: prodDbNameFor(slug) }),
@@ -151,6 +152,7 @@ function fakeReleaseDeps(overrides: Partial<ReleaseDeps> = {}): ReleaseDeps {
     restoreDb: async () => {},
     spawnProd: async () => ({ stop: async () => {} }),
     findPorts: async () => ({ apiPort: 4210, webPort: 4220 }),
+    checkPortsFree: async () => {},
     waitReady: async () => {},
     ...overrides,
   };

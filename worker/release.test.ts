@@ -69,6 +69,7 @@ function headTracker(initial: string): {
 function okReleaseDeps(overrides: Partial<ReleaseDeps> = {}): ReleaseDeps {
   const snapshots: string[] = [];
   return {
+    cleanCheckout: async (sha) => join(tmpdir(), `prod-checkout-${sha.slice(0, 12)}`),
     buildRelease: async (_worktree, versionId) => join("prod-releases", String(versionId)),
     worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
     provisionProdDb: async (slug) => ({ dbName: `bop_prod_${slug.replace(/-/g, "_")}` }),
@@ -82,6 +83,7 @@ function okReleaseDeps(overrides: Partial<ReleaseDeps> = {}): ReleaseDeps {
     restoreDb: async () => {},
     spawnProd: async () => ({ stop: async () => {} }),
     findPorts: async () => ({ apiPort: 4210, webPort: 4220 }),
+    checkPortsFree: async () => {},
     waitReady: async () => {},
     ...overrides,
   };

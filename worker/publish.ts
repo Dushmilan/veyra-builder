@@ -22,7 +22,7 @@ import {
 } from "../lib/process";
 import { appDatabaseUrl, dbNameFor, envPrefixFor, redisUrl } from "../lib/provision";
 import { updateRoute } from "./proxy";
-import { destructiveOverrideOf } from "./validate";
+import { assertVersionValidated, destructiveOverrideOf } from "./validate";
 
 /**
  * Task 6 atomic preview publish.
@@ -482,6 +482,12 @@ export async function publishVersion(
 ): Promise<PublishResult> {
   runMigrations();
   const ctx = getVersionContext(versionId);
+  // Validation gate (closes the Phase 4.2 deferred item): refuse versions
+  // whose RECORDED validation result is not ok. Checked before taking the
+  // env lock so a refusal costs nothing and cannot wedge concurrent
+  // publishes. Legacy rows without a recorded result fail open with a
+  // logged warning (see assertVersionValidated).
+  assertVersionValidated(versionId);
   // Destructive-override enforcement (Phase 4.2 fix): a version whose
   // validation passed via an explicit migration override never auto-
   // publishes. Checked before taking the env lock so a refusal costs

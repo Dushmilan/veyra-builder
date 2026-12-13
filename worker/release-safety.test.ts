@@ -1,0 +1,343 @@
+import { describe, expect, test, beforeAll, beforeEach, vi } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rmSync } from "node:fs";
+import { closeDb, getDb, runMigrations } from "../lib/db";
+import { recordVersion } from "./validate";
+import { __resetPublishForTests, publishVersion, type PublishDeps } from "./publish";
+import { resetRoutesForTests } from "./proxy";
+import {
+  approveVersion,
+  prodStatus,
+  releaseToProduction,
+  rollbackProduction,
+  __resetReleaseForTests,
+  type ReleaseDeps,
+} from "./release";
+
+// Isolated sqlite root so the release-safety suite never touches the
+// developer checkout's data/ dir (same pattern as tasks 6/9/10).
+process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-release-safety-${process.pid}.db`);
+process.env.BUILDER_DATA_DIR = join(tmpdir(), `veyra-builder-release-safety-${process.pid}`);
+
+beforeAll(() => {
+  closeDb();
+  rmSync(process.env.BUILDER_DB_PATH as string, { force: true });
+  rmSync(process.env.BUILDER_DATA_DIR as string, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  runMigrations();
+  __resetPublishForTests();
+  __resetReleaseForTests();
+  resetRoutesForTests();
+});
+
+const SHA_A = "a".repeat(40);
+const SHA_B = "b".repeat(40);
+const SHA_C = "c".repeat(40);
+
+function seedVersion(slug: string, sha: string, ok = true): number {
+  return recordVersion({
+    slug,
+    commitSha: sha,
+    result: { ok, checks: [], buildLog: "" },
+  });
+}
+
+function okReleaseDeps(overrides: Partial<ReleaseDeps> = {}): ReleaseDeps {
+  return {
+    cleanCheckout: async (sha) => join(tmpdir(), `prod-checkout-${sha.slice(0, 12)}`),
+    buildRelease: async (_worktree, versionId) => join("prod-releases", String(versionId)),
+    worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
+    provisionProdDb: async (slug) => ({ dbName: `bop_prod_${slug.replace(/-/g, "_")}` }),
+    runMigrationsForward: async () => {},
+    snapshotDb: async (_db, slug) => join(tmpdir(), `snap-${slug}.dump`),
+    restoreDb: async () => {},
+    spawnProd: async () => ({ stop: async () => {} }),
+    findPorts: async () => ({ apiPort: 4210, webPort: 4220 }),
+    checkPortsFree: async () => {},
+    waitReady: async () => {},
+    ...overrides,
+  };
+}
+
+function okPublishDeps(overrides: Partial<PublishDeps> = {}): PublishDeps {
+  return {
+    buildRelease: async (_worktree, versionId) => join("releases", String(versionId)),
+    findPorts: async () => ({ apiPort: 4310, webPort: 5310 }),
+    spawnPreview: async () => ({ stop: async () => {} }),
+    waitReady: async () => {},
+    worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
+    ...overrides,
+  };
+}
+
+describe("release safety: approval gate", () => {
+  test("missing approval refuses with approval_required", async () => {
+    const v = seedVersion("gate-missing", SHA_A);
+    await expect(releaseToProduction(v, okReleaseDeps())).rejects.toThrow(/approval_required/);
+  });
+
+  test("stale approval for a different SHA refuses with approval_sha_mismatch", async () => {
+    const v = seedVersion("gate-stale", SHA_A);
+    const head = () => SHA_A;
+    await approveVersion(v, { getBranchHead: head });
+    // The version row moves (e.g. a re-record at a new SHA) while the
+    // approval still freezes the old SHA: the release-time exact-match
+    // compare must refuse, even though the branch HEAD still matches.
+    getDb().prepare("UPDATE preview_versions SET commit_sha = ? WHERE id = ?").run(SHA_B, v);
+    await expect(
+      releaseToProduction(v, okReleaseDeps({ getBranchHead: head }))
+    ).rejects.toThrow(/approval_sha_mismatch/);
+  });
+
+  test("hand-inserted approval row with NULL frozen SHA cannot bypass the gate", async () => {
+    const v = seedVersion("gate-null", SHA_A);
+    const org = getDb().prepare("SELECT id FROM organizations WHERE slug = ?").get("gate-null") as {
+      id: number;
+    };
+    getDb()
+      .prepare(
+        "INSERT INTO customer_approvals (organization_id, version_id, status, valid, frozen_commit_sha, frozen_artifact_digest) VALUES (?, ?, 'approved', 1, NULL, NULL)"
+      )
+      .run(org.id, v);
+    await expect(
+      releaseToProduction(v, okReleaseDeps({ getBranchHead: () => SHA_A }))
+    ).rejects.toThrow(/approval_sha_mismatch/);
+  });
+
+  test("non-approved status rows are invisible to the gate", async () => {
+    const v = seedVersion("gate-status", SHA_A);
+    const org = getDb().prepare("SELECT id FROM organizations WHERE slug = ?").get("gate-status") as {
+      id: number;
+    };
+    getDb()
+      .prepare(
+        "INSERT INTO customer_approvals (organization_id, version_id, status, valid, frozen_commit_sha, frozen_artifact_digest) VALUES (?, ?, 'pending', 1, ?, ?)"
+      )
+      .run(org.id, v, SHA_A, "digest");
+    await expect(
+      releaseToProduction(v, okReleaseDeps({ getBranchHead: () => SHA_A }))
+    ).rejects.toThrow(/approval_required/);
+  });
+});
+
+describe("release safety: validation gate", () => {
+  test("release refuses a version whose recorded validation is not ok", async () => {
+    const v = seedVersion("gate-valrel", SHA_A, false);
+    await expect(
+      releaseToProduction(v, okReleaseDeps({ getBranchHead: () => SHA_A }))
+    ).rejects.toThrow(/validation_not_ok/);
+  });
+
+  test("publish refuses a version whose recorded validation is not ok", async () => {
+    const v = seedVersion("gate-valpub", SHA_A, false);
+    await expect(publishVersion(v, okPublishDeps())).rejects.toThrow(/validation_not_ok/);
+  });
+
+  test("legacy rows without a recorded result fail open with a logged warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const vRel = seedVersion("gate-legacy-rel", SHA_A);
+      getDb().prepare("UPDATE preview_versions SET validation_result = NULL WHERE id = ?").run(vRel);
+      await approveVersion(vRel, { getBranchHead: () => SHA_A });
+      const res = await releaseToProduction(vRel, okReleaseDeps({ getBranchHead: () => SHA_A }));
+      expect(res.releaseId).toBeGreaterThan(0);
+      expect((await prodStatus("gate-legacy-rel")).version).toBe(vRel);
+
+      const vPub = seedVersion("gate-legacy-pub", SHA_A);
+      getDb().prepare("UPDATE preview_versions SET validation_result = NULL WHERE id = ?").run(vPub);
+      const pub = await publishVersion(vPub, okPublishDeps());
+      expect(pub.apiPort).toBe(4310);
+
+      expect(warn).toHaveBeenCalled();
+      expect(String(warn.mock.calls[0]?.[0] ?? "")).toMatch(/grandfather/i);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe("release safety: frozen rebuild", () => {
+  test("production builds from a clean checkout of the frozen SHA, never the live worktree", async () => {
+    const v = seedVersion("gate-frozen", SHA_A);
+    const head = () => SHA_A;
+    await approveVersion(v, { getBranchHead: head });
+    const orgWorktree = join(tmpdir(), "wt-live-gate-frozen");
+    const sentinel = join(tmpdir(), "prod-checkout-sentinel");
+    const checkedShas: string[] = [];
+    let builtFrom: string | null = null;
+    await releaseToProduction(
+      v,
+      okReleaseDeps({
+        getBranchHead: head,
+        worktreeFor: () => orgWorktree,
+        cleanCheckout: async (sha) => {
+          checkedShas.push(sha);
+          return sentinel;
+        },
+        buildRelease: async (wt, vid) => {
+          builtFrom = wt;
+          return join("prod-releases", String(vid));
+        },
+      })
+    );
+    // The frozen SHA is checked out pristine, and the build runs in that
+    // checkout — not in the live org worktree.
+    expect(checkedShas).toEqual([SHA_A]);
+    expect(builtFrom).toBe(sentinel);
+    expect(builtFrom).not.toBe(orgWorktree);
+  });
+});
+
+describe("release safety: pre-release guards", () => {
+  test("taken target ports refuse before anything spawns", async () => {
+    const v = seedVersion("gate-ports", SHA_A);
+    const head = () => SHA_A;
+    await approveVersion(v, { getBranchHead: head });
+    let spawned = 0;
+    await expect(
+      releaseToProduction(
+        v,
+        okReleaseDeps({
+          getBranchHead: head,
+          spawnProd: async () => {
+            spawned += 1;
+            return { stop: async () => {} };
+          },
+          checkPortsFree: async () => {
+            throw new Error("api port 4210 is already bound (ports_not_free)");
+          },
+        })
+      )
+    ).rejects.toThrow(/ports_not_free/);
+    expect(spawned).toBe(0);
+    expect((await prodStatus("gate-ports")).version).toBeNull();
+  });
+
+  test("missing pre-flip snapshot refuses with snapshot_missing", async () => {
+    const v = seedVersion("gate-snap", SHA_A);
+    const head = () => SHA_A;
+    await approveVersion(v, { getBranchHead: head });
+    await expect(
+      releaseToProduction(
+        v,
+        okReleaseDeps({ getBranchHead: head, snapshotDb: async () => "" })
+      )
+    ).rejects.toThrow(/snapshot_missing/);
+    expect((await prodStatus("gate-snap")).version).toBeNull();
+  });
+
+  test("failed readyz leaves the prior release active (no half-flipped state)", async () => {
+    const v1 = seedVersion("gate-readyz", SHA_A);
+    const h1 = () => SHA_A;
+    await approveVersion(v1, { getBranchHead: h1 });
+    await releaseToProduction(v1, okReleaseDeps({ getBranchHead: h1 }));
+    expect((await prodStatus("gate-readyz")).version).toBe(v1);
+
+    const v2 = seedVersion("gate-readyz", SHA_B);
+    const h2 = () => SHA_B;
+    await approveVersion(v2, { getBranchHead: h2 });
+    let stops = 0;
+    await expect(
+      releaseToProduction(
+        v2,
+        okReleaseDeps({
+          getBranchHead: h2,
+          spawnProd: async () => ({
+            stop: async () => {
+              stops += 1;
+            },
+          }),
+          waitReady: async () => {
+            throw new Error("readyz never passed");
+          },
+        })
+      )
+    ).rejects.toThrow(/readyz/);
+    // Attempt procs reaped, prior release untouched and still active.
+    expect(stops).toBe(3);
+    expect((await prodStatus("gate-readyz")).version).toBe(v1);
+    const active = getDb()
+      .prepare(
+        `SELECT COUNT(*) AS n FROM production_releases r JOIN organizations o ON o.id = r.organization_id
+         WHERE o.slug = 'gate-readyz' AND r.status = 'active'`
+      )
+      .get() as { n: number };
+    expect(active.n).toBe(1);
+  });
+});
+
+describe("release safety: rollback stack", () => {
+  test("rollback restores the prior release and marks the bad release superseded", async () => {
+    const v1 = seedVersion("gate-rb", SHA_A);
+    const h1 = () => SHA_A;
+    await approveVersion(v1, { getBranchHead: h1 });
+    const restored: string[] = [];
+    const base = okReleaseDeps({
+      restoreDb: async (_db, snap) => {
+        restored.push(snap);
+      },
+    });
+    await releaseToProduction(v1, { ...base, getBranchHead: h1 });
+    const v2 = seedVersion("gate-rb", SHA_B);
+    const h2 = () => SHA_B;
+    await approveVersion(v2, { getBranchHead: h2 });
+    await releaseToProduction(v2, { ...base, getBranchHead: h2 });
+    expect((await prodStatus("gate-rb")).version).toBe(v2);
+
+    const out = await rollbackProduction("gate-rb", base);
+    expect(out.version).toBe(v1);
+    expect((await prodStatus("gate-rb")).version).toBe(v1);
+    expect(restored.length).toBe(1);
+    const statuses = getDb()
+      .prepare(
+        `SELECT r.version_id AS v, r.status AS s FROM production_releases r
+         JOIN organizations o ON o.id = r.organization_id WHERE o.slug = 'gate-rb' ORDER BY r.id`
+      )
+      .all() as { v: number; s: string }[];
+    expect(statuses).toEqual([
+      { v: v1, s: "active" },
+      { v: v2, s: "superseded" },
+    ]);
+  });
+
+  test("rollback of a rollback walks the stack (three releases, two rollbacks)", async () => {
+    const shas = [SHA_A, SHA_B, SHA_C];
+    const versions: number[] = [];
+    const builtFrom: string[] = [];
+    const checkedOut: string[] = [];
+    const depsFor = (sha: string): Partial<ReleaseDeps> => ({
+      getBranchHead: () => sha,
+      cleanCheckout: async (s) => {
+        checkedOut.push(s);
+        return join(tmpdir(), `prod-checkout-${s.slice(0, 8)}`);
+      },
+      buildRelease: async (wt, vid) => {
+        builtFrom.push(wt);
+        return join("prod-releases", String(vid));
+      },
+    });
+    for (const sha of shas) {
+      const v = seedVersion("gate-rb2", sha);
+      versions.push(v);
+      await approveVersion(v, { getBranchHead: () => sha });
+      await releaseToProduction(v, okReleaseDeps(depsFor(sha)));
+    }
+    expect((await prodStatus("gate-rb2")).version).toBe(versions[2]);
+
+    // First rollback walks v3 -> v2, rebuilding v2's frozen SHA.
+    const r1 = await rollbackProduction("gate-rb2", okReleaseDeps(depsFor(SHA_B)));
+    expect(r1.version).toBe(versions[1]);
+    expect(checkedOut.at(-1)).toBe(SHA_B);
+    expect((await prodStatus("gate-rb2")).version).toBe(versions[1]);
+
+    // Rollback of the rollback walks v2 -> v1: a stack walk, not an undo slot.
+    const r2 = await rollbackProduction("gate-rb2", okReleaseDeps(depsFor(SHA_A)));
+    expect(r2.version).toBe(versions[0]);
+    expect(checkedOut.at(-1)).toBe(SHA_A);
+    expect((await prodStatus("gate-rb2")).version).toBe(versions[0]);
+    expect(builtFrom.length).toBeGreaterThanOrEqual(5);
+  });
+});

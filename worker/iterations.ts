@@ -98,6 +98,21 @@ export interface VersionHistoryEntry {
 
 const DEFAULT_ITERATION_BUDGET = 50_000;
 
+/**
+ * Per-iteration agent budget: `BUILDER_TOKEN_BUDGET` env override (the
+ * sanctioned raise path for testing/long iterations), else the 50k
+ * default. Invalid values (non-numeric, <= 0) fall back to the default —
+ * a typo must never silently zero the guard. NOTE: usage accounting
+ * counts cache reads, so a single agent step can exceed 50k on its own;
+ * raise the knob rather than bypassing the ticker.
+ */
+export function resolveIterationBudget(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.BUILDER_TOKEN_BUDGET;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_ITERATION_BUDGET;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : DEFAULT_ITERATION_BUDGET;
+}
+
 /** In-flight background pipelines (observability only; DB is the arbiter). */
 const inFlight = new Set<Promise<void>>();
 
@@ -319,7 +334,7 @@ async function runIterationAsync(iterationId: number, slug: string, deps: Iterat
       result = await agent({
         slug,
         prompt,
-        budget: deps.tokenBudget ?? DEFAULT_ITERATION_BUDGET,
+        budget: deps.tokenBudget ?? resolveIterationBudget(),
         model: deps.model,
       });
     } catch (err) {
@@ -441,7 +456,7 @@ export async function startIteration(
   // Pre-check (fail fast on bad batches). Freshness is re-verified inside
   // each claim transaction below, which is the guard that actually counts.
   const items = loadBatchForOrg(orgId, ids);
-  const budget = deps.tokenBudget ?? DEFAULT_ITERATION_BUDGET;
+  const budget = deps.tokenBudget ?? resolveIterationBudget();
   const prompt = buildIterationPrompt(items, { slug });
 
   const db = getDb();

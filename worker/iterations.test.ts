@@ -12,6 +12,7 @@ import {
   getIteration,
   listVersions,
   queuedFor,
+  resolveIterationBudget,
   setActiveVersion,
   startIteration,
   waitForIteration,
@@ -487,5 +488,20 @@ describe("version history + revert", () => {
     expect(entry.validationOk).toBe(true);
     expect(entry.feedbackIds.map(String).sort()).toEqual(feedbackIds.map(String).sort());
     void versionId;
+  });
+});
+
+describe("iteration budget knob (BUILDER_TOKEN_BUDGET)", () => {
+  test("defaults to 50k when unset/empty/invalid", () => {
+    expect(resolveIterationBudget({})).toBe(50_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "" })).toBe(50_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "nope" })).toBe(50_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "0" })).toBe(50_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "-5" })).toBe(50_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "12.5" })).toBe(50_000);
+  });
+
+  test("honors a positive integer override", () => {
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "2000000" })).toBe(2_000_000);
   });
 });

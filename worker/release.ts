@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { frontendDirFor, lockfileHash, sharedDepsDirFor } from "../lib/deps";
 import { getDb, runMigrations } from "../lib/db";
@@ -433,26 +433,117 @@ async function defaultProvisionProdDb(slug: string): Promise<{ dbName: string }>
   return { dbName };
 }
 
+/** PG container for the docker-exec snapshot fallback (see below). */
+function pgContainer(): string {
+  return process.env.BUILDER_PG_CONTAINER ?? "veyra-builder-postgres-1";
+}
+
+/** True when `tool` resolves on the Builder host PATH. */
+function hostToolAvailable(tool: string): boolean {
+  return spawnSync(tool, ["--version"], { stdio: "ignore" }).status === 0;
+}
+
+/**
+ * Run a pg tool (streaming stdin/stdout) — host binary when present,
+ * else via `docker exec` in the PG container (the localhost stack runs
+ * PG in docker and the Builder host may have no postgresql-client:
+ * `pg_dump` ENOENT would otherwise make every release fail at the
+ * snapshot). Inside the container PG listens on its own localhost:5432.
+ */
+function runPgToolStreamed(
+  tool: "pg_dump" | "pg_restore",
+  args: string[],
+  io: { stdoutTo?: string; stdinFrom?: string }
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const pgEnv = {
+      PGPASSWORD: process.env.BUILDER_PGPASSWORD ?? "builder",
+      PGUSER: process.env.BUILDER_PGUSER ?? "builder",
+    };
+    const useDocker = !hostToolAvailable(tool);
+    const [cmd, cmdArgs] = useDocker
+      ? [
+          "docker",
+          [
+            "exec", "-i",
+            "-e", `PGPASSWORD=${pgEnv.PGPASSWORD}`,
+            "-e", `PGUSER=${pgEnv.PGUSER}`,
+            pgContainer(), tool, ...args,
+          ],
+        ]
+      : [tool, args];
+    const child = spawn(cmd, cmdArgs as string[], {
+      env: useDocker ? process.env : { ...process.env, ...pgEnv },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`${tool} timed out after 10m`));
+    }, 10 * 60_000);
+    timer.unref?.();
+    let stderr = "";
+    child.stderr?.on("data", (d) => {
+      stderr += String(d);
+    });
+    child.on("error", (err) =>
+      reject(
+        new Error(
+          `${tool} unavailable (host PATH has no ${tool} and docker fallback failed: ${(err as Error).message})`
+        )
+      )
+    );
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`${tool} exited ${code}: ${stderr.slice(-2000)}`));
+    });
+    if (io.stdinFrom) {
+      const input = createReadStream(io.stdinFrom);
+      input.on("error", (e) => child.kill("SIGKILL"));
+      input.pipe(child.stdin);
+    } else {
+      child.stdin.end();
+    }
+    if (io.stdoutTo) {
+      const out = createWriteStream(io.stdoutTo);
+      child.stdout.pipe(out);
+    }
+  });
+}
+
 async function defaultSnapshotDb(dbName: string, slug: string): Promise<string> {
   const dir = join(dataDir(), "prod-snapshots");
   mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const path = join(dir, `${slug}-${stamp}.dump`);
-  execFileSync("pg_dump", ["-h", pgHost(), "-p", String(pgPort()), "-Fc", "-f", path, dbName], {
-    env: { ...process.env, PGPASSWORD: process.env.BUILDER_PGPASSWORD ?? "builder", PGUSER: process.env.BUILDER_PGUSER ?? "builder" },
-    timeout: 10 * 60_000,
-  });
+  if (hostToolAvailable("pg_dump")) {
+    execFileSync("pg_dump", ["-h", pgHost(), "-p", String(pgPort()), "-Fc", "-f", path, dbName], {
+      env: { ...process.env, PGPASSWORD: process.env.BUILDER_PGPASSWORD ?? "builder", PGUSER: process.env.BUILDER_PGUSER ?? "builder" },
+      timeout: 10 * 60_000,
+    });
+  } else {
+    await runPgToolStreamed("pg_dump", ["-h", "localhost", "-p", "5432", "-Fc", dbName], { stdoutTo: path });
+    if (!existsSync(path)) throw new Error(`pg_dump produced no snapshot at ${path}`);
+  }
   return path;
 }
 
 async function defaultRestoreDb(dbName: string, snapshotPath: string): Promise<void> {
-  execFileSync(
+  if (hostToolAvailable("pg_restore")) {
+    execFileSync(
+      "pg_restore",
+      ["-h", pgHost(), "-p", String(pgPort()), "--clean", "--if-exists", "-d", dbName, snapshotPath],
+      {
+        env: { ...process.env, PGPASSWORD: process.env.BUILDER_PGPASSWORD ?? "builder", PGUSER: process.env.BUILDER_PGUSER ?? "builder" },
+        timeout: 10 * 60_000,
+      }
+    );
+    return;
+  }
+  await runPgToolStreamed(
     "pg_restore",
-    ["-h", pgHost(), "-p", String(pgPort()), "--clean", "--if-exists", "-d", dbName, snapshotPath],
-    {
-      env: { ...process.env, PGPASSWORD: process.env.BUILDER_PGPASSWORD ?? "builder", PGUSER: process.env.BUILDER_PGUSER ?? "builder" },
-      timeout: 10 * 60_000,
-    }
+    ["-h", "localhost", "-p", "5432", "--clean", "--if-exists", "-d", dbName],
+    { stdinFrom: snapshotPath }
   );
 }
 

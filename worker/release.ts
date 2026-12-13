@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { frontendDirFor, lockfileHash, sharedDepsDirFor } from "../lib/deps";
 import { getDb, runMigrations } from "../lib/db";
 import { assertValidSha } from "../lib/diffguard";
 import { assertValidSlug, dataDir, ensureMirror, worktreePathFor } from "../lib/git";
 import { allocatePorts } from "../lib/ports";
-import { envPrefixFor, redisUrl } from "../lib/provision";
-import { isPortFree, waitForReadyz, type Stoppable } from "../lib/process";
+import { applyMigrationsToDatabase, envPrefixFor, redisUrl } from "../lib/provision";
+import { isPortFree, spawnPreviewProc, waitForReadyz, type Stoppable } from "../lib/process";
 import { ledgerTotal } from "../lib/tokens";
 import { assertVersionValidated } from "./validate";
 import { getVersionContext, type VersionContext } from "./publish";
@@ -71,8 +72,12 @@ export interface ReleaseDeps {
   worktreeFor?: (slug: string) => string;
   /** Provision the prod DB (default: real CREATE DATABASE + app role). */
   provisionProdDb?: (slug: string) => Promise<{ dbName: string }>;
-  /** Forward-only VEYRA migrations on the prod DB. */
-  runMigrationsForward?: (dbName: string) => Promise<void>;
+  /**
+   * Forward-only VEYRA migrations on the prod DB (default: real app-role
+   * apply + pending migrations anchored at the frozen checkout being
+   * shipped — its `backend/migrations` are the code under release).
+   */
+  runMigrationsForward?: (dbName: string, opts: { slug: string; checkoutDir: string }) => Promise<void>;
   /** `pg_dump` snapshot before the flip; returns the snapshot path. */
   snapshotDb?: (dbName: string, slug: string) => Promise<string>;
   /** Restore a pre-flip snapshot (rollback only). */
@@ -100,6 +105,8 @@ export interface ProdPorts {
 
 export interface ProdSpawnOpts {
   releaseDir: string;
+  /** Frozen-SHA checkout the release was built from (api proc cwd + shared-deps anchor). */
+  checkoutDir: string;
   apiPort: number;
   webPort: number;
   env: NodeJS.ProcessEnv;
@@ -449,13 +456,80 @@ async function defaultRestoreDb(dbName: string, snapshotPath: string): Promise<v
   );
 }
 
-function defaultSpawnProd(kind: "api" | "web" | "worker", opts: ProdSpawnOpts): Stoppable {
-  // Real procs mirror the preview topology: compiled API binary, `next
-  // start`, and the worker daemon — all against the PROD database and the
-  // prod host. Wired by the daemon task; unreachable in tests (injected).
-  void kind;
-  void opts;
-  throw new Error("defaultSpawnProd: production proc supervision is wired by the daemon task");
+export interface ProdSpawnPlan {
+  cmd: string;
+  args: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+}
+
+/**
+ * PATH with the frozen checkout's shared-deps `.bin` first (the
+ * lockfile-pinned Next) — the prod analogue of
+ * `previewToolchainPath`: `next start` must never resolve the Builder's
+ * own Next or the live worktree's `node_modules`. Falls back to the
+ * inherited PATH when the checkout has no frontend package.
+ */
+export function prodToolchainPath(checkoutDir: string, basePath: string | undefined): string {
+  try {
+    const frontend = frontendDirFor(checkoutDir);
+    if (existsSync(join(frontend, "package.json"))) {
+      const sharedBin = join(sharedDepsDirFor(lockfileHash(frontend)), "node_modules", ".bin");
+      return `${sharedBin}${delimiter}${basePath ?? ""}`;
+    }
+  } catch {
+    // Unreadable manifests — fall through to the bare inherited PATH.
+  }
+  return `${basePath ?? ""}`;
+}
+
+/**
+ * Pure spawn plan for one prod proc (mirrors the preview topology in
+ * `defaultSpawnPreview`): api = compiled binary from the release dir,
+ * cwd = the frozen checkout it was built from; web = `next start` serving
+ * the staged bundle, PORT overridden to the web port (the API's own PORT
+ * would otherwise shadow it) with the shared-deps toolchain first on
+ * PATH. `worker` has no plan (null): there is no per-org worker daemon —
+ * Builder jobs run in-process via the server actions, and the
+ * `worker/index.ts` skeleton must never be spawned per-release (it would
+ * claim queued jobs out from under the actions).
+ */
+export function prodSpawnPlan(
+  kind: "api" | "web" | "worker",
+  opts: ProdSpawnOpts
+): ProdSpawnPlan | null {
+  if (kind === "worker") return null;
+  if (kind === "api") {
+    return {
+      cmd: join(opts.releaseDir, "api"),
+      args: [],
+      cwd: opts.checkoutDir,
+      env: { ...opts.env, PORT: String(opts.apiPort) },
+    };
+  }
+  return {
+    cmd: "next",
+    args: ["start", "-p", String(opts.webPort)],
+    cwd: join(opts.releaseDir, "web"),
+    env: {
+      ...opts.env,
+      PORT: String(opts.webPort),
+      PATH: prodToolchainPath(opts.checkoutDir, opts.env.PATH),
+    },
+  };
+}
+
+export function defaultSpawnProd(
+  kind: "api" | "web" | "worker",
+  opts: ProdSpawnOpts
+): Stoppable {
+  const plan = prodSpawnPlan(kind, opts);
+  if (plan === null) {
+    // Worker kind: no live daemon exists to supervise (see prodSpawnPlan).
+    // Return an already-stopped handle so release/rollback flow uniformly.
+    return { stop: async () => {} };
+  }
+  return spawnPreviewProc(plan);
 }
 
 export interface ReleaseResult {
@@ -478,6 +552,10 @@ function prodEnvFor(slug: string, dbName: string, apiPort: number, webPort: numb
   assertProdDbName(dbName, slug);
   const env: Record<string, string | undefined> = {
     PATH: process.env.PATH,
+    // Production builds AND production serving: a Builder dev server's
+    // NODE_ENV=development must never leak into prod procs (mirrors
+    // previewEnvFor's buildEnvExtra pin).
+    NODE_ENV: "production",
     DATABASE_URL: `postgres://${encodeURIComponent(process.env.BUILDER_APP_DB_USER ?? "bop_app")}:${encodeURIComponent(process.env.BUILDER_APP_DB_PASSWORD ?? "devpassword")}@${pgHost()}:${pgPort()}/${dbName}`,
     VEYRA_ENV_PREFIX: envPrefixFor(slug),
     REDIS_URL: redisUrl(),
@@ -568,6 +646,10 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
 
   const { dbName } = await (deps.provisionProdDb ?? defaultProvisionProdDb)(ctx.slug);
   assertProdDbName(dbName, ctx.slug);
+  // Frozen checkout BEFORE migrations: the migration set that runs is the
+  // one in the tree being shipped (its `backend/migrations`), never the
+  // live worktree's — HEAD may have moved since approval.
+  const checkoutDir = await (deps.cleanCheckout ?? ensureReleaseCheckout)(frozen);
   // Forward-only additive migrations run BEFORE the snapshot/flip and stay
   // applied even if the attempt later fails: that is safe because (a) the
   // migration-safety gate only ever allows additive changes (nothing is
@@ -575,7 +657,11 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
   // rollback restores exactly this migrated schema, and (c) a failed
   // attempt flips no pointer — the next attempt re-runs the same forward
   // set against a DB that already has them.
-  await (deps.runMigrationsForward ?? (async () => {}))(dbName);
+  await (deps.runMigrationsForward ??
+    (async (db: string) => applyMigrationsToDatabase(db, checkoutDir)))(dbName, {
+    slug: ctx.slug,
+    checkoutDir,
+  });
 
   // Snapshot BEFORE the flip: rollback restores exactly this. An empty
   // snapshot path means there is nothing to roll back to — refuse rather
@@ -594,8 +680,9 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
   // Frozen rebuild: production builds MUST come from a pristine checkout
   // of the frozen commit SHA — never the live org worktree (its HEAD can
   // move) and never byte-promotion of preview artifacts (API_URL is baked
-  // into `.next/routes-manifest.json` per environment).
-  const checkoutDir = await (deps.cleanCheckout ?? ensureReleaseCheckout)(frozen);
+  // into `.next/routes-manifest.json` per environment). The checkout above
+  // (taken before migrations) is reused here, so build and migrate anchor
+  // on the exact same tree.
   const releaseDir = await (deps.buildRelease ??
     (async (wt, vid, opts) => {
       const { buildRelease } = await import("./publish");
@@ -604,7 +691,7 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
 
   const env = prodEnvFor(ctx.slug, dbName, ports.apiPort, ports.webPort);
   const spawn = deps.spawnProd ?? defaultSpawnProd;
-  const spawnOpts: ProdSpawnOpts = { releaseDir, apiPort: ports.apiPort, webPort: ports.webPort, env };
+  const spawnOpts: ProdSpawnOpts = { releaseDir, checkoutDir, apiPort: ports.apiPort, webPort: ports.webPort, env };
   const procs: Stoppable[] = [];
   try {
     procs.push(await spawn("api", spawnOpts));
@@ -754,17 +841,20 @@ export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {})
   await (deps.checkPortsFree ?? checkProdPortsFree)(ports);
   // Frozen rebuild of the prior release: pristine checkout of the SHA the
   // prior release shipped (recorded at release time, falling back to the
-  // version's current SHA) — never the live org worktree.
+  // version's current SHA) — never the live org worktree. The default
+  // rebuilds for real (deterministic for the frozen SHA + retained ports,
+  // so API_URL bakes identically); the old stub returned a
+  // `prodReleaseDirFor` path `buildRelease` never populates.
   const priorSha = prior.frozen_commit_sha ?? priorCtx.commitSha;
   const checkoutDir = await (deps.cleanCheckout ?? ensureReleaseCheckout)(priorSha);
-  const releaseDir = await (deps.buildRelease ?? (async () => prodReleaseDirFor(prior.version_id)))(
-    checkoutDir,
-    prior.version_id,
-    { apiPort: ports.apiPort }
-  );
+  const releaseDir = await (deps.buildRelease ??
+    (async (wt, vid, opts) => {
+      const { buildRelease } = await import("./publish");
+      return buildRelease(wt, vid, { apiPort: opts?.apiPort ?? ports.apiPort });
+    }))(checkoutDir, prior.version_id, { apiPort: ports.apiPort });
   const env = prodEnvFor(slug, dbName, ports.apiPort, ports.webPort);
   const spawn = deps.spawnProd ?? defaultSpawnProd;
-  const spawnOpts: ProdSpawnOpts = { releaseDir, apiPort: ports.apiPort, webPort: ports.webPort, env };
+  const spawnOpts: ProdSpawnOpts = { releaseDir, checkoutDir, apiPort: ports.apiPort, webPort: ports.webPort, env };
   // Same push-with-cleanup pattern as the release path: a failing later
   // spawn must not leak the already-started procs.
   const procs: Stoppable[] = [];

@@ -1,17 +1,21 @@
 import { describe, expect, test, beforeAll, beforeEach, vi } from "vitest";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { rmSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
+import { frontendDirFor, lockfileHash, sharedDepsDirFor } from "../lib/deps";
 import { recordVersion } from "./validate";
 import { __resetPublishForTests, publishVersion, type PublishDeps } from "./publish";
 import { resetRoutesForTests } from "./proxy";
 import {
   approveVersion,
+  defaultSpawnProd,
+  prodSpawnPlan,
   prodStatus,
   releaseToProduction,
   rollbackProduction,
   __resetReleaseForTests,
+  type ProdSpawnOpts,
   type ReleaseDeps,
 } from "./release";
 
@@ -269,6 +273,77 @@ describe("release safety: pre-release guards", () => {
   });
 });
 
+describe("production spawn wiring (demo gap)", () => {
+  const baseOpts = (): ProdSpawnOpts => ({
+    releaseDir: join("prod-releases", "7"),
+    checkoutDir: join(tmpdir(), "checkout-7"),
+    apiPort: 4210,
+    webPort: 4220,
+    env: { PATH: "/usr/bin" } as unknown as NodeJS.ProcessEnv,
+  });
+
+  test("api plan spawns the compiled binary from the frozen checkout", () => {
+    const opts = baseOpts();
+    const plan = prodSpawnPlan("api", opts);
+    expect(plan).not.toBeNull();
+    expect(plan?.cmd).toBe(join(opts.releaseDir, "api"));
+    expect(plan?.args).toEqual([]);
+    expect(plan?.cwd).toBe(opts.checkoutDir);
+    expect(plan?.env.PORT).toBe("4210");
+  });
+
+  test("web plan runs next start in the staged bundle with the web port", () => {
+    const opts = baseOpts();
+    const plan = prodSpawnPlan("web", opts);
+    expect(plan).not.toBeNull();
+    expect(plan?.cmd).toBe("next");
+    expect(plan?.args).toEqual(["start", "-p", "4220"]);
+    expect(plan?.cwd).toBe(join(opts.releaseDir, "web"));
+    expect(plan?.env.PORT).toBe("4220");
+  });
+
+  test("web plan resolves the org's pinned Next from the shared store", () => {
+    const checkout = join(tmpdir(), `checkout-path-${process.pid}`);
+    const frontend = frontendDirFor(checkout);
+    mkdirSync(frontend, { recursive: true });
+    writeFileSync(join(frontend, "package.json"), JSON.stringify({ name: "x" }));
+    writeFileSync(join(frontend, "package-lock.json"), JSON.stringify({ lockfileVersion: 3, packages: {} }));
+    try {
+      const plan = prodSpawnPlan("web", { ...baseOpts(), checkoutDir: checkout });
+      const expectedBin = join(sharedDepsDirFor(lockfileHash(frontend)), "node_modules", ".bin");
+      expect(plan?.env.PATH?.startsWith(`${expectedBin}${delimiter}`)).toBe(true);
+    } finally {
+      rmSync(checkout, { recursive: true, force: true });
+    }
+  });
+
+  test("worker kind has no live daemon: plan is null and spawn is a no-op stoppable", async () => {
+    expect(prodSpawnPlan("worker", baseOpts())).toBeNull();
+    const proc = await defaultSpawnProd("worker", baseOpts());
+    await expect(Promise.resolve(proc.stop())).resolves.toBeUndefined();
+  });
+
+  test("runMigrationsForward receives the slug + frozen checkout dir", async () => {
+    const v = seedVersion("gate-mig", SHA_A);
+    const head = () => SHA_A;
+    await approveVersion(v, { getBranchHead: head });
+    const sentinel = join(tmpdir(), "checkout-mig-sentinel");
+    const seen: { dbName: string; slug: string; checkoutDir: string }[] = [];
+    await releaseToProduction(
+      v,
+      okReleaseDeps({
+        getBranchHead: head,
+        cleanCheckout: async () => sentinel,
+        runMigrationsForward: async (dbName, mopts) => {
+          seen.push({ dbName, slug: mopts.slug, checkoutDir: mopts.checkoutDir });
+        },
+      })
+    );
+    expect(seen).toEqual([
+      { dbName: "bop_prod_gate_mig", slug: "gate-mig", checkoutDir: sentinel },
+    ]);
+  });
+});
 describe("release safety: pre-flip re-check (TOCTOU)", () => {
   test("approval revoked mid-build fails the release at the flip, prior release stays active", async () => {
     const v1 = seedVersion("gate-toctou", SHA_A);

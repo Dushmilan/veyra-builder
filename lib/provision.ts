@@ -274,6 +274,24 @@ export async function provisionDatabase(slug: string): Promise<DatabaseInfo> {
   return { dbName, appUrl: appUrlFor(slug) };
 }
 
+/**
+ * Apply the app role + pending VEYRA migrations to an EXISTING database
+ * (production deploys): the release path provisions `bop_prod_<slug>`
+ * bare (`CREATE DATABASE` only), so schema + app-role grants land here,
+ * anchored at the checkout being shipped (its `backend/migrations` are
+ * the code under release).
+ */
+export async function applyMigrationsToDatabase(dbName: string, anchor: string): Promise<void> {
+  const owner = new Client(ownerConfig(dbName));
+  await owner.connect();
+  try {
+    await applyAppRole(owner, anchor);
+    await applyVeyraMigrations(owner, anchor);
+  } finally {
+    await owner.end();
+  }
+}
+
 function escapeEnvValue(value: string): string {
   if (/^[A-Za-z0-9_@+./:=~-]+$/.test(value) && value.length > 0) return value;
   return JSON.stringify(value);

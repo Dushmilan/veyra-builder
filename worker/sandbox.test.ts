@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach, afterEach } from "vitest";
+import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import {
@@ -17,6 +18,7 @@ import {
   killProcessGroup,
   providerForModel,
   readHostCredential,
+  resetSandboxProbeCache,
   rssOf,
   sandboxLimits,
   sandboxNetMode,
@@ -163,6 +165,106 @@ describe("scoped credential (parent side)", () => {
       expect(lstatSync(dest).mode & 0o777).toBe(0o600);
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("writeScopedCredential replaces a pre-existing symlink instead of writing through it (I-4)", () => {
+    // Pre-2.1 homes hold auth.json as a symlink to the HOST credential.
+    // Writing through it would overwrite the host file with the scoped
+    // single-key JSON (and chmod the host file). The link must be replaced.
+    const root = join(tmpdir(), `veyra-slink-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+    const home = join(root, "home");
+    const hostAuth = join(root, "host-auth.json");
+    const hostBytes = JSON.stringify({
+      "opencode-go": { type: "api", key: "host-key" },
+      anthropic: { type: "api", key: "host-second-provider" },
+    });
+    const dir = join(home, ".local", "share", "opencode");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(hostAuth, hostBytes, "utf8");
+    symlinkSync(hostAuth, join(dir, "auth.json"));
+    try {
+      const dest = writeScopedCredential(home, { provider: "opencode-go", key: "scoped-k" });
+      expect(lstatSync(dest).isSymbolicLink()).toBe(false);
+      expect(JSON.parse(readFileSync(dest, "utf8"))).toEqual({
+        "opencode-go": { type: "api", key: "scoped-k" },
+      });
+      expect(lstatSync(dest).mode & 0o777).toBe(0o600);
+      // Host credential untouched — both providers intact.
+      expect(readFileSync(hostAuth, "utf8")).toBe(hostBytes);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("bwrap unavailable fails closed (I-3)", () => {
+  const NO_BWRAP = "/nonexistent-veyra/bwrap-nope";
+  afterEach(() => {
+    resetSandboxProbeCache();
+  });
+
+  test("buildSandboxArgv throws when bwrap is unavailable and no opt-in is set", () => {
+    resetSandboxProbeCache();
+    const env: NodeJS.ProcessEnv = { ...process.env, VEYRA_SANDBOX_BWRAP: NO_BWRAP };
+    delete env.VEYRA_SANDBOX;
+    expect(() =>
+      buildSandboxArgv(
+        { worktree: "/tmp", home: "/tmp", command: "/bin/sh", cmdArgs: ["-c", "true"] },
+        env
+      )
+    ).toThrow(/bwrap unavailable/i);
+  });
+
+  test("sandboxedArgv throws when bwrap is unavailable and no opt-in is set", () => {
+    resetSandboxProbeCache();
+    const env: NodeJS.ProcessEnv = { ...process.env, VEYRA_SANDBOX_BWRAP: NO_BWRAP };
+    delete env.VEYRA_SANDBOX;
+    expect(() =>
+      sandboxedArgv(
+        { worktree: "/tmp", home: "/tmp", command: "/bin/sh", cmdArgs: ["-c", "true"] },
+        env
+      )
+    ).toThrow(/bwrap unavailable/i);
+  });
+
+  test("unresolvable command also fails closed without the opt-in", () => {
+    resetSandboxProbeCache();
+    const env = { ...process.env };
+    delete env.VEYRA_SANDBOX;
+    expect(() =>
+      buildSandboxArgv(
+        {
+          worktree: "/tmp",
+          home: "/tmp",
+          command: "/nonexistent-veyra/cmd-nope",
+          cmdArgs: [],
+        },
+        env
+      )
+    ).toThrow(/bwrap unavailable|unresolvable|cannot resolve/i);
+  });
+
+  test("VEYRA_SANDBOX=off falls back to direct argv WITH prlimit and a loud warning", () => {
+    resetSandboxProbeCache();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const env = { ...process.env, VEYRA_SANDBOX_BWRAP: NO_BWRAP, VEYRA_SANDBOX: "off" };
+      const boxed = sandboxedArgv(
+        { worktree: "/tmp", home: "/tmp", command: "/bin/sh", cmdArgs: ["-c", "true"] },
+        env
+      );
+      expect(boxed.wrapper).toBe("direct");
+      // prlimit still applied in the retained fallback.
+      expect(boxed.argv[0]).toBe("prlimit");
+      expect(boxed.argv.join(" ")).toContain("--as=");
+      expect(boxed.argv).toContain("/bin/sh");
+      expect(warn).toHaveBeenCalled();
+      const warned = warn.mock.calls.map((c) => String(c[0] ?? "")).join("\n");
+      expect(warned).toMatch(/VEYRA_SANDBOX=off/);
+      expect(warned).toMatch(/unsandboxed|no sandbox/i);
+    } finally {
+      warn.mockRestore();
     }
   });
 });

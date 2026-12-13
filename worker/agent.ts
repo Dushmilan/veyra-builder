@@ -70,9 +70,11 @@ export function authSourcePath(): string {
 }
 
 /**
- * Preflight: the sandbox authenticates through a symlink to the
- * operator's auth.json, so a missing/empty file here means every agent
- * turn would fail with a raw provider blob. Fail fast with the fix.
+ * Preflight (parent side only): the host auth.json is read here and a
+ * scoped 0600 single-key copy is injected into the sandbox HOME — the
+ * host file is never symlinked into, bound into, or visible inside the
+ * sandbox. A missing/empty file here means every agent turn would fail
+ * with a raw provider blob. Fail fast with the fix.
  * Accepts an explicit path for tests; production uses authSourcePath().
  */
 export function assertAgentCredential(source: string = authSourcePath()): string {
@@ -110,8 +112,7 @@ export function ensureAgentHome(slug: string): string {
     JSON.stringify({ plugin: [], mcp: {} }, null, 2),
     "utf8"
   );
-  const src = assertAgentCredential();
-  void src;
+  assertAgentCredential();
   const cred = readHostCredential(
     process.env.BUILDER_AGENT_MODEL ?? "opencode-go/muse-ember-1.1-free"
   );
@@ -222,26 +223,48 @@ function childId(row: Record<string, unknown>): string | undefined {
 }
 
 /**
+ * Input tokens with cache reads/writes excluded from budget accounting
+ * (I-2). Export shapes differ: some report `tokens.input` INCLUSIVE of
+ * `tokens.cache.read`/`write` (a single demo step logged cache.read
+ * 55156 inside input and tripped the ticker at the 50k default), while
+ * final exports report cache separately OUTSIDE input (the fixture:
+ * cache.read 3.6M against input 531k — input cannot contain it). Only
+ * subtract when input can actually contain the cache total, so the
+ * outside-input shape is never undercounted and input never goes negative.
+ */
+function inputExcludingCache(tokens: Record<string, unknown>, rawInput: number): number {
+  const cache = (tokens.cache ?? {}) as Record<string, unknown>;
+  const cacheTotal = num(cache.read) + num(cache.write);
+  return cacheTotal > 0 && rawInput >= cacheTotal ? rawInput - cacheTotal : rawInput;
+}
+
+/**
  * Parse `opencode session export` JSON into base tokens + inline children.
  * Reads the authoritative `info.tokens` (input/output), plus inline
  * `children` / `childSessions` arrays when present (forward-compatible;
  * real exports carry children only via parent_id rows, collected
- * separately with collectChildSessions).
+ * separately with collectChildSessions). Cache read/write tokens are
+ * excluded from input (see inputExcludingCache).
  */
 export function parseExportParts(data: unknown): ExportParts {
   const doc = (data ?? {}) as Record<string, unknown>;
   const info = (doc.info ?? doc.session ?? {}) as Record<string, unknown>;
   const tokens = (info.tokens ?? info.usage ?? {}) as Record<string, unknown>;
   const usageDoc = (doc.usage ?? {}) as Record<string, unknown>;
-  const input = num(tokens.input) || num(info.tokens_input) || num(usageDoc.input);
+  const rawInput = num(tokens.input) || num(info.tokens_input) || num(usageDoc.input);
+  const input = inputExcludingCache(tokens, rawInput);
   const output = num(tokens.output) || num(info.tokens_output) || num(usageDoc.output);
   const inline = (doc.children ?? doc.childSessions ?? []) as unknown[];
   const children: ExportParts["children"] = Array.isArray(inline)
     ? inline.map((c) => {
         const row = (c ?? {}) as Record<string, unknown>;
+        const rowTokens = (row.tokens ?? row.usage ?? row) as Record<string, unknown>;
         const child: ChildUsage & { id?: string } = {
-          input: num(row.input ?? row.tokens_input),
-          output: num(row.output ?? row.tokens_output),
+          input: inputExcludingCache(
+            rowTokens,
+            num(row.input ?? row.tokens_input ?? rowTokens.input)
+          ),
+          output: num(row.output ?? row.tokens_output ?? rowTokens.output),
         };
         const id = childId(row);
         if (id !== undefined) child.id = id;
@@ -319,7 +342,10 @@ export function exportSessionUsage(
     sandboxEnv: env,
   });
   const res = spawnSync(boxed.argv[0], boxed.argv.slice(1), {
-    env: outerSpawnEnv(),
+    // Direct fallback (VEYRA_SANDBOX=off only): bwrap --setenv is absent,
+    // so the allowlisted sandbox env must ride the outer spawn instead of
+    // being dropped (which would fall back to the host HOME/auth).
+    env: boxed.wrapper === "direct" ? env : outerSpawnEnv(),
     cwd,
     encoding: "utf8",
     timeout: 30_000,
@@ -439,7 +465,10 @@ function spawnRun(
     sandboxEnv: opts.env,
   });
   const child = spawn(boxed.argv[0], boxed.argv.slice(1), {
-    env: outerSpawnEnv(),
+    // Direct fallback (VEYRA_SANDBOX=off only): pass the allowlisted
+    // sandbox env (sandbox HOME, app-role DATABASE_URL, scoped key env)
+    // instead of the PATH-only outer env — see exportSessionUsage.
+    env: boxed.wrapper === "direct" ? opts.env : outerSpawnEnv(),
     cwd: opts.cwd,
     detached: true,
   });

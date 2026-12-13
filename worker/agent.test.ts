@@ -168,6 +168,52 @@ describe("agent runner", () => {
     expect(usage.total).toBe(531702 + 41903);
   });
 
+  // I-2: some exports report tokens.input INCLUSIVE of cache reads/writes
+  // (a single demo step logged cache.read 55156 inside input and tripped
+  // the ticker at the old 50k default). Cache tokens are excluded from
+  // budget accounting when the export carries them that way.
+  test("parseSessionExport excludes cache read/write tokens from input (I-2)", () => {
+    const usage = parseSessionExport({
+      info: {
+        id: "ses_cache",
+        tokens: { input: 60_000, output: 1_000, cache: { read: 55_156, write: 0 } },
+      },
+      children: [],
+      messages: [],
+    });
+    expect(usage.input).toBe(60_000 - 55_156);
+    expect(usage.output).toBe(1_000);
+    expect(usage.total).toBe(60_000 - 55_156 + 1_000);
+  });
+
+  test("parseSessionExport excludes cache.write too and never goes negative (I-2)", () => {
+    const usage = parseSessionExport({
+      info: {
+        id: "ses_cache2",
+        tokens: { input: 10_000, output: 500, cache: { read: 3_000, write: 2_000 } },
+      },
+      children: [],
+      messages: [],
+    });
+    expect(usage.input).toBe(5_000);
+    expect(usage.total).toBe(5_500);
+  });
+
+  test("parseSessionExport keeps input when cache is reported outside input (I-2)", () => {
+    // Fixture shape: cache.read (3.6M) exceeds input (531k), so input
+    // cannot contain it — subtracting would corrupt real accounting.
+    const usage = parseSessionExport({
+      info: {
+        id: "ses_cache3",
+        tokens: { input: 531_702, output: 41_903, cache: { read: 3_642_717, write: 0 } },
+      },
+      children: [],
+      messages: [],
+    });
+    expect(usage.input).toBe(531_702);
+    expect(usage.total).toBe(531_702 + 41_903);
+  });
+
   test("buildAgentEnv carries app creds only, never owner secrets", () => {
     process.env.BUILDER_PGPASSWORD = "super-secret-owner-pw";
     process.env.MINIO_ROOT_PASSWORD = "super-secret-minio";

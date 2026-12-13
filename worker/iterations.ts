@@ -61,7 +61,7 @@ export interface IterationDeps {
   captureScreenshot?: (feedbackId: number) => Promise<string>;
   /** Diff text for the agent commit (default: git show in the org worktree). */
   diffStat?: (slug: string, sha: string) => string;
-  /** Token budget reserved at iteration start (default 50k). */
+  /** Token budget reserved at iteration start (default 500k, see resolveIterationBudget). */
   tokenBudget?: number;
   /** Model override forwarded to the agent. */
   model?: string;
@@ -96,15 +96,20 @@ export interface VersionHistoryEntry {
   iterationIds: number[];
 }
 
-const DEFAULT_ITERATION_BUDGET = 50_000;
+const DEFAULT_ITERATION_BUDGET = 500_000;
 
 /**
  * Per-iteration agent budget: `BUILDER_TOKEN_BUDGET` env override (the
- * sanctioned raise path for testing/long iterations), else the 50k
- * default. Invalid values (non-numeric, <= 0) fall back to the default —
- * a typo must never silently zero the guard. NOTE: usage accounting
- * counts cache reads, so a single agent step can exceed 50k on its own;
- * raise the knob rather than bypassing the ticker.
+ * sanctioned raise path for testing/long iterations), else the 500k
+ * cache-aware default (I-2). The old 50k default killed a fresh install's
+ * first iteration: usage accounting can carry cache reads inside
+ * tokens.input (one demo step logged cache.read 55156), so a single step
+ * exceeded the whole budget and the ticker SIGKILLed the turn. Cache
+ * tokens are now also excluded in parseExportParts when the export
+ * carries them inside input; the raised default is the belt to that
+ * braces — one real turn must be able to complete at defaults.
+ * Invalid values (non-numeric, <= 0) fall back to the default — a typo
+ * must never silently zero the guard.
  */
 export function resolveIterationBudget(env: Record<string, string | undefined> = process.env): number {
   const raw = env.BUILDER_TOKEN_BUDGET;
@@ -618,7 +623,12 @@ export async function setActiveVersion(
     return releaseDir;
   });
   const findPorts = deps.findPorts ?? (async () => ({ apiPort: row.api_port as number, webPort: row.web_port as number }));
-  const result = await publishVersion(versionId, { ...deps, buildRelease, findPorts });
+  // skipLiveWorktreeAssert: revert re-serves the previously staged
+  // releases/<v> bundle verbatim — nothing is built from the live tree,
+  // so the I-1 HEAD/clean assertion (which guards live builds) is skipped
+  // here; asserting live HEAD == an older version's SHA would also make
+  // every real revert refuse.
+  const result = await publishVersion(versionId, { ...deps, buildRelease, findPorts, skipLiveWorktreeAssert: true });
   void ctx;
   return { ...result, versionId };
 }

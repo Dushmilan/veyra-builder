@@ -89,6 +89,56 @@ function okReleaseDeps(overrides: Partial<ReleaseDeps> = {}): ReleaseDeps {
   };
 }
 
+describe("per-org release/rollback serialization (I-5)", () => {
+  test("double release while one is in flight is refused with a clear error", async () => {
+    const v = seedVersion("acme", SHA_A);
+    const tracker = headTracker(SHA_A);
+    await approveVersion(v, tracker.deps);
+    let releaseBuild!: () => void;
+    const buildGate = new Promise<void>((resolve) => {
+      releaseBuild = resolve;
+    });
+    let buildsStarted = 0;
+    const deps: ReleaseDeps = {
+      ...okReleaseDeps({
+        buildRelease: async (_wt, _vid) => {
+          buildsStarted += 1;
+          await buildGate;
+          return join("prod-releases", String(_vid));
+        },
+      }),
+      getBranchHead: tracker.deps.getBranchHead,
+    };
+    const first = releaseToProduction(v, deps);
+    // Wait until the first release is parked inside its long build.
+    await viWaitFor(() => buildsStarted === 1);
+    try {
+      await expect(releaseToProduction(v, deps)).rejects.toThrow(/already in progress/i);
+      // Rollback racing the in-flight release refuses the same way.
+      await expect(rollbackProduction("acme", deps)).rejects.toThrow(/already in progress/i);
+    } finally {
+      releaseBuild();
+    }
+    await first;
+    expect((await prodStatus("acme")).version).toBe(v);
+    // Lock released: a later release proceeds (and refuses nothing).
+    const v2 = seedVersion("acme", SHA_B);
+    const t2 = headTracker(SHA_B);
+    await approveVersion(v2, t2.deps);
+    await releaseToProduction(v2, { ...deps, getBranchHead: t2.deps.getBranchHead });
+    expect((await prodStatus("acme")).version).toBe(v2);
+  });
+});
+
+/** Poll a condition without vitest's expect-based waitFor (shape agnostic). */
+async function viWaitFor(cond: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for condition");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 describe("approval freeze + invalidation", () => {
   test("new commit invalidates approval", async () => {
     const v4 = seedVersion("acme", SHA_A);

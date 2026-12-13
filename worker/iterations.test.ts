@@ -53,6 +53,8 @@ function okPublishDeps(): PublishDeps {
     spawnPreview: async () => ({ stop: async () => {} }),
     waitReady: async () => {},
     worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
+    // I-1: fake worktrees are not git repos — report HEAD == recorded SHA, clean tree.
+    readWorktreeState: (_worktree, ctx) => ({ head: ctx.commitSha, porcelain: "" }),
   };
 }
 
@@ -492,13 +494,16 @@ describe("version history + revert", () => {
 });
 
 describe("iteration budget knob (BUILDER_TOKEN_BUDGET)", () => {
-  test("defaults to 50k when unset/empty/invalid", () => {
-    expect(resolveIterationBudget({})).toBe(50_000);
-    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "" })).toBe(50_000);
-    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "nope" })).toBe(50_000);
-    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "0" })).toBe(50_000);
-    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "-5" })).toBe(50_000);
-    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "12.5" })).toBe(50_000);
+  // I-2: the old 50k default died on its first real turn whenever cache
+  // reads landed inside tokens.input (one demo step: cache.read 55156).
+  // The cache-aware default must let one real turn complete.
+  test("defaults to a cache-aware 500k when unset/empty/invalid", () => {
+    expect(resolveIterationBudget({})).toBe(500_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "" })).toBe(500_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "nope" })).toBe(500_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "0" })).toBe(500_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "-5" })).toBe(500_000);
+    expect(resolveIterationBudget({ BUILDER_TOKEN_BUDGET: "12.5" })).toBe(500_000);
   });
 
   test("honors a positive integer override", () => {

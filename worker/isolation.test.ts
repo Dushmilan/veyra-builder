@@ -87,6 +87,8 @@ function sharedOkDeps(): PublishDeps {
     spawnPreview: async () => ({ stop: async () => {} }),
     waitReady: async () => {},
     worktreeFor: (slug) => join(tmpdir(), `wt-iso-${process.pid}-${slug}`),
+    // I-1: fake worktrees are not git repos — report HEAD == recorded SHA, clean tree.
+    readWorktreeState: (_worktree, ctx) => ({ head: ctx.commitSha, porcelain: "" }),
   };
 }
 
@@ -388,6 +390,8 @@ describe("6. release dirs", () => {
         spawnPreview: async () => ({ stop: async () => {} }),
         waitReady: async () => {},
         worktreeFor: (slug) => join(tmpdir(), `wt-iso-rel-${process.pid}-${slug}`),
+        // I-1: fake worktrees are not git repos — report HEAD == recorded SHA, clean tree.
+        readWorktreeState: (_worktree, ctx) => ({ head: ctx.commitSha, porcelain: "" }),
       };
     };
     const deps = markerDeps();

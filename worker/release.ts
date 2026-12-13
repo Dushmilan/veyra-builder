@@ -822,8 +822,34 @@ export interface ReleaseResult {
 /** Live prod procs keyed by production_releases.id; prior entry stopped post-flip. */
 const runningProd = new Map<number, Stoppable[]>();
 
+/**
+ * Per-org production-operation locks (I-5), shared by release and rollback
+ * and keyed by org slug — the publish-lock precedent (worker/publish.ts
+ * per-env `publishLocks`), keyed per org instead of per env. Unlike the
+ * publish queue (which waits), a second concurrent release/rollback for
+ * the same org REFUSES immediately with a clear error: a double-fired
+ * release (double-click/retry during the long rebuild) must not race the
+ * first for ports, the shared `releases/<versionId>` dir, spawns, or the
+ * flip — and a silent queue would re-ship a stale intent. Different orgs
+ * still operate concurrently.
+ */
+const prodOpLocks = new Set<string>();
+
+function acquireProdOpLock(slug: string): () => void {
+  if (prodOpLocks.has(slug)) {
+    throw new Error(
+      `production release/rollback already in progress for org ${JSON.stringify(slug)} — refusing to race ports, artifacts, or the flip; retry when it finishes`
+    );
+  }
+  prodOpLocks.add(slug);
+  return () => {
+    prodOpLocks.delete(slug);
+  };
+}
+
 export function __resetReleaseForTests(): void {
   runningProd.clear();
+  prodOpLocks.clear();
 }
 
 function prodEnvFor(slug: string, dbName: string, apiPort: number, webPort: number): NodeJS.ProcessEnv {
@@ -920,6 +946,22 @@ async function checkReleaseGates(
 export async function releaseToProduction(versionId: number, deps: ReleaseDeps = {}): Promise<ReleaseResult> {
   runMigrations();
   const ctx: VersionContext = getVersionContext(versionId);
+  // I-5: per-org lock shared with rollbackProduction — a concurrent second
+  // release refuses here instead of racing ports/artifacts/flip.
+  const releaseLock = acquireProdOpLock(ctx.slug);
+  try {
+    return await releaseToProductionLocked(versionId, ctx, deps);
+  } finally {
+    releaseLock();
+  }
+}
+
+/** Release body: runs under the caller's per-org production lock. */
+async function releaseToProductionLocked(
+  versionId: number,
+  ctx: VersionContext,
+  deps: ReleaseDeps
+): Promise<ReleaseResult> {
   let { approval, frozen } = await checkReleaseGates(versionId, ctx, deps);
 
   const { dbName } = await (deps.provisionProdDb ?? defaultProvisionProdDb)(ctx.slug);
@@ -1058,6 +1100,23 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
 export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {}): Promise<ReleaseResult & { version: number }> {
   runMigrations();
   const { id: orgId, slug } = resolveOrg(orgRef);
+  // I-5: same per-org lock as releaseToProduction — a rollback racing an
+  // in-flight release (or vice versa) refuses instead of clobbering the
+  // flip with unconditional status updates.
+  const releaseLock = acquireProdOpLock(slug);
+  try {
+    return await rollbackProductionLocked(orgId, slug, deps);
+  } finally {
+    releaseLock();
+  }
+}
+
+/** Rollback body: runs under the caller's per-org production lock. */
+async function rollbackProductionLocked(
+  orgId: number,
+  slug: string,
+  deps: ReleaseDeps
+): Promise<ReleaseResult & { version: number }> {
   const db = getDb();
   const current = db
     .prepare(

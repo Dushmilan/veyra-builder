@@ -380,6 +380,20 @@ export interface PublishDeps {
    * recorded on the version's validation_result.
    */
   allowDestructiveOverride?: boolean;
+  /**
+   * Live-worktree reader for the I-1 assertion: returns the worktree's
+   * HEAD and `git status --porcelain` output. Default: real git in the
+   * worktree (fail-closed — an unreadable worktree refuses the publish).
+   * Injectable so unit tests stay hermetic (fake worktrees are not repos).
+   */
+  readWorktreeState?: (worktree: string, ctx: VersionContext) => { head: string; porcelain: string };
+  /**
+   * Skip the live-worktree HEAD/clean assertion. ONLY for artifact-reuse
+   * paths that never build the live tree (setActiveVersion re-serves a
+   * previously staged releases/<v> bundle) — the lineage break the
+   * assertion guards against cannot occur when nothing is rebuilt.
+   */
+  skipLiveWorktreeAssert?: boolean;
 }
 
 export interface PublishResult {
@@ -512,12 +526,68 @@ export async function publishVersion(
   }
 }
 
+/** Real-git worktree state for the I-1 assertion (fail-closed on error). */
+function defaultReadWorktreeState(worktree: string): { head: string; porcelain: string } {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  const head = execFileSync("git", ["-C", worktree, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+    env,
+  }).trim();
+  const porcelain = execFileSync("git", ["-C", worktree, "status", "--porcelain"], {
+    encoding: "utf8",
+    env,
+  }).trim();
+  return { head, porcelain };
+}
+
+/**
+ * I-1 assertion: the live worktree must sit EXACTLY at the version's
+ * recorded commit with a clean tree before its code is built and shipped
+ * as preview under that SHA. ensureCommitted guarantees clean-at-turn-end,
+ * but validation takes minutes with the worktree operator-reachable — a
+ * dirty edit or HEAD move in that window would otherwise ship
+ * unvalidated code the customer approves in preview while production
+ * rebuilds the frozen SHA (approved ≠ shipped). Fail-closed: an
+ * unreadable worktree refuses. `checkClean` is pre-build only; the
+ * pre-flip re-assert checks HEAD alone (the build itself writes
+ * gitignored output like .next/node_modules).
+ */
+function assertLiveWorktree(
+  ctx: VersionContext,
+  worktree: string,
+  deps: PublishDeps,
+  checkClean: boolean
+): void {
+  if (deps.skipLiveWorktreeAssert) return;
+  let state: { head: string; porcelain: string };
+  try {
+    state = (deps.readWorktreeState ?? defaultReadWorktreeState)(worktree, ctx);
+  } catch (err) {
+    throw new Error(
+      `refusing to publish version ${ctx.versionId}: cannot verify live worktree at ${worktree} is at recorded commit ${ctx.commitSha} (fail-closed: ${(err as Error).message})`
+    );
+  }
+  if (state.head !== ctx.commitSha) {
+    throw new Error(
+      `refusing to publish version ${ctx.versionId}: live worktree HEAD ${state.head} does not match recorded commit ${ctx.commitSha} (HEAD moved — building would ship unvalidated code under a SHA it does not match)`
+    );
+  }
+  if (checkClean && state.porcelain) {
+    throw new Error(
+      `refusing to publish version ${ctx.versionId}: live worktree is dirty (uncommitted changes would ship unvalidated code under recorded commit ${ctx.commitSha}):\n${state.porcelain}`
+    );
+  }
+}
+
 /** Publish body: runs under the caller's per-environment lock. */
 async function runPublish(  ctx: VersionContext,
   versionId: number,
   deps: PublishDeps
 ): Promise<PublishResult> {
   const worktree = (deps.worktreeFor ?? worktreePathFor)(ctx.slug);
+  // I-1: refuse before allocating ports or building anything when the
+  // live tree is not exactly the recorded commit (HEAD + clean).
+  assertLiveWorktree(ctx, worktree, deps, true);
   const ports = await (deps.findPorts ?? findVersionPorts)(ctx.slug);
 
   const build = deps.buildRelease ?? ((wt, v) => buildRelease(wt, v, { apiPort: ports.apiPort }));
@@ -539,6 +609,19 @@ async function runPublish(  ctx: VersionContext,
   const wait = deps.waitReady ?? ((url: string) => waitForReadyz(url));
   try {
     await wait(`http://127.0.0.1:${ports.apiPort}/api/v1/readyz`);
+  } catch (err) {
+    running.delete(versionId);
+    await Promise.all([api.stop(), web.stop()]);
+    throw err;
+  }
+
+  // I-1 re-assert: HEAD must still be the recorded commit immediately
+  // before the flip (the build + starts above took wall-clock time).
+  // Artifact-reuse paths (skipLiveWorktreeAssert) serve frozen bundles,
+  // so a HEAD move cannot corrupt what ships there. On refusal the new
+  // procs are torn down and the previous version keeps serving.
+  try {
+    assertLiveWorktree(ctx, worktree, deps, false);
   } catch (err) {
     running.delete(versionId);
     await Promise.all([api.stop(), web.stop()]);

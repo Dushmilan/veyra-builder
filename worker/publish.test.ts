@@ -68,6 +68,9 @@ function okDeps(overrides: Partial<PublishDeps> = {}): PublishDeps {
     spawnPreview: async () => ({ stop: async () => {} }),
     waitReady: async () => {},
     worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
+    // I-1: fake worktrees are not git repos; report HEAD == recorded SHA
+    // and a clean tree unless a test overrides readWorktreeState.
+    readWorktreeState: (_worktree, ctx) => ({ head: ctx.commitSha, porcelain: "" }),
     ...overrides,
   };
 }
@@ -224,6 +227,81 @@ describe("atomic publish", () => {
       .get(v1) as { api_port: number; web_port: number };
     expect(row.api_port).toBe(4511);
     expect(row.web_port).toBe(4521);
+  });
+});
+
+describe("live worktree assertion (I-1)", () => {
+  test("refuses before build when HEAD has moved past the recorded SHA", async () => {
+    const v1 = seedVersion("acme", SHA_A);
+    await publishVersion(v1, okDeps());
+    let built = 0;
+    const v2 = seedVersion("acme", SHA_B);
+    await expect(
+      publishVersion(
+        v2,
+        okDeps({
+          readWorktreeState: () => ({ head: SHA_A, porcelain: "" }),
+          buildRelease: async () => {
+            built += 1;
+            return "x";
+          },
+        })
+      )
+    ).rejects.toThrow(/does not match|moved|refusing/i);
+    // Fail-closed BEFORE any build work; previous version still serving.
+    expect(built).toBe(0);
+    expect(route("org-acme.localhost")?.version).toBe(v1);
+  });
+
+  test("refuses before build when the worktree is dirty", async () => {
+    const v1 = seedVersion("acme", SHA_A);
+    await publishVersion(v1, okDeps());
+    let built = 0;
+    const v2 = seedVersion("acme", SHA_B);
+    await expect(
+      publishVersion(
+        v2,
+        okDeps({
+          readWorktreeState: (_wt, ctx) => ({ head: ctx.commitSha, porcelain: " M frontend/src/x.tsx" }),
+          buildRelease: async () => {
+            built += 1;
+            return "x";
+          },
+        })
+      )
+    ).rejects.toThrow(/dirty/i);
+    expect(built).toBe(0);
+    expect(route("org-acme.localhost")?.version).toBe(v1);
+  });
+
+  test("refuses before flip when HEAD moves during the build, tearing procs down", async () => {
+    const v1 = seedVersion("acme", SHA_A);
+    await publishVersion(v1, okDeps());
+    const v2 = seedVersion("acme", SHA_B);
+    let reads = 0;
+    let stopped = 0;
+    await expect(
+      publishVersion(
+        v2,
+        okDeps({
+          readWorktreeState: (_wt, ctx) => {
+            reads += 1;
+            // Pre-build: matches. Pre-flip re-assert: HEAD moved mid-build.
+            return reads === 1
+              ? { head: ctx.commitSha, porcelain: "" }
+              : { head: SHA_A, porcelain: "" };
+          },
+          spawnPreview: async () => ({
+            stop: async () => {
+              stopped += 1;
+            },
+          }),
+        })
+      )
+    ).rejects.toThrow(/moved|does not match|refusing/i);
+    // No flip, both new procs torn down, previous version still serving.
+    expect(route("org-acme.localhost")?.version).toBe(v1);
+    expect(stopped).toBe(2);
   });
 });
 

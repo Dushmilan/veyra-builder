@@ -36,6 +36,8 @@ function okDeps(): PublishDeps {
     spawnPreview: async () => ({ stop: async () => {} }),
     waitReady: async () => {},
     worktreeFor: (slug) => join(tmpdir(), `wt-${slug}`),
+    // I-1: fake worktrees are not git repos — report HEAD == recorded SHA, clean tree.
+    readWorktreeState: (_worktree, ctx) => ({ head: ctx.commitSha, porcelain: "" }),
   };
 }
 

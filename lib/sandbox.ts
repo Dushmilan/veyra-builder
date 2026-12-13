@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -54,6 +55,17 @@ export type SandboxNetMode = "open" | "restricted";
 /** Network posture: `restricted` only when explicitly opted in. */
 export function sandboxNetMode(env: NodeJS.ProcessEnv = process.env): SandboxNetMode {
   return env.VEYRA_SANDBOX_NET === "restricted" ? "restricted" : "open";
+}
+
+/**
+ * Explicit operator opt-out of the bwrap namespace: `VEYRA_SANDBOX=off`.
+ * This is the ONLY path that may run a command unsandboxed (direct argv,
+ * prlimit still applied, loudly logged — see buildSandboxArgv). Without
+ * it, an unavailable bwrap FAILS CLOSED instead of silently spawning the
+ * agent on the host with full filesystem access and the operator HOME.
+ */
+export function sandboxOff(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.VEYRA_SANDBOX === "off";
 }
 
 export function bwrapBin(env: NodeJS.ProcessEnv = process.env): string {
@@ -186,11 +198,17 @@ export function readHostCredential(
  * Write the scoped per-run credential copy (0600, NOT a symlink) into the
  * sandbox home. Same single-provider shape the host file uses, so rotation
  * takes effect on the next run and no stale copy is ever shared across orgs.
+ *
+ * The destination is unlinked first: pre-2.1 homes hold `auth.json` as a
+ * SYMLINK to the host credential, and writing that path without unlinking
+ * would write THROUGH the link, overwriting the host file (I-4). `rmSync`
+ * on a symlink removes the link itself, never its target.
  */
 export function writeScopedCredential(home: string, cred: ScopedCredential): string {
   const dir = join(home, ".local", "share", "opencode");
   mkdirSync(dir, { recursive: true });
   const dest = join(dir, "auth.json");
+  rmSync(dest, { force: true });
   writeFileSync(dest, JSON.stringify({ [cred.provider]: { type: "api", key: cred.key } }), {
     encoding: "utf8",
     mode: 0o600,
@@ -325,7 +343,7 @@ export interface SandboxTarget {
 }
 
 export interface SandboxArgv {
-  /** "bwrap" when namespaced, "direct" fallback when bwrap is unavailable. */
+  /** "bwrap" when namespaced; "direct" ONLY under the VEYRA_SANDBOX=off opt-in. */
   wrapper: "bwrap" | "direct";
   /** Full spawn argv (argv[0] = executable). */
   argv: string[];
@@ -375,7 +393,23 @@ export function buildSandboxArgv(
   const net = target.net ?? sandboxNetMode(env);
   const cmdPath = resolveCommandPath(target.command);
   if (!bwrapAvailable(env) || cmdPath === null) {
-    return { wrapper: "direct", argv: [target.command, ...target.cmdArgs] };
+    // Fail closed (I-3): without bwrap there is no namespace, no --clearenv,
+    // and the allowlisted sandboxEnv would be dropped by the outer spawn —
+    // the command would run on the host with the operator HOME/auth. The
+    // only sanctioned escape is the explicit VEYRA_SANDBOX=off opt-in,
+    // which logs loudly; sandboxedArgv still applies prlimit there.
+    if (sandboxOff(env)) {
+      console.warn(
+        "WARNING: VEYRA_SANDBOX=off — running UNSANDBOXED (no bwrap namespace; prlimit only, host filesystem/HOME visible). Set VEYRA_SANDBOX unset and install bubblewrap to restore isolation."
+      );
+      return { wrapper: "direct", argv: [target.command, ...target.cmdArgs] };
+    }
+    const why = cmdPath === null
+      ? `cannot resolve command ${JSON.stringify(target.command)} to an absolute path`
+      : "bwrap unavailable";
+    throw new Error(
+      `${why} — refusing to run ${JSON.stringify(target.command)} unsandboxed (install bubblewrap, or explicitly opt out with VEYRA_SANDBOX=off)`
+    );
   }
   const args: string[] = [
     "--unshare-pid",
@@ -448,7 +482,11 @@ export function sandboxedArgv(
   env: NodeJS.ProcessEnv = process.env
 ): SandboxArgv {
   const inner = buildSandboxArgv(target, env);
-  if (inner.wrapper === "direct") return inner;
+  if (inner.wrapper === "direct") {
+    // Retained fallback (VEYRA_SANDBOX=off only): prlimit still applies.
+    const limits = sandboxLimits(env);
+    return { wrapper: "direct", argv: [...prlimitPrefix(limits), ...inner.argv] };
+  }
   const limits = sandboxLimits(env);
   const rest = inner.argv.slice(1); // drop bare "bwrap"; prefixes re-add it
   return {

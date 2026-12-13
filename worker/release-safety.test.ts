@@ -269,6 +269,128 @@ describe("release safety: pre-release guards", () => {
   });
 });
 
+describe("release safety: pre-flip re-check (TOCTOU)", () => {
+  test("approval revoked mid-build fails the release at the flip, prior release stays active", async () => {
+    const v1 = seedVersion("gate-toctou", SHA_A);
+    const h1 = () => SHA_A;
+    await approveVersion(v1, { getBranchHead: h1 });
+    await releaseToProduction(v1, okReleaseDeps({ getBranchHead: h1 }));
+    expect((await prodStatus("gate-toctou")).version).toBe(v1);
+
+    const v2 = seedVersion("gate-toctou", SHA_B);
+    const h2 = () => SHA_B;
+    await approveVersion(v2, { getBranchHead: h2 });
+    let stopped = 0;
+    await expect(
+      releaseToProduction(
+        v2,
+        okReleaseDeps({
+          getBranchHead: h2,
+          buildRelease: async (_wt, vid) => {
+            // Revocation lands mid-build, AFTER the up-front gates passed:
+            // only the pre-flip re-check can catch it.
+            getDb().prepare("UPDATE customer_approvals SET valid = 0 WHERE version_id = ?").run(v2);
+            return join("prod-releases", String(vid));
+          },
+          spawnProd: async () => ({
+            stop: async () => {
+              stopped += 1;
+            },
+          }),
+        })
+      )
+    ).rejects.toThrow(/approval_required/);
+    // The attempt's procs were reaped and the pointer never flipped.
+    expect(stopped).toBe(3);
+    expect((await prodStatus("gate-toctou")).version).toBe(v1);
+    const active = getDb()
+      .prepare(
+        `SELECT COUNT(*) AS n FROM production_releases r JOIN organizations o ON o.id = r.organization_id
+         WHERE o.slug = 'gate-toctou' AND r.status = 'active'`
+      )
+      .get() as { n: number };
+    expect(active.n).toBe(1);
+  });
+});
+
+describe("release safety: strict grandfather", () => {
+  test("empty-string validation result is legacy absence (warn + allow)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const v = seedVersion("gate-empty", SHA_A);
+      getDb().prepare("UPDATE preview_versions SET validation_result = '' WHERE id = ?").run(v);
+      await approveVersion(v, { getBranchHead: () => SHA_A });
+      const res = await releaseToProduction(v, okReleaseDeps({ getBranchHead: () => SHA_A }));
+      expect(res.releaseId).toBeGreaterThan(0);
+      expect((await prodStatus("gate-empty")).version).toBe(v);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("present-but-unparseable validation result fails closed (release + publish)", async () => {
+    const vRel = seedVersion("gate-corrupt-rel", SHA_A);
+    getDb().prepare("UPDATE preview_versions SET validation_result = ? WHERE id = ?").run("not-json{{{", vRel);
+    await expect(
+      releaseToProduction(vRel, okReleaseDeps({ getBranchHead: () => SHA_A }))
+    ).rejects.toThrow(/validation_not_ok/);
+
+    const vPub = seedVersion("gate-corrupt-pub", SHA_A);
+    getDb()
+      .prepare("UPDATE preview_versions SET validation_result = ? WHERE id = ?")
+      .run(JSON.stringify({ ok: "yes-ish", checks: [] }), vPub);
+    await expect(publishVersion(vPub, okPublishDeps())).rejects.toThrow(/validation_not_ok/);
+  });
+});
+
+describe("release safety: rollback retry", () => {
+  test("retry after a failed rollback recovers to a consistent state", async () => {
+    const v1 = seedVersion("gate-rbretry", SHA_A);
+    const h1 = () => SHA_A;
+    await approveVersion(v1, { getBranchHead: h1 });
+    await releaseToProduction(v1, okReleaseDeps({ getBranchHead: h1 }));
+    const v2 = seedVersion("gate-rbretry", SHA_B);
+    const h2 = () => SHA_B;
+    await approveVersion(v2, { getBranchHead: h2 });
+    await releaseToProduction(v2, okReleaseDeps({ getBranchHead: h2 }));
+    expect((await prodStatus("gate-rbretry")).version).toBe(v2);
+
+    let restores = 0;
+    let readyCalls = 0;
+    const flaky = okReleaseDeps({
+      restoreDb: async () => {
+        restores += 1;
+      },
+      waitReady: async () => {
+        readyCalls += 1;
+        if (readyCalls === 1) throw new Error("readyz flaked on first attempt");
+      },
+    });
+    // First attempt: restore ran, then readyz failed — pointer untouched,
+    // DB restored but still named by the bad release (documented skew).
+    await expect(rollbackProduction("gate-rbretry", flaky)).rejects.toThrow(/flaked/);
+    expect(restores).toBe(1);
+    expect((await prodStatus("gate-rbretry")).version).toBe(v2);
+
+    // Retry: same row, same snapshot — restore is idempotent, the walk
+    // completes, and the stack lands consistent.
+    const out = await rollbackProduction("gate-rbretry", flaky);
+    expect(out.version).toBe(v1);
+    expect(restores).toBe(2);
+    expect((await prodStatus("gate-rbretry")).version).toBe(v1);
+    const statuses = getDb()
+      .prepare(
+        `SELECT r.version_id AS v, r.status AS s FROM production_releases r
+         JOIN organizations o ON o.id = r.organization_id WHERE o.slug = 'gate-rbretry' ORDER BY r.id`
+      )
+      .all() as { v: number; s: string }[];
+    expect(statuses).toEqual([
+      { v: v1, s: "active" },
+      { v: v2, s: "superseded" },
+    ]);
+  });
+});
 describe("release safety: rollback stack", () => {
   test("rollback restores the prior release and marks the bad release superseded", async () => {
     const v1 = seedVersion("gate-rb", SHA_A);

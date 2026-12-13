@@ -104,3 +104,49 @@ PASSES after.
 - Legacy grandfather warnings deserve alerting (currently console.warn
   only) if legacy versions ever ship to real prod.
 - No concerns about the pre-existing seed failures (BASE-identical).
+
+---
+
+# Fix round 1 (review findings — commit on top of b657844)
+
+Finding 1 — TOCTOU gate→flip (`worker/release.ts`, release path):
+up-front gates + long build + flip tx with no re-check. Fixed by
+extracting the full gate set into `checkReleaseGates()` (budget +
+recorded validation + live `approved` approval for the exact version/SHA
++ live HEAD compare) and calling it twice: once up front (cheap refusal
+before side effects) and AGAIN immediately before the flip transaction.
+A mid-build revocation/move tears the attempt down (attempt procs
+stopped, pointer untouched). New test: "approval revoked mid-build fails
+the release at the flip" (revokes via `UPDATE customer_approvals` inside
+the `buildRelease` stub, expects `approval_required`, 3 procs reaped,
+prior release still the sole active row).
+
+Finding 2 — Grandfather too wide (`worker/validate.ts`):
+`readRecordedValidation` returned `present:false` for NULL/empty AND
+corrupt payloads. Fixed: new `RecordedValidation` union —
+`{kind:"absent"}` ONLY for NULL/empty (true legacy absence → warn +
+allow), `{kind:"recorded", ok}` for parseable boolean results,
+`{kind:"corrupt"}` for present-but-unreadable (bad JSON, wrong shape,
+non-boolean `ok`) → fail closed with `validation_not_ok`. New tests:
+empty-string allows with warning; corrupt JSON refuses on release and
+non-boolean `ok` refuses on publish.
+
+Finding 3 — Rollback restore-before-readyz: chose DOCUMENT + RETRY-TEST
+(option b), not reorder. Rationale (code comment at the restore call):
+rebuilding first would run OLD code against the NEW (bad-release) schema
+for readyz — a backward-incompatible migration would fail readyz
+spuriously even though the rollback would succeed. Restore-first
+guarantees readyz runs against the exact snapshot state the prior
+release serves. Documented skew on failure (DB restored, pointer still
+names bad release) + why it is safe (restore idempotent, no flip, retry
+re-reads the same row/snapshot). New test: first rollback attempt fails
+readyz (restore ran once, pointer still on bad release), retry succeeds
+(restore ran twice, stack lands v1 active / v2 superseded). Release-path
+`runMigrationsForward`-pre-flip documented in a code comment as safe:
+forward-only additive (migration-safety gate), snapshot taken after them
+so rollback restores that exact schema, failed attempts flip nothing so
+the next attempt re-runs the same forward set (existing
+failed-readyz-leaves-prior-active test covers the no-flip half).
+
+Minors untouched per scope (dead-check comment, approvalStatus
+head-null, console.warn alerting — ledger-deferred).

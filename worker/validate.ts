@@ -572,30 +572,38 @@ export function recordVersion(input: RecordVersionInput): number {
  * Recorded validation outcome for one preview version, read back from the
  * `validation_result` column that `recordVersion` wrote.
  *
- * Grandfather rule: rows that predate recorded validation (NULL/empty text)
- * or carry an unparseable payload fail OPEN with a logged warning — they
- * were created before the gate existed, and blocking them would strand
- * every legacy preview version. New rows always carry `{ ok, checks }`,
- * so only genuinely old rows take this path. The warning goes to
- * `console.warn` (not the throw path) so operators notice the gap.
+ * Grandfather rule (narrow): ONLY a true legacy absence — NULL or empty
+ * text, i.e. rows written before `recordVersion` stored a result — fails
+ * OPEN with a logged warning. A row whose column is PRESENT but
+ * unparseable (corrupt JSON, wrong shape, non-boolean `ok`) is NOT
+ * legacy: it means something tampered with or mangled a recorded result,
+ * and failing open would let a corrupted gate pass silently. Those fail
+ * CLOSED via `kind: "corrupt"`. New rows always carry `{ ok, checks }`,
+ * so the absent path only ever matches genuinely old rows.
  */
-export function readRecordedValidation(versionId: number): { present: boolean; ok: boolean } {
+export type RecordedValidation =
+  | { kind: "absent" }
+  | { kind: "recorded"; ok: boolean }
+  | { kind: "corrupt" };
+
+export function readRecordedValidation(versionId: number): RecordedValidation {
   runMigrations();
   const row = getDb()
     .prepare("SELECT validation_result FROM preview_versions WHERE id = ?")
     .get(versionId) as { validation_result?: string | null } | undefined;
   if (!row) throw new Error(`unknown preview version ${versionId}`);
   const raw = row.validation_result;
-  if (!raw) return { present: false, ok: false };
+  if (raw === null || raw === undefined || raw === "") return { kind: "absent" };
   try {
     const parsed = JSON.parse(raw) as { ok?: unknown } | null;
     if (parsed && typeof parsed === "object" && typeof parsed.ok === "boolean") {
-      return { present: true, ok: parsed.ok };
+      return { kind: "recorded", ok: parsed.ok };
     }
   } catch {
-    // Unparseable payload: same grandfather path as a missing one.
+    // Corrupt JSON: falls through to the corrupt verdict below — a
+    // present-but-unreadable result is never grandfathered.
   }
-  return { present: false, ok: false };
+  return { kind: "corrupt" };
 }
 
 /**
@@ -603,18 +611,24 @@ export function readRecordedValidation(versionId: number): { present: boolean; o
  * validation result is not ok (closes the Phase 4.2 deferred item
  * "publishVersion not verifying validation ok"). Reads the stored result —
  * never re-runs validation, never trusts a caller-supplied flag — so an
- * agent cannot talk its way past the gate. Legacy rows without a recorded
- * result fail open with a `console.warn` (see `readRecordedValidation`).
- * Throws carrying `validation_not_ok` otherwise.
+ * agent cannot talk its way past the gate. True legacy rows (NULL/empty
+ * result) fail open with a `console.warn` (see `readRecordedValidation`);
+ * present-but-unreadable results fail closed. Throws carrying
+ * `validation_not_ok` otherwise.
  */
 export function assertVersionValidated(versionId: number): void {
   const rec = readRecordedValidation(versionId);
-  if (!rec.present) {
+  if (rec.kind === "absent") {
     console.warn(
       `version ${versionId} has no recorded validation result (legacy row predates validation_result); ` +
         `allowing publish/release with a grandfather warning — re-validate before trusting this version`
     );
     return;
+  }
+  if (rec.kind === "corrupt") {
+    throw new Error(
+      `refusing to ship version ${versionId}: its recorded validation result is present but unreadable (validation_not_ok) — re-validate and record a clean passing version first`
+    );
   }
   if (!rec.ok) {
     throw new Error(

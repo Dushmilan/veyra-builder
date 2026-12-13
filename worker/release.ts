@@ -490,21 +490,19 @@ function prodEnvFor(slug: string, dbName: string, apiPort: number, webPort: numb
 }
 
 /**
- * Ship an approved version to production: token-budget gate, recorded-
- * validation gate, live approval gate (exact version id + exact frozen
- * SHA), release-time HEAD compare, clean-rebuild the frozen SHA in a
- * pristine checkout, provision the prod DB, run migrations forward,
- * snapshot before the flip, start API+web+worker, gate on readyz, then
- * flip — retaining the prior release.
- *
- * Every refusal throws BEFORE any side effect (no procs, no DB flip), and
- * every error carries a machine-readable code: `approval_required`,
- * `approval_sha_mismatch`, `validation_not_ok`, `ports_not_free`,
- * `snapshot_missing`.
+ * Run the full pre-flip gate set for a release: token budget, recorded
+ * validation, live `approved` approval for the EXACT version id + EXACT
+ * commit SHA, and the live branch-HEAD compare. Called once up front
+ * (cheap refusals before any side effect) and AGAIN immediately before
+ * the flip transaction — the build and proc starts between the two take
+ * wall-clock time, so anything revoked or moved mid-build must refuse at
+ * the flip instead of shipping a stale approval.
  */
-export async function releaseToProduction(versionId: number, deps: ReleaseDeps = {}): Promise<ReleaseResult> {
-  runMigrations();
-  const ctx: VersionContext = getVersionContext(versionId);
+async function checkReleaseGates(
+  versionId: number,
+  ctx: VersionContext,
+  deps: ReleaseDeps
+): Promise<{ approval: ApprovalStatus; frozen: string }> {
   const exhausted = deps.budgetExhausted ?? isBudgetExhausted;
   if (exhausted(ctx.slug)) {
     throw new Error(`token budget exhausted for org ${JSON.stringify(ctx.slug)}: release paused, preview keeps serving`);
@@ -531,8 +529,8 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
       `cannot release version ${versionId}: live approval ${approval.id} is frozen at ${approval.frozenSha} but the version is at ${ctx.commitSha} (approval_sha_mismatch: re-approve the current SHA)`
     );
   }
-  // Release-time compare: the branch may have moved since approvalStatus
-  // was last read — compare the live HEAD against the frozen SHA now.
+  // HEAD compare at call time: the branch may have moved since the last
+  // check — compare the live HEAD against the frozen SHA now.
   // (Non-null: the exact-match gate above already refused NULL/wrong SHAs.)
   const head = (deps.getBranchHead ?? defaultBranchHead)(ctx.slug);
   const frozen: string = approval.frozenSha as string;
@@ -541,9 +539,42 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
       `cannot release version ${versionId}: approval is invalid — org branch moved to ${head} after approval of ${frozen}`
     );
   }
+  return { approval, frozen };
+}
+
+/**
+ * Ship an approved version to production: token-budget gate, recorded-
+ * validation gate, live approval gate (exact version id + exact frozen
+ * SHA), release-time HEAD compare, clean-rebuild the frozen SHA in a
+ * pristine checkout, provision the prod DB, run migrations forward,
+ * snapshot before the flip, start API+web+worker, gate on readyz, then
+ * flip — retaining the prior release.
+ *
+ * Every refusal throws BEFORE any side effect (no procs, no DB flip), and
+ * every error carries a machine-readable code: `approval_required`,
+ * `approval_sha_mismatch`, `validation_not_ok`, `ports_not_free`,
+ * `snapshot_missing`.
+ *
+ * TOCTOU note: the gates run once up front AND again immediately before
+ * the flip transaction (see `checkReleaseGates` pre-flip call below). The
+ * build + proc starts between them take wall-clock time, so an approval
+ * revoked — or a branch moved — mid-build must not flip. The pre-flip
+ * re-check tears the attempt's procs down and flips nothing.
+ */
+export async function releaseToProduction(versionId: number, deps: ReleaseDeps = {}): Promise<ReleaseResult> {
+  runMigrations();
+  const ctx: VersionContext = getVersionContext(versionId);
+  let { approval, frozen } = await checkReleaseGates(versionId, ctx, deps);
 
   const { dbName } = await (deps.provisionProdDb ?? defaultProvisionProdDb)(ctx.slug);
   assertProdDbName(dbName, ctx.slug);
+  // Forward-only additive migrations run BEFORE the snapshot/flip and stay
+  // applied even if the attempt later fails: that is safe because (a) the
+  // migration-safety gate only ever allows additive changes (nothing is
+  // destroyed), (b) the pre-flip snapshot is taken AFTER them, so a
+  // rollback restores exactly this migrated schema, and (c) a failed
+  // attempt flips no pointer — the next attempt re-runs the same forward
+  // set against a DB that already has them.
   await (deps.runMigrationsForward ?? (async () => {}))(dbName);
 
   // Snapshot BEFORE the flip: rollback restores exactly this. An empty
@@ -591,6 +622,18 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
     throw err;
   }
 
+  // Pre-flip TOCTOU re-check: the build + proc starts above took
+  // wall-clock time, so re-run the full gate set NOW, immediately before
+  // the flip transaction. An approval revoked (or a branch moved) mid-build
+  // tears the attempt down here — procs stopped, pointer untouched — and
+  // the flip below only ever runs on freshly verified gates.
+  try {
+    ({ approval, frozen } = await checkReleaseGates(versionId, ctx, deps));
+  } catch (err) {
+    await Promise.all(procs.map((p) => p.stop()));
+    throw err;
+  }
+
   const db = getDb();
   const org = resolveOrg(ctx.slug);
   const prev = db
@@ -608,7 +651,7 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
         org.id,
         versionId,
         snapshotPath,
-        frozen ?? ctx.commitSha,
+        frozen,
         dbName,
         prev?.id ?? null,
         ports.apiPort,
@@ -642,6 +685,10 @@ export async function releaseToProduction(versionId: number, deps: ReleaseDeps =
  * `prior_release_id` chain is untouched, so rolling back again walks to
  * the next-older retained release (and a later release re-anchors the
  * stack at the current active row).
+ *
+ * A failed rollback (rebuild/spawn/readyz after the restore) flips
+ * nothing: retry the rollback — the restore is idempotent and the active
+ * row still carries its snapshot.
  */
 export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {}): Promise<ReleaseResult & { version: number }> {
   runMigrations();
@@ -676,6 +723,22 @@ export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {})
   assertProdDbName(dbName, slug);
   if (!current.snapshot_path) throw new Error(`active release ${current.id} has no pre-flip snapshot; refusing rollback`);
 
+  // Ordering decision (deliberate restore-first): the restore runs BEFORE
+  // the rebuild/spawn/readyz below. Rebuilding first would run the OLD
+  // code against the NEW (bad-release) schema for readyz — a
+  // backward-incompatible migration would fail readyz spuriously even
+  // though the rollback itself would succeed. Restore-first guarantees
+  // readyz runs against the exact snapshot state the prior release serves.
+  //
+  // Known skew on rollback FAILURE: if the rebuild/spawn/readyz below
+  // fails, the prod DB is already restored while the pointer still names
+  // the bad release (restored data, bad pointer). That state is safe and
+  // self-healing: the snapshot restore is idempotent, nothing flipped, and
+  // a RETRY re-reads the same active row (snapshot_path intact) and walks
+  // the same restore → rebuild → readyz → flip path to consistency. Never
+  // "fix" a failed rollback by hand-editing the pointer — just retry the
+  // rollback. (Proven by the retry-after-failure test in
+  // worker/release-safety.test.ts.)
   await (deps.restoreDb ?? defaultRestoreDb)(dbName, current.snapshot_path);
 
   const priorCtx = getVersionContext(prior.version_id);

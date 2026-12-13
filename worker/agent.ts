@@ -388,18 +388,22 @@ function gitHead(cwd: string, env: NodeJS.ProcessEnv): string {
 }
 
 /**
- * Guarantee the agent's edits land in a commit: if HEAD did not move
- * during the turn but the tree is dirty, commit on the agent's behalf
+ * Guarantee the agent's edits land in a commit — whether or not the agent
+ * committed itself. If the tree is dirty at turn end (agent never
+ * committed, or committed then kept editing), commit on its behalf
  * (prompt already instructs the agent to commit; some turns exit 0
- * without doing so). Without this the pipeline would validate/publish
- * the PRE-turn HEAD while building the dirty tree — the recorded SHA
- * would silently not match the shipped code. Returns the HEAD to record.
+ * without doing so — or after a first commit). Without this the pipeline
+ * would validate/publish a recorded SHA whose tree silently differs from
+ * the live worktree the preview build ran on (preview builds the live
+ * tree; release rebuilds the frozen SHA — dirty leftovers would ship in
+ * preview, get approved, and production would serve different code).
+ * The worktree is dedicated to this org's agent pipeline, so anything
+ * dirty at turn end is turn output; the validation gates still judge the
+ * committed result. Returns the HEAD to record.
  */
-export function ensureCommitted(worktree: string, env: NodeJS.ProcessEnv, headBefore: string): string {
-  const head = gitHead(worktree, env);
-  if (head !== headBefore) return head;
+export function ensureCommitted(worktree: string, env: NodeJS.ProcessEnv): string {
   const dirty = execFileSync("git", ["status", "--porcelain"], { cwd: worktree, env, encoding: "utf8" }).trim();
-  if (!dirty) return head;
+  if (!dirty) return gitHead(worktree, env);
   execFileSync("git", ["add", "-A"], { cwd: worktree, env });
   execFileSync(
     "git",
@@ -499,7 +503,6 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   };
 
   const dbSessionId = ensureDbSession(args.slug, args.budget);
-  const headBefore = gitHead(worktree, env);
   reserveTokens(dbSessionId, estimateTokens(args.prompt));
   const runRow = getDb()
     .prepare("INSERT INTO agent_runs (session_id) VALUES (?) RETURNING id")
@@ -586,7 +589,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   recordActual(runId, usage);
   // Commit-on-behalf fallback: never return a SHA that predates the
   // agent's edits while the tree carries them uncommitted.
-  const commitSha = ensureCommitted(worktree, env, headBefore);
+  const commitSha = ensureCommitted(worktree, env);
   getDb().prepare("UPDATE agent_runs SET commit_sha = ? WHERE id = ?").run(commitSha, runId);
   return { commitSha, sessionId, usage };
 }

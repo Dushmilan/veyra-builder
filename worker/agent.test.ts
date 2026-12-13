@@ -294,7 +294,7 @@ describe("ensureCommitted (agent commit fallback)", () => {
   test("clean tree at the same HEAD: returns HEAD, creates no commit", () => {
     const { dir, head } = tmpRepo();
     try {
-      expect(ensureCommitted(dir, env(), head)).toBe(head);
+      expect(ensureCommitted(dir, env())).toBe(head);
       const n = execFileSync("git", ["rev-list", "--count", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
       expect(n).toBe("1");
     } finally {
@@ -307,7 +307,7 @@ describe("ensureCommitted (agent commit fallback)", () => {
     try {
       writeFileSync(join(dir, "a.txt"), "changed\n");
       writeFileSync(join(dir, "b.txt"), "new\n");
-      const sha = ensureCommitted(dir, env(), head);
+      const sha = ensureCommitted(dir, env());
       expect(sha).not.toBe(head);
       const status = execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }).trim();
       expect(status).toBe("");
@@ -325,7 +325,30 @@ describe("ensureCommitted (agent commit fallback)", () => {
       execFileSync("git", ["add", "."], { cwd: dir });
       execFileSync("git", ["commit", "-qm", "agent"], { cwd: dir });
       const moved = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
-      expect(ensureCommitted(dir, env(), head)).toBe(moved);
+      expect(ensureCommitted(dir, env())).toBe(moved);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("HEAD moved AND tree dirty: leftovers are committed too (no preview/prod skew)", () => {
+    const { dir } = tmpRepo();
+    try {
+      // Agent commits its main edit, then keeps editing and exits dirty:
+      // the recorded SHA must include the leftovers, or preview (live
+      // worktree build) and release (frozen-SHA clean checkout) diverge.
+      writeFileSync(join(dir, "a.txt"), "agent commit\n");
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-qm", "agent"], { cwd: dir });
+      const agentHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+      writeFileSync(join(dir, "a.txt"), "leftover edit\n");
+      writeFileSync(join(dir, "c.txt"), "leftover new file\n");
+      const sha = ensureCommitted(dir, env());
+      expect(sha).not.toBe(agentHead);
+      const status = execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" }).trim();
+      expect(status).toBe("");
+      expect(execFileSync("git", ["show", `${sha}:a.txt`], { cwd: dir, encoding: "utf8" })).toContain("leftover edit");
+      expect(execFileSync("git", ["show", `${sha}:c.txt`], { cwd: dir, encoding: "utf8" })).toContain("leftover new file");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

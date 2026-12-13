@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeAll, beforeEach, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
 import { frontendDirFor, lockfileHash, sharedDepsDirFor } from "../lib/deps";
 import { recordVersion } from "./validate";
@@ -9,6 +9,8 @@ import { __resetPublishForTests, publishVersion, type PublishDeps } from "./publ
 import { resetRoutesForTests } from "./proxy";
 import {
   approveVersion,
+  defaultRestoreDb,
+  defaultSnapshotDb,
   defaultSpawnProd,
   prodSpawnPlan,
   prodStatus,
@@ -344,6 +346,96 @@ describe("production spawn wiring (demo gap)", () => {
     ]);
   });
 });
+describe("pg snapshot streaming via docker fallback (review I2)", () => {
+  const MARKER = "FAKE-DUMP-MARKER";
+  const FILLER = 100_000;
+  let stubDir: string;
+  let savedPath: string | undefined;
+  let capture: string;
+
+  // Fake `docker` on PATH: parses `exec -i -e K=V ... <container> <tool> …`
+  // and emulates pg_dump (marker+filler on stdout) / pg_restore (stdin to
+  // $FAKE_RESTORE_CAPTURE). PATH is restricted to the stub dir so the host
+  // tools are "absent" and the docker fallback is always taken.
+  function installFakeDocker(fail: boolean): void {
+    stubDir = mkdtempSync(join(tmpdir(), "veyra-fake-docker-"));
+    capture = join(stubDir, "restored.bin");
+    const script = `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args[0] !== "exec") { console.error("fake docker: only exec supported"); process.exit(9); }
+let i = 1;
+while (i < args.length) {
+  if (args[i] === "-i") { i += 1; continue; }
+  if (args[i] === "-e") { i += 2; continue; }
+  break;
+}
+const tool = args[i + 1];
+if (process.env.FAKE_TOOL_FAIL === "1") { console.error("fake tool failure"); process.exit(3); }
+if (tool === "pg_dump") {
+  process.stdout.write(${JSON.stringify(MARKER)} + "x".repeat(${FILLER}));
+} else if (tool === "pg_restore") {
+  const chunks = [];
+  process.stdin.on("data", (c) => chunks.push(c));
+  process.stdin.on("end", () => fs.writeFileSync(process.env.FAKE_RESTORE_CAPTURE, Buffer.concat(chunks)));
+} else {
+  console.error("fake docker: unknown tool " + tool);
+  process.exit(9);
+}
+void ${fail ? '"1"' : '""'};
+`;
+    writeFileSync(join(stubDir, "docker"), script);
+    chmodSync(join(stubDir, "docker"), 0o755);
+    savedPath = process.env.PATH;
+    process.env.PATH = stubDir;
+    process.env.FAKE_RESTORE_CAPTURE = capture;
+    if (fail) process.env.FAKE_TOOL_FAIL = "1";
+    else delete process.env.FAKE_TOOL_FAIL;
+  }
+
+  function teardownFakeDocker(): void {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+    delete process.env.FAKE_TOOL_FAIL;
+    delete process.env.FAKE_RESTORE_CAPTURE;
+    rmSync(stubDir, { recursive: true, force: true });
+  }
+
+  test("snapshot: dump streams to a complete durable file before resolving", async () => {
+    installFakeDocker(false);
+    try {
+      const path = await defaultSnapshotDb("bop_prod_fake", "fake-org");
+      const body = readFileSync(path);
+      expect(body.length).toBe(MARKER.length + FILLER);
+      expect(body.subarray(0, MARKER.length).toString()).toBe(MARKER);
+      expect(body.subarray(-1).toString()).toBe("x");
+    } finally {
+      teardownFakeDocker();
+    }
+  });
+
+  test("restore: snapshot bytes stream through stdin intact", async () => {
+    installFakeDocker(false);
+    try {
+      const dumpPath = join(stubDir, "in.dump");
+      writeFileSync(dumpPath, `${MARKER}-restore-payload`);
+      await defaultRestoreDb("bop_prod_fake", dumpPath);
+      expect(readFileSync(capture, "utf8")).toBe(`${MARKER}-restore-payload`);
+    } finally {
+      teardownFakeDocker();
+    }
+  });
+
+  test("tool failure rejects (no silent pass, exit code surfaced)", async () => {
+    installFakeDocker(true);
+    try {
+      await expect(defaultSnapshotDb("bop_prod_fake", "fake-org")).rejects.toThrow(/exited 3/);
+    } finally {
+      teardownFakeDocker();
+    }
+  });
+});
+
 describe("release safety: pre-flip re-check (TOCTOU)", () => {
   test("approval revoked mid-build fails the release at the flip, prior release stays active", async () => {
     const v1 = seedVersion("gate-toctou", SHA_A);

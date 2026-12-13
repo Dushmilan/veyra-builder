@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { frontendDirFor, lockfileHash, sharedDepsDirFor } from "../lib/deps";
 import { getDb, runMigrations } from "../lib/db";
@@ -449,8 +449,16 @@ function hostToolAvailable(tool: string): boolean {
  * PG in docker and the Builder host may have no postgresql-client:
  * `pg_dump` ENOENT would otherwise make every release fail at the
  * snapshot). Inside the container PG listens on its own localhost:5432.
+ *
+ * Completion is settle-once and stream-aware: success resolves only
+ * after the child exits 0 AND the output WriteStream has finished
+ * (flushed/closed) — resolving on child `close` alone could report a
+ * truncated snapshot as durable. Every stream (`stdin`, `stdout`, the
+ * output file, the input file) wires its `error` to a rejection (and
+ * kills the child), so EPIPE/write failures fail the snapshot loudly
+ * instead of crashing the process or passing silently.
  */
-function runPgToolStreamed(
+export function runPgToolStreamed(
   tool: "pg_dump" | "pg_restore",
   args: string[],
   io: { stdoutTo?: string; stdinFrom?: string }
@@ -476,42 +484,85 @@ function runPgToolStreamed(
       env: useDocker ? process.env : { ...process.env, ...pgEnv },
       stdio: ["pipe", "pipe", "pipe"],
     });
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`${tool} timed out after 10m`));
-    }, 10 * 60_000);
+
+    let settled = false;
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Already gone.
+      }
+      reject(err);
+    };
+    const succeed = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => fail(new Error(`${tool} timed out after 10m`)), 10 * 60_000);
     timer.unref?.();
+
     let stderr = "";
     child.stderr?.on("data", (d) => {
       stderr += String(d);
     });
     child.on("error", (err) =>
-      reject(
+      fail(
         new Error(
           `${tool} unavailable (host PATH has no ${tool} and docker fallback failed: ${(err as Error).message})`
         )
       )
     );
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(`${tool} exited ${code}: ${stderr.slice(-2000)}`));
-    });
+    child.stdin?.on("error", (e) => fail(new Error(`${tool} stdin error: ${(e as Error).message}`)));
+    child.stdout?.on("error", (e) => fail(new Error(`${tool} stdout error: ${(e as Error).message}`)));
+
+    let outFinished: Promise<void> | null = null;
+    if (io.stdoutTo) {
+      const out = createWriteStream(io.stdoutTo);
+      outFinished = new Promise<void>((res, rej) => {
+        out.on("finish", res);
+        out.on("error", (e) => {
+          fail(new Error(`${tool} snapshot write failed for ${io.stdoutTo}: ${(e as Error).message}`));
+          rej(e);
+        });
+      });
+      // Rejection is routed through fail() above; swallow here so a
+      // racing settle cannot surface as an unhandled rejection.
+      outFinished.catch(() => {});
+      child.stdout.pipe(out);
+    }
     if (io.stdinFrom) {
       const input = createReadStream(io.stdinFrom);
-      input.on("error", (e) => child.kill("SIGKILL"));
+      input.on("error", (e) =>
+        fail(new Error(`${tool}: cannot read snapshot ${io.stdinFrom}: ${(e as Error).message}`))
+      );
       input.pipe(child.stdin);
     } else {
       child.stdin.end();
     }
-    if (io.stdoutTo) {
-      const out = createWriteStream(io.stdoutTo);
-      child.stdout.pipe(out);
-    }
+
+    child.on("close", async (code) => {
+      if (code !== 0) {
+        fail(new Error(`${tool} exited ${code}: ${stderr.slice(-2000)}`));
+        return;
+      }
+      if (outFinished) {
+        try {
+          await outFinished;
+        } catch {
+          return; // fail() already fired from the stream error handler
+        }
+      }
+      succeed();
+    });
   });
 }
 
-async function defaultSnapshotDb(dbName: string, slug: string): Promise<string> {
+export async function defaultSnapshotDb(dbName: string, slug: string): Promise<string> {
   const dir = join(dataDir(), "prod-snapshots");
   mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -523,12 +574,16 @@ async function defaultSnapshotDb(dbName: string, slug: string): Promise<string> 
     });
   } else {
     await runPgToolStreamed("pg_dump", ["-h", "localhost", "-p", "5432", "-Fc", dbName], { stdoutTo: path });
-    if (!existsSync(path)) throw new Error(`pg_dump produced no snapshot at ${path}`);
+    // existsSync alone would pass a truncated zero-byte dump; a real
+    // custom-format dump is never empty.
+    if (!existsSync(path) || statSync(path).size === 0) {
+      throw new Error(`pg_dump produced no snapshot at ${path}`);
+    }
   }
   return path;
 }
 
-async function defaultRestoreDb(dbName: string, snapshotPath: string): Promise<void> {
+export async function defaultRestoreDb(dbName: string, snapshotPath: string): Promise<void> {
   if (hostToolAvailable("pg_restore")) {
     execFileSync(
       "pg_restore",

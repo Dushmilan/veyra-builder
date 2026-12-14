@@ -44,21 +44,10 @@
  * re-running changes nothing further (jobs already terminal, locks/dirs
  * gone; `orphanedPreviews`/`interrupted` are read-only reports).
  *
- * PROPOSED WIRING (not yet applied — deliberate, see worker/index.ts):
- * worker boot should call `await reconcileOnStartup()` once after
- * `runMigrations()` and before the claim loop, logging the result:
- *
- * ```ts
- * import { reconcileOnStartup } from "./recovery";
- * // ...inside the worker entrypoint, after runMigrations():
- * const recovery = await reconcileOnStartup();
- * console.log(`recovery: ${JSON.stringify(recoverySummary(recovery))}`);
- * ```
- *
- * The same call fits a Next.js boot hook (e.g. app/layout.ts or an
- * instrumentation module) for deployments where the web process owns
- * startup. `defaultIsAlive` does real TCP connects to 127.0.0.1 and is the
- * only network touch; pass `isAlive` to stub it in tests.
+ * BOOT WIRING: `runWorkerEntrypoint` in worker/index.ts awaits this once
+ * after `runMigrations()` and before claiming work, logging recoverySummary.
+ * `defaultIsAlive` does real TCP connects to 127.0.0.1 and is the only
+ * network touch; pass `isAlive` to stub it in tests.
  */
 
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -66,6 +55,7 @@ import { join } from "node:path";
 import { connect } from "node:net";
 import { getDb, runMigrations } from "../lib/db";
 import { dataDir } from "../lib/git";
+import { transitionIteration } from "../lib/pipeline-state";
 
 /** Stale-lock age, mirroring LOCK_STALE_MS in lib/git.ts (not exported). */
 const FETCH_LOCK_STALE_MS = 5 * 60_000;
@@ -239,10 +229,7 @@ function pauseStrandedIterations(dryRun: boolean): number[] {
     paused.push(row.id);
     if (dryRun) continue;
     const combined = row.error ? `${row.error}; ${note}` : note;
-    db.prepare("UPDATE customization_iterations SET status = 'paused', error = ? WHERE id = ?").run(
-      combined.slice(0, 4000),
-      row.id
-    );
+    transitionIteration(row.id, "paused", { error: combined.slice(0, 4000) });
   }
   return paused;
 }

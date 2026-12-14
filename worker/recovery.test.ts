@@ -16,6 +16,12 @@ import {
 } from "./publish";
 import { resetRouteCacheForTests, resetRoutesForTests, route } from "./proxy";
 import { reconcileOnStartup } from "./recovery";
+import { transitionIteration } from "../lib/pipeline-state";
+
+vi.mock("../lib/pipeline-state", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/pipeline-state")>();
+  return { ...actual, transitionIteration: vi.fn(actual.transitionIteration) };
+});
 
 // Isolated sqlite root so this suite never touches the developer
 // checkout's data/ dir (same pattern as the publish/proxy suites).
@@ -29,6 +35,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  vi.mocked(transitionIteration).mockClear();
   runMigrations();
   __resetPublishForTests();
   resetRoutesForTests();
@@ -365,6 +372,7 @@ describe("stranded running iterations pause on boot", () => {
     const res = await reconcileOnStartup({ isAlive: async () => true });
 
     expect(res.iterationsPaused).toContain(running);
+    expect(transitionIteration).toHaveBeenCalledWith(running, "paused", expect.objectContaining({ error: expect.stringContaining("builder restart") }));
     expect(iterationRow(running).status).toBe("paused");
     expect(iterationRow(running).error).toContain("agent failed: boom");
     expect(iterationRow(running).error).toMatch(/builder restart/);
@@ -385,6 +393,7 @@ describe("stranded running iterations pause on boot", () => {
     const dry = await reconcileOnStartup({ dryRun: true, isAlive: async () => true });
 
     expect(dry.iterationsPaused).toContain(running);
+    expect(transitionIteration).not.toHaveBeenCalled();
     expect(iterationRow(running).status).toBe("running");
   });
 });

@@ -521,9 +521,18 @@ describe("agent runner", () => {
         existsSync(join(dataDir(), "reviews", String(iterationId), "attempt-1"))
       ).toBe(true);
       const row = getDb()
-        .prepare("SELECT iteration_id FROM agent_runs WHERE iteration_id = ? ORDER BY id DESC LIMIT 1")
-        .get(iterationId) as { iteration_id: number } | undefined;
+        .prepare(
+          "SELECT iteration_id, stage, model, attempt FROM agent_runs WHERE iteration_id = ? ORDER BY id DESC LIMIT 1"
+        )
+        .get(iterationId) as
+        | { iteration_id: number; stage: string; model: string; attempt: number }
+        | undefined;
       expect(row?.iteration_id).toBe(iterationId);
+      // The stage/model/attempt columns (migration 000009) are populated
+      // statically — stage defaults to the role, model to the role default.
+      expect(row?.stage).toBe("review");
+      expect(row?.model).toBe("opencode-go/deepseek-v4.1-flash");
+      expect(row?.attempt).toBe(1);
     } finally {
       delete process.env.VEYRA_PATH;
       delete process.env.OPENCODE_BIN;

@@ -1,0 +1,272 @@
+import { describe, expect, test, beforeAll, beforeEach } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rmSync } from "node:fs";
+import { closeDb, getDb, runMigrations } from "./db";
+import {
+  ITERATION_STATUSES,
+  ITERATION_TRANSITIONS,
+  canTransitionIteration,
+  failStage,
+  passStage,
+  resumePoint,
+  startStage,
+  transitionIteration,
+} from "./pipeline-state";
+
+// Isolated sqlite root so this suite never touches the developer checkout's
+// data/ dir (same pattern as lib/specs.test.ts).
+process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-pipeline-state-${process.pid}.db`);
+process.env.BUILDER_DATA_DIR = join(tmpdir(), `veyra-builder-pipeline-state-${process.pid}`);
+
+beforeAll(() => {
+  closeDb();
+  rmSync(process.env.BUILDER_DB_PATH as string, { force: true });
+  rmSync(process.env.BUILDER_DATA_DIR as string, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  runMigrations();
+});
+
+let seq = 0;
+
+/** Seed one organization + one iteration row directly; returns the iteration id. */
+function seedIteration(status = "queued"): number {
+  seq += 1;
+  const slug = `pipe-${seq}`;
+  const org = getDb()
+    .prepare("INSERT INTO organizations (slug, name) VALUES (?, ?) RETURNING id")
+    .get(slug, slug) as { id: number };
+  const row = getDb()
+    .prepare("INSERT INTO customization_iterations (organization_id, status) VALUES (?, ?) RETURNING id")
+    .get(org.id, status) as { id: number };
+  return row.id;
+}
+
+function iterationRow(id: number) {
+  return getDb().prepare("SELECT * FROM customization_iterations WHERE id = ?").get(id) as {
+    id: number;
+    status: string;
+    phase: string | null;
+    attempt: number;
+    planner_spec_json: string | null;
+    review_json: string | null;
+    error: string | null;
+  };
+}
+
+function stageRow(id: number) {
+  return getDb().prepare("SELECT * FROM iteration_stages WHERE id = ?").get(id) as {
+    id: number;
+    iteration_id: number;
+    attempt: number;
+    stage: string;
+    status: string;
+    artifact_json: string | null;
+    error: string | null;
+    started_at: string;
+    finished_at: string | null;
+  };
+}
+
+describe("iteration status machine", () => {
+  test("statuses and transition table match the spec exactly", () => {
+    expect(ITERATION_STATUSES).toEqual(["queued", "running", "paused", "escalated", "completed", "failed"]);
+    expect(ITERATION_TRANSITIONS).toEqual({
+      queued: ["running", "failed"],
+      running: ["paused", "escalated", "completed", "failed"],
+      paused: ["running", "failed"],
+      escalated: ["running"],
+      completed: [],
+      failed: [],
+    });
+  });
+
+  test("canTransitionIteration agrees with the table", () => {
+    expect(canTransitionIteration("queued", "running")).toBe(true);
+    expect(canTransitionIteration("queued", "failed")).toBe(true);
+    expect(canTransitionIteration("queued", "completed")).toBe(false);
+    expect(canTransitionIteration("queued", "paused")).toBe(false);
+    expect(canTransitionIteration("running", "paused")).toBe(true);
+    expect(canTransitionIteration("running", "escalated")).toBe(true);
+    expect(canTransitionIteration("running", "completed")).toBe(true);
+    expect(canTransitionIteration("running", "failed")).toBe(true);
+    expect(canTransitionIteration("running", "queued")).toBe(false);
+    expect(canTransitionIteration("paused", "running")).toBe(true);
+    expect(canTransitionIteration("paused", "failed")).toBe(true);
+    expect(canTransitionIteration("paused", "completed")).toBe(false);
+    expect(canTransitionIteration("escalated", "running")).toBe(true);
+    expect(canTransitionIteration("escalated", "failed")).toBe(false);
+    expect(canTransitionIteration("completed", "running")).toBe(false);
+    expect(canTransitionIteration("failed", "running")).toBe(false);
+  });
+
+  test("illegal transition throws and leaves the row unchanged", () => {
+    const id = seedIteration("queued");
+    expect(() => transitionIteration(id, "completed")).toThrow(/queued -> completed/);
+    expect(iterationRow(id).status).toBe("queued");
+  });
+
+  test("legal walk queued->running->paused->running->escalated->running->completed", () => {
+    const id = seedIteration("queued");
+    transitionIteration(id, "running");
+    expect(iterationRow(id).status).toBe("running");
+    transitionIteration(id, "paused");
+    expect(iterationRow(id).status).toBe("paused");
+    transitionIteration(id, "running");
+    transitionIteration(id, "escalated");
+    expect(iterationRow(id).status).toBe("escalated");
+    // escalated -> running is the operator retry path
+    transitionIteration(id, "running");
+    transitionIteration(id, "completed");
+    expect(iterationRow(id).status).toBe("completed");
+    // terminal states exit nowhere
+    expect(() => transitionIteration(id, "running")).toThrow(/completed -> running/);
+    expect(iterationRow(id).status).toBe("completed");
+  });
+
+  test("queued -> failed is legal; failed is terminal", () => {
+    const id = seedIteration("queued");
+    transitionIteration(id, "failed");
+    expect(iterationRow(id).status).toBe("failed");
+    expect(() => transitionIteration(id, "running")).toThrow(/failed -> running/);
+  });
+
+  test("transitionIteration applies a column patch alongside the status change", () => {
+    const id = seedIteration("escalated");
+    transitionIteration(id, "running", {
+      phase: "implement",
+      attempt: 0,
+      plannerSpecJson: "{\"objective\":\"x\"}",
+    });
+    const row = iterationRow(id);
+    expect(row.status).toBe("running");
+    expect(row.phase).toBe("implement");
+    expect(row.attempt).toBe(0);
+    expect(row.planner_spec_json).toBe("{\"objective\":\"x\"}");
+  });
+
+  test("unknown iteration id and unknown target status fail closed", () => {
+    const id = seedIteration("queued");
+    expect(() => transitionIteration(999_999, "running")).toThrow(/unknown iteration id/);
+    expect(() => transitionIteration(id, "shipped" as never)).toThrow(/unknown iteration status/);
+    expect(iterationRow(id).status).toBe("queued");
+  });
+});
+
+describe("stage persistence", () => {
+  test("startStage inserts a running row and sets iteration phase + attempt", () => {
+    const id = seedIteration("running");
+    const stageId = startStage(id, 1, "plan");
+    const row = stageRow(stageId);
+    expect(row).toMatchObject({ iteration_id: id, attempt: 1, stage: "plan", status: "running" });
+    expect(row.finished_at).toBeNull();
+    const iter = iterationRow(id);
+    expect(iter.phase).toBe("plan");
+    expect(iter.attempt).toBe(1);
+  });
+
+  test("startStage rejects unknown iterations, stages, and attempts", () => {
+    const id = seedIteration("running");
+    expect(() => startStage(999_999, 0, "plan")).toThrow(/unknown iteration id/);
+    expect(() => startStage(id, 0, "bogus")).toThrow(/unknown iteration stage/);
+    expect(() => startStage(id, -1, "plan")).toThrow(/attempt must be a non-negative integer/);
+    expect(() => startStage(id, 1.5, "plan")).toThrow(/attempt must be a non-negative integer/);
+  });
+
+  test("passStage records the artifact (object or string) and finishes the stage", () => {
+    const id = seedIteration("running");
+    const objStage = startStage(id, 0, "plan");
+    passStage(objStage, { objective: "ship it" });
+    const objRow = stageRow(objStage);
+    expect(objRow.status).toBe("passed");
+    expect(JSON.parse(objRow.artifact_json!)).toEqual({ objective: "ship it" });
+    expect(objRow.finished_at).not.toBeNull();
+
+    const strStage = startStage(id, 0, "implement");
+    passStage(strStage, "{\"commit\":\"abc\"}");
+    expect(stageRow(strStage).artifact_json).toBe("{\"commit\":\"abc\"}");
+  });
+
+  test("failStage records the error and finishes the stage", () => {
+    const id = seedIteration("running");
+    const stageId = startStage(id, 0, "implement");
+    failStage(stageId, "agent crashed");
+    const row = stageRow(stageId);
+    expect(row.status).toBe("failed");
+    expect(row.error).toBe("agent crashed");
+    expect(row.finished_at).not.toBeNull();
+  });
+
+  test("passStage/failStage reject unknown stage ids", () => {
+    expect(() => passStage(999_999, {})).toThrow(/unknown iteration stage id/);
+    expect(() => failStage(999_999, "x")).toThrow(/unknown iteration stage id/);
+  });
+});
+
+describe("resumePoint", () => {
+  test("plan passed, implement failed at attempt 1 => {attempt:1, stage:implement}", () => {
+    const id = seedIteration("running");
+    const plan = startStage(id, 1, "plan");
+    passStage(plan, { objective: "x" });
+    const impl = startStage(id, 1, "implement");
+    failStage(impl, "boom");
+    expect(resumePoint(id)).toEqual({ attempt: 1, stage: "implement" });
+  });
+
+  test("null when there are no stages, and when the current attempt fully passed", () => {
+    const id = seedIteration("running");
+    expect(resumePoint(id)).toBeNull();
+    const plan = startStage(id, 0, "plan");
+    passStage(plan, {});
+    const impl = startStage(id, 0, "implement");
+    passStage(impl, {});
+    expect(resumePoint(id)).toBeNull();
+  });
+
+  test("only the current attempt counts: earlier failures are ignored once a new attempt starts", () => {
+    const id = seedIteration("running");
+    const oldImpl = startStage(id, 0, "implement");
+    failStage(oldImpl, "attempt 0 failed");
+    const plan = startStage(id, 1, "plan");
+    passStage(plan, {});
+    const impl = startStage(id, 1, "implement");
+    passStage(impl, {});
+    const review = startStage(id, 1, "review");
+    failStage(review, "blocking defect");
+    expect(resumePoint(id)).toEqual({ attempt: 1, stage: "review" });
+  });
+
+  test("a still-running stage is the resume point (crash mid-stage)", () => {
+    const id = seedIteration("running");
+    const plan = startStage(id, 0, "plan");
+    passStage(plan, {});
+    startStage(id, 0, "implement");
+    expect(resumePoint(id)).toEqual({ attempt: 0, stage: "implement" });
+  });
+
+  test("a rerun of the same stage supersedes its earlier failed row", () => {
+    const id = seedIteration("running");
+    const first = startStage(id, 0, "implement");
+    failStage(first, "crash");
+    const rerun = startStage(id, 0, "implement");
+    passStage(rerun, {});
+    const gates = startStage(id, 0, "gates");
+    failStage(gates, "typecheck red");
+    expect(resumePoint(id)).toEqual({ attempt: 0, stage: "gates" });
+  });
+
+  test("order is canonical (plan->...->promote), not insertion order", () => {
+    const id = seedIteration("running");
+    const review = startStage(id, 0, "review");
+    failStage(review, "leftover");
+    const impl = startStage(id, 0, "implement");
+    failStage(impl, "earlier stage");
+    expect(resumePoint(id)).toEqual({ attempt: 0, stage: "implement" });
+  });
+
+  test("unknown iteration has no resume point", () => {
+    expect(resumePoint(999_999)).toBeNull();
+  });
+});

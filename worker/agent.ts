@@ -468,12 +468,10 @@ export function ensureDbSession(slug: string, budget: number): number {
 }
 
 /**
- * Insert the agent_runs row for one turn, including the pipeline columns
- * (stage/model/attempt/iteration_id) only when the schema has them.
- * Task 5's migration adds stage/model/attempt *after* this task, so the
- * insert must tolerate the pre-migration schema (PRAGMA check per run —
- * agent turns are minutes long, and a cached check would go stale if the
- * migration lands mid-process). Remove the guard when Task 5 lands.
+ * Insert the agent_runs row for one turn. The pipeline columns
+ * (stage/model/attempt) ship with migration 000009, and ensureDbSession's
+ * runMigrations() above guarantees the schema before this runs — so the
+ * insert is static (nullable columns are NULL when not supplied).
  */
 function insertAgentRun(args: {
   sessionId: number;
@@ -482,24 +480,13 @@ function insertAgentRun(args: {
   attempt?: number;
   iterationId?: number;
 }): number {
-  const db = getDb();
-  const cols = new Set(
-    (db.prepare("PRAGMA table_info(agent_runs)").all() as { name: string }[]).map((r) => r.name)
-  );
-  const names = ["session_id"];
-  const values: unknown[] = [args.sessionId];
-  const add = (name: string, value: unknown): void => {
-    if (!cols.has(name)) return;
-    names.push(name);
-    values.push(value);
+  const row = getDb()
+    .prepare(
+      "INSERT INTO agent_runs (session_id, stage, model, attempt, iteration_id) VALUES (?, ?, ?, ?, ?) RETURNING id"
+    )
+    .get(args.sessionId, args.stage, args.model, args.attempt ?? null, args.iterationId ?? null) as {
+    id: number;
   };
-  add("stage", args.stage);
-  add("model", args.model);
-  add("attempt", args.attempt ?? null);
-  add("iteration_id", args.iterationId ?? null);
-  const row = db
-    .prepare(`INSERT INTO agent_runs (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")}) RETURNING id`)
-    .get(...values) as { id: number };
   return row.id;
 }
 

@@ -1,21 +1,40 @@
 import { describe, expect, test, beforeAll, beforeEach } from "vitest";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeDb, getDb, runMigrations } from "../lib/db";
 import { dataDir } from "../lib/git";
-import type { PipelineDeps } from "../worker/pipeline";
+import { retryEscalated, type PipelineDeps } from "../worker/pipeline";
 import { dbNameFor } from "../lib/provision";
 import { buildSeedPlan, type SeedCounts } from "../lib/seed";
 import type { BusinessProfile } from "../lib/seed-templates/types";
-import { submitFeedback, listFeedback } from "../lib/feedback";
+import { submitFeedback, listFeedback, getFeedback } from "../lib/feedback";
 import { checkProtectedPaths } from "../lib/diffguard";
-import { ensureDbSession } from "../worker/agent";
+import { createOrganization, getOrganization } from "../lib/orgs";
+import { capturesForVersion, recordCapture } from "../lib/review-captures";
+import { ensureDbSession, type RunAgentArgs } from "../worker/agent";
 import { recordVersion, validateCommit } from "../worker/validate";
-import { publishVersion, __resetPublishForTests, type PublishDeps } from "../worker/publish";
-import { resetRoutesForTests, route } from "../worker/proxy";
 import {
+  getVersionContext,
+  publishVersion,
+  __resetPublishForTests,
+  type PublishDeps,
+} from "../worker/publish";
+import {
+  resetRouteCacheForTests,
+  resetRoutesForTests,
+  route,
+  routeForRequest,
+  updateRoute,
+  type RouteTarget,
+} from "../worker/proxy";
+import { DEFAULT_VIEWPORTS } from "../worker/capture-review";
+import type { ReviewDefect, ReviewReport } from "../worker/review";
+import { generateInitialVersion, type GenerateDeps } from "../worker/generate";
+import {
+  getIteration,
   startIteration,
   waitForIteration,
   type IterationDeps,
@@ -50,6 +69,7 @@ beforeEach(() => {
   __resetPublishForTests();
   __resetReleaseForTests();
   resetRoutesForTests();
+  resetRouteCacheForTests();
 });
 
 const PROFILE: BusinessProfile = {
@@ -415,4 +435,412 @@ describe("acceptance: budget exhaustion", () => {
     // Paused starts, live preview: the route is untouched.
     expect(route("org-broke-org.localhost")?.version).toBe(v);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Task 12: end-to-end fake-model pipeline scenario. Extends the pipeline
+// fakes above into a scripted per-role harness (patterns from
+// worker/pipeline.test.ts) that additionally snapshots the ACTIVE preview
+// (DB row + live route) at every fake entry and probes candidate routing
+// (routeForRequest) while a candidate is staged — so "active serving
+// throughout, candidate unreachable cross-org" is asserted at stage
+// boundaries, not just at the end. Stage/promote/discard are honest
+// mirrors of worker/publish.ts's split: stage persists candidate state +
+// token + bound ports with no flip, promote flips + updateRoute, discard
+// marks discarded.
+// ---------------------------------------------------------------------------
+
+function accDefect(id: string): ReviewDefect {
+  return {
+    id,
+    screenshot: "dashboard-1440x900.png",
+    component: "SummaryCard",
+    severity: "high",
+    description: "card overlaps the header",
+    expected: "card sits below the header without overlap",
+    recommendation: "add top margin to the card container",
+    verification: "re-capture dashboard at 1440x900 and confirm no overlap",
+  };
+}
+
+interface ActiveSnap {
+  label: string;
+  activeId: number | null;
+  apiPort: number | null;
+  webPort: number | null;
+  routeVersion: number | null;
+  routeApi: number | null;
+  routeWeb: number | null;
+}
+
+function plainTarget(t: RouteTarget | null): RouteTarget | null {
+  return t ? { ...t } : null;
+}
+
+function scriptedPipeline(slugA: string, slugB: string) {
+  const hostA = `org-${slugA}.localhost`;
+  const hostB = `org-${slugB}.localhost`;
+  const snaps: ActiveSnap[] = [];
+  const probes: Array<{
+    versionId: number;
+    attempt: number;
+    aWithToken: RouteTarget | null;
+    aNoToken: RouteTarget | null;
+    bWithAToken: RouteTarget | null;
+    bNoToken: RouteTarget | null;
+  }> = [];
+  const snapshot = (label: string): void => {
+    const row = getDb()
+      .prepare(
+        `SELECT v.id AS id, v.api_port AS apiPort, v.web_port AS webPort
+         FROM preview_versions v
+         JOIN preview_environments e ON e.id = v.environment_id
+         JOIN organizations o ON o.id = e.organization_id
+         WHERE o.slug = ? AND v.is_active = 1`
+      )
+      .get(slugA) as { id: number; apiPort: number | null; webPort: number | null } | undefined;
+    const r = route(hostA);
+    snaps.push({
+      label,
+      activeId: row?.id ?? null,
+      apiPort: row?.apiPort ?? null,
+      webPort: row?.webPort ?? null,
+      routeVersion: r?.version ?? null,
+      routeApi: r?.apiPort ?? null,
+      routeWeb: r?.webPort ?? null,
+    });
+  };
+  const calls = {
+    plan: [] as RunAgentArgs[],
+    implement: [] as RunAgentArgs[],
+    validate: [] as string[],
+    stage: [] as number[],
+    promote: [] as number[],
+    discard: [] as number[],
+    capture: [] as Array<{ versionId: number; attempt: number; token: string; targets: string[] }>,
+    review: [] as Array<{ candidateShots: string[]; referenceShots: string[]; attempt: number }>,
+  };
+  const state = {
+    implementShas: [] as string[],
+    reports: [] as ReviewReport[],
+  };
+  let nextPort = 6950;
+  const deps: PipelineDeps = {
+    runAgent: (async (args: RunAgentArgs) => {
+      snapshot(`agent:${args.role ?? "implement"}`);
+      const usage = { input: 10, output: 5, total: 15 };
+      if (args.role === "plan") {
+        calls.plan.push(args);
+        return { commitSha: "0".repeat(40), sessionId: "ses_plan_acc", usage, finalText: planContractJson(), role: "plan" };
+      }
+      if (args.role === "review") {
+        return { commitSha: "0".repeat(40), sessionId: "ses_review_acc", usage, finalText: JSON.stringify({ verdict: "pass", defects: [] }), role: "review" };
+      }
+      calls.implement.push(args);
+      const sha = state.implementShas.length > 1 ? (state.implementShas.shift() as string) : (state.implementShas[0] ?? "f".repeat(40));
+      return { commitSha: sha, sessionId: "ses_impl_acc", usage, finalText: "ok", role: "implement" };
+    }) as PipelineDeps["runAgent"],
+    validateCommit: (sha: string) => {
+      snapshot("validate");
+      calls.validate.push(sha);
+      return { ok: true, checks: [{ name: "go test", ok: true, output: "pass" }], buildLog: "pass" };
+    },
+    stageCandidate: async (versionId: number) => {
+      snapshot("stage");
+      calls.stage.push(versionId);
+      const token = `tok-acc-${versionId}`;
+      nextPort += 2;
+      const apiPort = nextPort;
+      const webPort = nextPort + 1000;
+      // Mirror markCandidate: candidate state + token + BOUND PORTS on the
+      // row, no flip (is_active stays 0, live route untouched).
+      getDb()
+        .prepare("UPDATE preview_versions SET state = 'candidate', review_token = ?, api_port = ?, web_port = ?, is_active = 0 WHERE id = ?")
+        .run(token, apiPort, webPort, versionId);
+      return { versionId, reviewToken: token, apiPort, webPort };
+    },
+    promoteCandidate: async (versionId: number) => {
+      snapshot("promote");
+      calls.promote.push(versionId);
+      const db = getDb();
+      const ctx = getVersionContext(versionId);
+      const row = db.prepare("SELECT api_port AS apiPort, web_port AS webPort FROM preview_versions WHERE id = ?").get(versionId) as {
+        apiPort: number;
+        webPort: number;
+      };
+      db.prepare("UPDATE preview_versions SET is_active = 0, state = 'superseded' WHERE environment_id = ? AND is_active = 1 AND id <> ?").run(ctx.envId, versionId);
+      db.prepare("UPDATE preview_versions SET is_active = 1, state = 'active', review_token = NULL WHERE id = ?").run(versionId);
+      updateRoute({ host: ctx.host, orgSlug: ctx.slug, version: versionId, apiPort: row.apiPort, webPort: row.webPort });
+    },
+    discardCandidate: async (versionId: number) => {
+      snapshot("discard");
+      calls.discard.push(versionId);
+      getDb().prepare("UPDATE preview_versions SET state = 'discarded', review_token = NULL, is_active = 0 WHERE id = ?").run(versionId);
+    },
+    captureReviewSet: async (opts) => {
+      snapshot("capture");
+      calls.capture.push({
+        versionId: opts.versionId,
+        attempt: opts.attempt,
+        token: opts.token,
+        targets: opts.targets.map((t) => t.key),
+      });
+      // While the candidate is staged: probe routing for both hosts.
+      probes.push({
+        versionId: opts.versionId,
+        attempt: opts.attempt,
+        aWithToken: plainTarget(routeForRequest(hostA, opts.token)),
+        aNoToken: plainTarget(routeForRequest(hostA)),
+        bWithAToken: plainTarget(routeForRequest(hostB, opts.token)),
+        bNoToken: plainTarget(routeForRequest(hostB)),
+      });
+      const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
+      mkdirSync(dir, { recursive: true });
+      const paths: string[] = [];
+      for (const target of opts.targets) {
+        for (const vp of DEFAULT_VIEWPORTS) {
+          const path = join(dir, `${target.key}-${vp.width}x${vp.height}.png`);
+          writeFileSync(path, PNG_BYTES);
+          recordCapture({
+            versionId: opts.versionId,
+            attempt: opts.attempt,
+            kind: "candidate",
+            pageKey: target.key,
+            viewport: { ...vp },
+            path,
+            sha256: createHash("sha256").update(PNG_BYTES).digest("hex"),
+          });
+          paths.push(path);
+        }
+      }
+      return paths;
+    },
+    runReview: async (rargs) => {
+      snapshot("review");
+      calls.review.push({
+        candidateShots: [...rargs.candidateShots],
+        referenceShots: [...rargs.referenceShots],
+        attempt: rargs.attempt,
+      });
+      const report =
+        state.reports.length > 1 ? (state.reports.shift() as ReviewReport) : (state.reports[0] ?? ({ verdict: "pass", defects: [] } as ReviewReport));
+      return report;
+    },
+    diffStat: () => "10\t2\tfrontend/app/pricing/page.tsx\n",
+    changedPaths: () => ["frontend/app/pricing/page.tsx"],
+    tokenBudget: 500_000,
+  };
+  return { deps, calls, state, snaps, probes, snapshot, hostA, hostB };
+}
+
+describe("acceptance: multi-agent pipeline (fake models)", () => {
+  test("onboarding → plan → implement → gates → stage → capture → review correction → promote → feedback → escalate → operator retry → approve/release", async () => {
+    const slugA = "facme";
+    const slugB = "fglobex";
+    const hostA = `org-${slugA}.localhost`;
+    const hostB = `org-${slugB}.localhost`;
+    const shaB0 = "b0".repeat(20);
+    const shaF1 = "f1".repeat(20);
+    const shaF2 = "f2".repeat(20);
+    const shaE1 = "e1".repeat(20);
+    const shaE2 = "e2".repeat(20);
+    const shaE3 = "e3".repeat(20);
+    const shaR = "e9".repeat(20);
+
+    const versionRowBySha = (sha: string) =>
+      getDb()
+        .prepare("SELECT id, state, is_active, review_token, api_port, web_port FROM preview_versions WHERE commit_sha = ?")
+        .get(sha) as {
+        id: number;
+        state: string;
+        is_active: number;
+        review_token: string | null;
+        api_port: number;
+        web_port: number;
+      } | undefined;
+
+    // Onboarding: two org profiles (A drives the scenario, B is the
+    // cross-org bystander with its own active preview throughout).
+    createOrganization({ name: "Facme Co", slug: slugA, businessType: "consulting", tagline: "Facme tagline", tokenBudget: 500_000 });
+    createOrganization({ name: "Fglobex Inc", slug: slugB, businessType: "agency", tokenBudget: 500_000 });
+    expect(getOrganization(slugA)?.project?.profile.businessName).toBe("Facme Co");
+    expect(getOrganization(slugA)?.project?.profile.businessType).toBe("consulting");
+
+    const vB = recordVersion({ slug: slugB, commitSha: shaB0, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(vB, okPublishDeps("fglobex-acc"));
+    const routeB0 = route(hostB)!;
+    expect(routeB0.version).toBe(vB);
+    expect(route(hostA)).toBeNull();
+
+    const h = scriptedPipeline(slugA, slugB);
+    const seedCalls: Array<{ slug: string; profile: BusinessProfile }> = [];
+    const genDeps: GenerateDeps = {
+      provisionOrg: async (slug) => ({ worktree: join(tmpdir(), `wt-acc-${slug}`) }),
+      seedPreviewDb: async (slug, profile) => {
+        seedCalls.push({ slug, profile });
+        return { orgId: "org", userId: "user", counts: countsOf(buildSeedPlan(slug, profile)) };
+      },
+      assertAgentCredential: () => "/fake/auth.json",
+      isBudgetExhausted: () => false,
+      pipeline: h.deps,
+    };
+
+    // -- Phase 1: first build on the pipeline; review corrects once, then
+    // passes. No active version exists until the promote flip.
+    h.state.implementShas = [shaF1, shaF2];
+    h.state.reports = [
+      { verdict: "correction", defects: [accDefect("D-FIRST")] },
+      { verdict: "pass", defects: [] },
+    ];
+    const snapStart1 = h.snaps.length;
+    const probeStart1 = h.probes.length;
+    const gen = await generateInitialVersion(slugA, genDeps);
+    const vA1 = gen.versionId;
+    expect(gen.commitSha).toBe(shaF2);
+    expect(h.calls.plan).toHaveLength(1);
+    expect(h.calls.plan[0].prompt).toContain("Facme Co"); // onboarding profile reaches the planner
+    expect(h.calls.implement).toHaveLength(2);
+    expect(h.calls.implement[0].prompt).toContain("Facme Co");
+    expect(h.calls.implement[0].prompt).toContain("frontend/**"); // task contract in the implement prompt
+    // Correction once: defect id + attempt increment land in the 2nd prompt.
+    expect(h.calls.implement[1].prompt).toContain("D-FIRST");
+    expect(h.calls.implement[1].prompt).toContain("attempt 1");
+    expect(h.calls.validate).toEqual([shaF1, shaF2]); // gates per attempt, in-scope commit
+    expect(h.calls.stage).toHaveLength(2);
+    expect(h.calls.capture.map((c) => c.attempt)).toEqual([0, 1]);
+    expect(h.calls.review).toHaveLength(2);
+    expect(h.calls.promote).toEqual([vA1]);
+    expect(seedCalls.length).toBeGreaterThan(0);
+    expect(seedCalls[0].profile.businessName).toBe("Facme Co");
+    const attempt0Row = versionRowBySha(shaF1)!;
+    expect(attempt0Row.state).toBe("discarded");
+    const promoted1 = versionRowBySha(shaF2)!;
+    expect(promoted1).toMatchObject({ id: vA1, state: "active", is_active: 1, review_token: null });
+    const portsA1 = { apiPort: promoted1.api_port, webPort: promoted1.web_port };
+    expect(route(hostA)).toMatchObject({ version: vA1, apiPort: portsA1.apiPort, webPort: portsA1.webPort });
+    const genIter = getDb()
+      .prepare("SELECT * FROM customization_iterations WHERE organization_id = (SELECT id FROM organizations WHERE slug = ?) ORDER BY id DESC LIMIT 1")
+      .get(slugA) as { status: string; attempt: number; planner_spec_json: string };
+    expect(genIter.status).toBe("completed");
+    expect(genIter.attempt).toBe(1);
+    expect((JSON.parse(genIter.planner_spec_json) as { allowedPaths: string[] }).allowedPaths).toEqual(["frontend/**"]);
+    // Active (none yet) + route untouched at every stage boundary pre-promote.
+    for (const s of h.snaps.slice(snapStart1)) {
+      expect(s.activeId).toBeNull();
+      expect(s.routeVersion).toBeNull();
+    }
+    expect(capturesForVersion(vA1, { kind: "reference" })).toHaveLength(2);
+    // Candidate routing probes: A+token ⇒ candidate; A no-token ⇒ nothing
+    // (no active yet); B host with A's token ⇒ B's active, never A's ports.
+    expect(h.probes.slice(probeStart1)).toHaveLength(2);
+    expect(h.snaps.slice(snapStart1).length).toBeGreaterThan(5);
+    for (const p of h.probes.slice(probeStart1)) {
+      expect(p.aWithToken?.version).toBe(p.versionId);
+      expect(p.aWithToken?.orgSlug).toBe(slugA);
+      expect(p.aNoToken).toBeNull();
+      expect(p.bWithAToken).toMatchObject({ version: vB, orgSlug: slugB, apiPort: routeB0.apiPort, webPort: routeB0.webPort });
+      expect(p.bNoToken?.version).toBe(vB);
+    }
+
+    // -- Phase 2: feedback iteration corrects twice more and escalates;
+    // the active preview (vA1) keeps serving throughout and every
+    // candidate is discarded.
+    const fb = submitFeedback({ slug: slugA, page: "/pricing", message: "headline still too small" });
+    expect(getFeedback(fb.id)?.preview_version_id).toBe(vA1);
+    h.state.implementShas = [shaE1, shaE2, shaE3];
+    h.state.reports = [{ verdict: "correction", defects: [accDefect("D-ESC")] }];
+    const countsBefore2 = { plan: h.calls.plan.length, impl: h.calls.implement.length, promote: h.calls.promote.length };
+    const snapStart2 = h.snaps.length;
+    const probeStart2 = h.probes.length;
+    const iterId = await startIteration(slugA, [fb.id], {
+      pipeline: h.deps,
+      captureScreenshot: async () => join(tmpdir(), "acc-shot.png"),
+    });
+    const escalated = await waitForIteration(iterId);
+    expect(escalated.status).toBe("escalated");
+    expect(escalated.attempt).toBe(2);
+    expect(getFeedback(fb.id)?.status).toBe("needs-clarification");
+    const link = getDb()
+      .prepare("SELECT note FROM iteration_feedback WHERE iteration_id = ? AND feedback_id = ?")
+      .get(iterId, fb.id) as { note: string };
+    expect(link.note).toContain("D-ESC");
+    expect(h.calls.plan.length).toBe(countsBefore2.plan + 1);
+    const implPhase2 = h.calls.implement.slice(countsBefore2.impl);
+    expect(implPhase2).toHaveLength(3);
+    expect(implPhase2[0].prompt).toContain("headline still too small"); // feedback reaches implement
+    expect(implPhase2[1].prompt).toContain("D-ESC");
+    expect(implPhase2[1].prompt).toContain("attempt 1");
+    expect(implPhase2[2].prompt).toContain("attempt 2");
+    expect(h.calls.promote).toHaveLength(countsBefore2.promote); // escalate never promotes
+    for (const sha of [shaE1, shaE2, shaE3]) {
+      expect(versionRowBySha(sha)?.state).toBe("discarded");
+    }
+    expect(versionRowBySha(shaF2)).toMatchObject({ state: "active", is_active: 1 });
+    expect(route(hostA)).toMatchObject({ version: vA1, apiPort: portsA1.apiPort, webPort: portsA1.webPort });
+    expect(h.probes.slice(probeStart2)).toHaveLength(3);
+    expect(h.snaps.slice(snapStart2).length).toBeGreaterThan(10);
+    for (const s of h.snaps.slice(snapStart2)) {
+      expect(s).toMatchObject({
+        activeId: vA1,
+        apiPort: portsA1.apiPort,
+        webPort: portsA1.webPort,
+        routeVersion: vA1,
+        routeApi: portsA1.apiPort,
+        routeWeb: portsA1.webPort,
+      });
+    }
+    for (const p of h.probes.slice(probeStart2)) {
+      expect(p.aWithToken?.version).toBe(p.versionId);
+      expect(p.aNoToken).toMatchObject({ version: vA1, apiPort: portsA1.apiPort, webPort: portsA1.webPort });
+      expect(p.bWithAToken).toMatchObject({ version: vB, apiPort: routeB0.apiPort, webPort: routeB0.webPort });
+      expect(p.bWithAToken?.apiPort).not.toBe(p.aWithToken?.apiPort);
+    }
+
+    // -- Phase 3: operator retry of the escalated iteration (shipped
+    // retryEscalated) reopens the feedback and passes on a fresh cycle.
+    h.state.implementShas = [shaR];
+    h.state.reports = [{ verdict: "pass", defects: [] }];
+    const countsBefore3 = { plan: h.calls.plan.length, impl: h.calls.implement.length, review: h.calls.review.length };
+    const snapStart3 = h.snaps.length;
+    const probeStart3 = h.probes.length;
+    await retryEscalated(iterId, h.deps);
+    const afterRetry = getIteration(iterId)!;
+    expect(afterRetry.status).toBe("completed");
+    expect(afterRetry.attempt).toBe(0); // fresh cycle
+    expect(getFeedback(fb.id)?.status).toBe("completed");
+    expect(h.calls.plan.length).toBe(countsBefore3.plan + 1); // plan re-runs on retry
+    expect(h.calls.implement.length).toBe(countsBefore3.impl + 1);
+    const vA3 = afterRetry.versionId!;
+    expect(vA3).not.toBe(vA1);
+    const promotedR = versionRowBySha(shaR)!;
+    expect(promotedR).toMatchObject({ id: vA3, state: "active", is_active: 1, review_token: null });
+    expect(versionRowBySha(shaF2)).toMatchObject({ state: "superseded", is_active: 0 });
+    const portsA3 = { apiPort: promotedR.api_port, webPort: promotedR.web_port };
+    expect(portsA3.apiPort).not.toBe(portsA1.apiPort);
+    expect(route(hostA)).toMatchObject({ version: vA3, apiPort: portsA3.apiPort, webPort: portsA3.webPort });
+    // Active untouched until the retry's promote.
+    for (const s of h.snaps.slice(snapStart3)) {
+      expect(s.activeId).toBe(vA1);
+      expect(s.routeVersion).toBe(vA1);
+    }
+    const retryReview = h.calls.review[countsBefore3.review];
+    expect(retryReview.referenceShots.length).toBeGreaterThan(0);
+    expect(retryReview.referenceShots[0]).toContain(String(vA1)); // judged against vA1's references
+    expect(capturesForVersion(vA3, { kind: "reference" }).length).toBeGreaterThan(0);
+    expect(h.probes.slice(probeStart3)).toHaveLength(1);
+    for (const p of h.probes.slice(probeStart3)) {
+      expect(p.aWithToken?.version).toBe(vA3);
+      expect(p.aNoToken?.version).toBe(vA1);
+      expect(p.bWithAToken).toMatchObject({ version: vB, apiPort: routeB0.apiPort, webPort: routeB0.webPort });
+    }
+
+    // -- Phase 4: approve/release still works on the promoted version.
+    const headDeps: ReleaseDeps = { getBranchHead: () => shaR };
+    const approvalId = await approveVersion(vA3, headDeps);
+    expect((await approvalStatus(approvalId, headDeps)).valid).toBe(true);
+    await releaseToProduction(vA3, okReleaseDeps(headDeps));
+    expect((await prodStatus(slugA)).version).toBe(vA3);
+    expect(route(hostA)?.version).toBe(vA3); // preview still serving the promoted version
+    expect(route(hostB)?.version).toBe(vB); // bystander org untouched throughout
+  }, 30_000);
 });

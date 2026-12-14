@@ -53,3 +53,55 @@ rendered with Playwright (chromium, 1280x800) and screenshotted on the host. The
 
 - Models: opencode-go/glm-5.3 / opencode-go/deepseek-v4.1-flash (catalog ids; see spike run log for any exact provider errors).
 - The kept screenshot PNG is the exact bytes copied into the review stage's sandbox HOME and attached with `--file`.
+
+## Shipped-roles rerun (Task 12) — 2026-12-14
+
+Rerun of this spike against the **shipped** `worker/agent.ts` `runAgent` roles (branch
+`feat/multiagent-pipeline`, HEAD `6a7e3db` + Task 12 test additions), via a throwaway script
+kept out of the shipped tree at `/tmp/opencode/task12-smoke.ts` (absolute repo imports;
+`BUILDER_DATA_DIR`/`BUILDER_DB_PATH`/`BUILDER_SOURCE_REPO` pointed at a fresh `/tmp/opencode/task12-smoke`
+fixture source repo, so no developer checkout state was touched). Exactly two real model calls
+were made — no other real spend. Each role ran with its shipped sandbox shape (plan/review:
+worktree `--ro-bind`, no `DATABASE_URL`, HEAD asserted unchanged by `runAgent` itself, scoped
+credential in a per-org agent HOME). Usage below is `runAgent`'s recorded actuals, which it
+obtains from `opencode session export` (`exportSessionUsage`) for each session.
+
+### Plan role (GLM-5.3 via `modelForRole("plan")` / `runAgent` role `"plan"`)
+
+- model: `opencode-go/glm-5.3`
+- session: `ses_d8a43ed9fffeRku2Y5BFHYPGZv`
+- token usage (session export): input=1048 output=740 total=1788
+- assertion: PASS — output parses as a task-contract JSON object with non-empty `allowedPaths` (`frontend/src/pages/dashboard/**`, `frontend/src/components/**`, `frontend/src/types/**`, `frontend/src/styles/**`, plus test-file patterns), `affectedPages: ["dashboard"]`, and backend paths under `protectedPaths`.
+- assistant text:
+
+```
+{"objective":"Add a project summary card to the dashboard page displaying the project name, status, progress, and key stats, composed entirely from existing frontend components with no backend changes.","requirements":["Render a project summary card within the existing dashboard page layout without restructuring the page","Display the project name, a recognizable project status, progress (percentage or progress indicator), and key stats (e.g., task counts, completion metrics, or similar dashboard-relevant figures)","Compose the card from existing, reusable frontend components (card/container, status badge, progress indicator, stat/metric display) rather than bespoke markup or styling","Reuse existing design tokens, styles, and theming; do not introduce new CSS frameworks or one-off inline styles","Source project data from the dashboard's existing data flow (existing hooks, state, or established frontend data-fetching pattern); do not add new API endpoints or direct backend calls","Handle loading and empty/error states consistently with how existing dashboard components handle them","Keep the card responsive and consistent with existing dashboard grid/card sizing and accessibility conventions (semantic headings, accessible labels for progress)","Frontend only: all changes must live under frontend/"],"affectedPages":["dashboard"],"reuseComponents":["Existing card/container component used for dashboard panels","Existing status badge/tag component for project status","Existing progress bar/progress indicator component","Existing stat/metric tile or key-stat display components","Existing dashboard data hooks or state containers and shared typography/layout primitives"],"allowedPaths":["frontend/src/pages/dashboard/**","frontend/src/components/**","frontend/src/types/**","frontend/src/styles/**","frontend/src/**/__tests__/**","frontend/src/**/*.test.*","frontend/src/**/*.spec.*"],"protectedPaths":["backend/**","api/**","server/**","db/**","database/**","migrations/**","frontend/package.json","frontend/package-lock.json","frontend/src/api/**","frontend/src/pages/my-tasks/**","frontend/src/pages/reports/**","frontend/src/pages/first-list/**","frontend/src/pages/settings/**"],"exclusions":["No backend, API, database, or server changes of any kind","No new frontend dependencies, build-tool changes, or package manifest edits","No changes to routing, navigation, or page registration","No modifications to other pages (my-tasks, reports, first-list, settings)","No new design system or component library; reuse existing components only","No rewrites of existing shared components beyond minimal, composition-enabling adjustments; prefer consuming them as-is"],"acceptanceCriteria":["The dashboard renders a project summary card visible on initial page load within the existing layout","The card shows the project name and a recognizable status (e.g., status badge) sourced from existing project data","The card shows progress as a percentage or progress bar reflecting the project's completion data","The card shows at least two key stats relevant to the project using existing stat components","All card UI is composed of existing components/styles and is visually consistent with the rest of the dashboard (spacing, typography, theming)","The card does not break existing dashboard sections or layout at standard breakpoints, and existing lint/type checks pass","No files outside the allowed frontend paths were modified"],"testRequirements":["Add or extend frontend component tests for the project summary card covering name, status, progress, and key-stat rendering","Include a dashboard-level test asserting the summary card is present and receives project data via the existing data flow","Cover edge cases: missing or zero-progress data and empty name/status fallback behavior consistent with existing conventions","Run the existing frontend test suite (unit plus dashboard page/integration tests) and ensure all tests pass with the new tests included","No backend tests are required or should be added"]}
+```
+
+### Review role (DeepSeek V4.1 Flash via `runAgent` role `"review"`, TWO images in ONE call)
+
+This closes the Task 1 carry-forward: multi-image via repeated `--file` was only
+single-image-proven in the original spike. Two freshly rendered, distinguishable pages
+(1280×800, host Playwright, chromium headless shell 1255 from the host cache — no
+`playwright install`):
+
+- Image 1 (`smoke-a.png`, 27468 bytes, sha256 `2582c5692bdf3651a1f980e94a925073365f9f836872d12c6502c2c457425b46`): orange banner headed `QUARTZ-ORANGE-4417 — Alpha Dashboard Panel`, orange bars, "Revenue this quarter: forty-two thousand credits".
+- Image 2 (`smoke-b.png`, 32981 bytes, sha256 `3f12620c343628dac53c1a6cca4b437687da8e7d97fc556bb46fb656d0ddfe8e`): teal banner headed `VELVET-TEAL-9026 — Beta Settings Panel`, settings list items.
+
+Both tokens appear only in the page pixels — not in the prompt and not in the (neutral)
+filenames. The PNGs were copied into the review sandbox's bound agent HOME and passed as
+`--file smoke-a.png --file smoke-b.png` in a single `runAgent` role `"review"` call
+(model `opencode-go/deepseek-v4.1-flash`, session `ses_d8a4354bbffeE0Hpzdhw5j6od8`,
+token usage from session export: input=4119 output=184 total=4303).
+
+- assertion: **PASS (multi-image)** — the model text references content from EACH image: it quotes both on-page tokens verbatim (`QUARTZ-ORANGE-4417`, `VELVET-TEAL-9026`) plus image-specific body text from each (orange chart caption/revenue line from image 1; teal toggles/weekly digest/two-factor lines from image 2), and reports one visual defect per image.
+- assistant text:
+
+```
+{"visible_text":["QUARTZ-ORANGE-4417 — Alpha Dashboard Panel","Orange quarterly chart with rising bars","Revenue this quarter: forty-two thousand credits","VELVET-TEAL-9026 — Beta Settings Panel","Teal notification toggles enabled","Weekly digest scheduled for Tuesday","Two-factor authentication turned on"],"verdict":"fail","defects":[{"component":"Quarterly bar chart","severity":"medium","description":"The caption says \"rising bars\", but the bar lengths decrease from the first to the second bar and only then increase, so the bars do not rise across the chart."},{"component":"Settings list","severity":"medium","description":"Each list item displays two bullet markers—a small black bullet followed by a teal circle—creating duplicated, inconsistent markers and awkward spacing before the text."}]}
+```
+
+### Rerun invariants
+
+- Worktree HEAD unchanged across both stages: true (`26a6ccede35bda63ae2499d0265b4c52e1db864f` -> same; `runAgent` read-only roles also assert this internally and would have thrown).
+- Verdict: the shipped roles work end-to-end against the real models — GLM-5.3 emits a usable task contract under role `"plan"`, and DeepSeek V4.1 Flash reads **multiple** `--file` images in one role `"review"` call under the shipped sandbox. No direct-provider fallback is needed.

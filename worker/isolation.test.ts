@@ -17,16 +17,20 @@ import { listFeedback, submitFeedback } from "../lib/feedback";
 import { recordVersion } from "./validate";
 import {
   __resetPublishForTests,
+  discardCandidate,
   previewEnvFor,
   publishVersion,
   releaseDirFor,
+  stageCandidate,
   type PublishDeps,
 } from "./publish";
 import {
   isPortAllowedForOrg,
   resetRouteCacheForTests,
   resetRoutesForTests,
+  resolveProxy,
   route,
+  routeForRequest,
 } from "./proxy";
 import { captureScreenshot } from "./screenshots";
 
@@ -511,5 +515,87 @@ describe("9. ports/routes", () => {
     // ...while each org's own ports are allowed.
     expect(isPortAllowedForOrg("acme", targetA!.apiPort)).toBe(true);
     expect(isPortAllowedForOrg("globex", targetB!.webPort)).toBe(true);
+  });
+});
+
+describe("10. candidate review-token routing", () => {
+  test("org A candidate token never reaches A's ports from org B's host; no token means A's active", async () => {
+    const deps = sharedOkDeps();
+    const activeA = seedVersion("acme", SHA_A);
+    await publishVersion(activeA, deps);
+    const activeB = seedVersion("globex", SHA_A);
+    await publishVersion(activeB, deps);
+    const routeA = route("org-acme.localhost")!;
+    const routeB = route("org-globex.localhost")!;
+    expect(routeA.version).toBe(activeA);
+    expect(routeB.version).toBe(activeB);
+
+    // Real staging (build/spawn stubbed): candidate row + token + bound
+    // ports, NO flip — A's active keeps serving the host.
+    const candidateVersion = seedVersion("acme", SHA_B);
+    const staged = await stageCandidate(candidateVersion, deps);
+    expect(staged.reviewToken.length).toBeGreaterThan(0);
+    expect(staged.apiPort).not.toBe(routeA.apiPort);
+    expect(staged.webPort).not.toBe(routeA.webPort);
+    expect(route("org-acme.localhost")?.version).toBe(activeA);
+
+    const plain = (t: ReturnType<typeof routeForRequest>) => ({
+      version: t?.version,
+      orgSlug: t?.orgSlug,
+      apiPort: t?.apiPort,
+      webPort: t?.webPort,
+    });
+
+    // Correct token on the owning host ⇒ the candidate.
+    expect(plain(routeForRequest("org-acme.localhost", staged.reviewToken))).toEqual({
+      version: candidateVersion,
+      orgSlug: "acme",
+      apiPort: staged.apiPort,
+      webPort: staged.webPort,
+    });
+    // Org A's token presented on org B's host ⇒ B's ACTIVE (never A's
+    // candidate ports/version).
+    expect(plain(routeForRequest("org-globex.localhost", staged.reviewToken))).toEqual({
+      version: activeB,
+      orgSlug: "globex",
+      apiPort: routeB.apiPort,
+      webPort: routeB.webPort,
+    });
+    // No token on A's host ⇒ A's active (candidate invisible).
+    expect(plain(routeForRequest("org-acme.localhost"))).toEqual({
+      version: activeA,
+      orgSlug: "acme",
+      apiPort: routeA.apiPort,
+      webPort: routeA.webPort,
+    });
+    // A wrong token is equally invisible on both hosts.
+    expect(routeForRequest("org-acme.localhost", "not-the-token")?.version).toBe(activeA);
+    expect(routeForRequest("org-globex.localhost", "not-the-token")?.version).toBe(activeB);
+    // The SSRF guard agrees: B may not use A's candidate ports.
+    expect(isPortAllowedForOrg("globex", staged.apiPort)).toBe(false);
+    expect(isPortAllowedForOrg("globex", staged.webPort)).toBe(false);
+    expect(isPortAllowedForOrg("acme", staged.apiPort)).toBe(true);
+
+    // Routing-level end to end: the upstream URL follows the same rule —
+    // A's path with A's token goes to candidate ports; B's host with A's
+    // token still goes to B's active ports.
+    expect(resolveProxy("org-acme.localhost", "GET", "/", staged.reviewToken).upstreamUrl).toBe(
+      `http://127.0.0.1:${staged.webPort}/`
+    );
+    expect(resolveProxy("org-acme.localhost", "GET", "/api/v1/x", staged.reviewToken).upstreamUrl).toBe(
+      `http://127.0.0.1:${staged.apiPort}/api/v1/x`
+    );
+    expect(resolveProxy("org-globex.localhost", "GET", "/", staged.reviewToken).upstreamUrl).toBe(
+      `http://127.0.0.1:${routeB.webPort}/`
+    );
+    expect(resolveProxy("org-acme.localhost", "GET", "/").upstreamUrl).toBe(
+      `http://127.0.0.1:${routeA.webPort}/`
+    );
+
+    // After discard the token dies with the candidate: A's host falls
+    // back to the active version even with the (now stale) token.
+    await discardCandidate(candidateVersion);
+    expect(routeForRequest("org-acme.localhost", staged.reviewToken)?.version).toBe(activeA);
+    expect(routeForRequest("org-acme.localhost", staged.reviewToken)?.apiPort).toBe(routeA.apiPort);
   });
 });

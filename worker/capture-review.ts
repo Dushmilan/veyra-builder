@@ -365,6 +365,12 @@ export async function captureReviewSet(opts: CaptureReviewSetOptions): Promise<s
           await page.setViewportSize({ width: viewport.width, height: viewport.height });
           const urlPath = target.path.startsWith("/") ? target.path : `/${target.path}`;
           await page.goto(`${base}${urlPath}`);
+          const finalPathname = new URL(page.url()).pathname.replace(/\/+$/, "") || "/";
+          if (finalPathname === "/login") {
+            throw new Error(
+              `capture target ${target.key} redirected to /login for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}); refusing to record an unauthenticated screenshot`
+            );
+          }
           const png = await page.screenshot();
           if (!png || png.length === 0) {
             throw new Error(

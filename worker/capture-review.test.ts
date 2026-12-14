@@ -86,7 +86,7 @@ interface FakeCalls {
   contexts: number;
 }
 
-function fakeBrowserFactory(calls: FakeCalls, opts: { failLogin?: boolean } = {}) {
+function fakeBrowserFactory(calls: FakeCalls, opts: { failLogin?: boolean; redirectTargetsToLogin?: boolean } = {}) {
   return async () => ({
     async newContext(o: { viewport?: unknown; extraHTTPHeaders?: Record<string, string> }) {
       calls.contexts += 1;
@@ -97,6 +97,9 @@ function fakeBrowserFactory(calls: FakeCalls, opts: { failLogin?: boolean } = {}
           return {
             async goto(url: string) {
               current = url;
+              if (opts.redirectTargetsToLogin && new URL(url).pathname !== "/login") {
+                current = `${new URL(url).origin}/login`;
+              }
               calls.urls.push(url);
             },
             async fill(selector: string, value: string) {
@@ -270,6 +273,24 @@ describe("captureReviewSet", () => {
     ).rejects.toThrow(/capture login failed for acme/);
     expect(capturesForVersion(versionId)).toEqual([]);
     expect(calls.shots).toBe(0);
+  });
+
+  test("target redirect to /login throws before writing a screenshot or capture row", async () => {
+    const versionId = seededVersion("acme");
+    const calls = emptyCalls();
+    await expect(
+      captureReviewSet({
+        slug: "acme",
+        versionId,
+        attempt: 0,
+        targets: [{ key: "dashboard", path: "/orgs/O/dashboard" }],
+        token: "tok",
+        browserFactory: fakeBrowserFactory(calls, { redirectTargetsToLogin: true }),
+      })
+    ).rejects.toThrow(/dashboard.*login|login.*dashboard/i);
+    expect(calls.shots).toBe(0);
+    expect(capturesForVersion(versionId)).toEqual([]);
+    expect(existsSync(join(process.env.BUILDER_DATA_DIR as string, "reviews", String(versionId), "attempt-0", "dashboard-1440x900.png"))).toBe(false);
   });
 
   test("custom login override replaces the seeded login", async () => {

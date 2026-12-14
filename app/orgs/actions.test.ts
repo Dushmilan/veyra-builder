@@ -24,6 +24,30 @@ vi.mock("../../worker/pipeline", async (importOriginal) => {
   };
 });
 
+// Stale-resolution seam for the status re-check test: when set, the
+// by-status lookup for "paused" resolves to an id whose stored status no
+// longer matches, simulating a status change after resolution.
+const loopStatusMocks = vi.hoisted(() => ({ stalePausedId: null as number | null }));
+vi.mock("../../lib/loop-status", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../../lib/loop-status")>();
+  return {
+    ...orig,
+    latestIterationByStatusFor: (organizationId: number, status: string) =>
+      status === "paused" && loopStatusMocks.stalePausedId !== null
+        ? {
+            id: loopStatusMocks.stalePausedId,
+            status: "paused",
+            versionId: null,
+            error: null,
+            phase: null,
+            attempt: 0,
+            escalated: false,
+            paused: true,
+          }
+        : orig.latestIterationByStatusFor(organizationId, status),
+  };
+});
+
 import {
   overrideEscalationAction,
   resumeIterationAction,
@@ -44,6 +68,7 @@ beforeEach(() => {
   mocks.resumeIteration.mockReset().mockResolvedValue(undefined);
   mocks.overrideEscalation.mockReset().mockResolvedValue(undefined);
   mocks.retryEscalated.mockReset().mockResolvedValue(undefined);
+  loopStatusMocks.stalePausedId = null;
 });
 
 let seq = 0;
@@ -57,11 +82,50 @@ function seedOrg(): { slug: string; orgId: number } {
 }
 
 /** Seed one iteration row directly (status machine inserts in other suites do the same). */
-function seedIteration(orgId: number, status: string): number {
+function seedIteration(
+  orgId: number,
+  status: string,
+  opts: { attempt?: number; reviewJson?: string | null } = {}
+): number {
   const row = getDb()
-    .prepare("INSERT INTO customization_iterations (organization_id, status) VALUES (?, ?) RETURNING id")
-    .get(orgId, status) as { id: number };
+    .prepare(
+      "INSERT INTO customization_iterations (organization_id, status, attempt, review_json) VALUES (?, ?, ?, ?) RETURNING id"
+    )
+    .get(orgId, status, opts.attempt ?? 0, opts.reviewJson ?? null) as { id: number };
   return row.id;
+}
+
+/** Seed a visual-only escalated iteration (blocking defect report stored). */
+function seedVisualEscalation(orgId: number, attempt = 2): number {
+  const report = {
+    verdict: "correction",
+    defects: [
+      {
+        id: "D1",
+        screenshot: "candidate-1.png",
+        component: "header",
+        severity: "critical",
+        description: "header overlaps content",
+        expected: "header above content",
+        recommendation: "fix spacing",
+        verification: "re-screenshot",
+      },
+    ],
+  };
+  return seedIteration(orgId, "escalated", { attempt, reviewJson: JSON.stringify(report) });
+}
+
+function seedStage(
+  iterationId: number,
+  attempt: number,
+  stage: string,
+  artifact: unknown
+): void {
+  getDb()
+    .prepare(
+      "INSERT INTO iteration_stages (iteration_id, attempt, stage, status, artifact_json) VALUES (?, ?, ?, 'passed', ?)"
+    )
+    .run(iterationId, attempt, stage, JSON.stringify(artifact));
 }
 
 function iterationStatus(id: number): string {
@@ -106,6 +170,31 @@ describe("resumeIterationAction", () => {
     expect(mocks.resumeIteration).not.toHaveBeenCalled();
   });
 
+  test("slot held: a running iteration for the same org rejects resume before launch", async () => {
+    const { slug, orgId } = seedOrg();
+    seedIteration(orgId, "paused");
+    seedIteration(orgId, "running"); // holds the single-flight slot
+
+    const result = await resumeIterationAction(slug);
+
+    expect("error" in result).toBe(true);
+    if ("error" in result) expect(result.error).toMatch(/already running/);
+    expect(mocks.resumeIteration).not.toHaveBeenCalled();
+  });
+
+  test("stale resolution: resolved id no longer paused rejects before launch", async () => {
+    const { slug, orgId } = seedOrg();
+    seedIteration(orgId, "paused");
+    const completed = seedIteration(orgId, "completed");
+    loopStatusMocks.stalePausedId = completed; // resolution returns the completed row as "paused"
+
+    const result = await resumeIterationAction(slug);
+
+    expect("error" in result).toBe(true);
+    if ("error" in result) expect(result.error).toMatch(/no longer paused/);
+    expect(mocks.resumeIteration).not.toHaveBeenCalled();
+  });
+
   test("unknown slug is rejected and the pipeline is not called", async () => {
     const result = await resumeIterationAction("no-such-org-t11");
 
@@ -116,21 +205,33 @@ describe("resumeIterationAction", () => {
 });
 
 describe("overrideEscalationAction", () => {
-  test("happy path delegates with resolved id, operator actor and trimmed reason", async () => {
+  test("happy path launches in background with resolved id, operator actor and trimmed reason", async () => {
     const { slug, orgId } = seedOrg();
-    seedIteration(orgId, "paused"); // newer paused must not shadow the escalated row below
-    const escalated = seedIteration(orgId, "escalated");
+    seedIteration(orgId, "paused"); // older paused must not shadow
+    const escalated = seedVisualEscalation(orgId);
+    seedStage(escalated, 2, "gates", { ok: true, failures: [] });
 
     const result = await overrideEscalationAction(slug, `  ${VALID_REASON}  `);
 
-    expect(result).toMatchObject({ ok: true, iterationId: escalated });
-    expect(mocks.overrideEscalation).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ ok: true, started: true, iterationId: escalated });
+    await vi.waitFor(() => expect(mocks.overrideEscalation).toHaveBeenCalledTimes(1));
+    expect(mocks.overrideEscalation).toHaveBeenCalledWith(escalated, "operator", VALID_REASON);
+  });
+
+  test("eligible override returns immediately while the pipeline runs in background", async () => {
+    const { slug, orgId } = seedOrg();
+    const escalated = seedVisualEscalation(orgId);
+    mocks.overrideEscalation.mockImplementation(() => new Promise<void>(() => {})); // never settles
+
+    const result = await overrideEscalationAction(slug, VALID_REASON);
+
+    expect(result).toMatchObject({ ok: true, started: true, iterationId: escalated });
     expect(mocks.overrideEscalation).toHaveBeenCalledWith(escalated, "operator", VALID_REASON);
   });
 
   test("empty reason is rejected before the pipeline is called", async () => {
     const { slug, orgId } = seedOrg();
-    seedIteration(orgId, "escalated");
+    seedVisualEscalation(orgId);
 
     const result = await overrideEscalationAction(slug, "");
 
@@ -141,7 +242,7 @@ describe("overrideEscalationAction", () => {
 
   test("whitespace-only and short (<10 chars) reasons are rejected before the pipeline is called", async () => {
     const { slug, orgId } = seedOrg();
-    seedIteration(orgId, "escalated");
+    seedVisualEscalation(orgId);
 
     for (const reason of ["          ", "too short"]) {
       const result = await overrideEscalationAction(slug, reason);
@@ -151,21 +252,57 @@ describe("overrideEscalationAction", () => {
     expect(mocks.overrideEscalation).not.toHaveBeenCalled();
   });
 
-  test("gate-failed escalation is rejected by the pipeline and nothing is promoted", async () => {
+  test("gate-failed escalation is rejected synchronously and the pipeline is not called", async () => {
     const { slug, orgId } = seedOrg();
-    const escalated = seedIteration(orgId, "escalated");
-    mocks.overrideEscalation.mockRejectedValue(
-      new Error(
-        "override is only allowed for escalations caused by blocking visual defects (critical/high review defects); gate failures (protected path, secret scan, migration safety, scope, type, test, build) cannot be overridden"
-      )
-    );
+    const escalated = seedVisualEscalation(orgId);
+    seedStage(escalated, 2, "gates", { ok: false, failures: ["validation check build failed"] });
 
     const result = await overrideEscalationAction(slug, VALID_REASON);
 
-    expect(mocks.overrideEscalation).toHaveBeenCalledTimes(1);
     expect("error" in result).toBe(true);
     if ("error" in result) expect(result.error).toMatch(/only allowed for escalations caused by blocking visual defects/);
+    expect(mocks.overrideEscalation).not.toHaveBeenCalled();
     expect(iterationStatus(escalated)).toBe("escalated");
+  });
+
+  test("escalation without blocking defects is rejected synchronously and the pipeline is not called", async () => {
+    const { slug, orgId } = seedOrg();
+    seedIteration(orgId, "escalated", {
+      attempt: 2,
+      reviewJson: JSON.stringify({
+        verdict: "pass",
+        defects: [
+          {
+            id: "D1",
+            screenshot: "candidate-1.png",
+            component: "header",
+            severity: "medium",
+            description: "minor polish",
+            expected: "tighter spacing",
+            recommendation: "adjust",
+            verification: "re-screenshot",
+          },
+        ],
+      }),
+    });
+
+    const result = await overrideEscalationAction(slug, VALID_REASON);
+
+    expect("error" in result).toBe(true);
+    if ("error" in result) expect(result.error).toMatch(/blocking visual defects/);
+    expect(mocks.overrideEscalation).not.toHaveBeenCalled();
+  });
+
+  test("slot held: a running iteration for the same org rejects override before launch", async () => {
+    const { slug, orgId } = seedOrg();
+    seedVisualEscalation(orgId);
+    seedIteration(orgId, "running");
+
+    const result = await overrideEscalationAction(slug, VALID_REASON);
+
+    expect("error" in result).toBe(true);
+    if ("error" in result) expect(result.error).toMatch(/already running/);
+    expect(mocks.overrideEscalation).not.toHaveBeenCalled();
   });
 
   test("no escalated iteration is rejected and the pipeline is not called", async () => {
@@ -189,14 +326,16 @@ describe("overrideEscalationAction", () => {
 
   test("direct form bind (FormData as the reason arg) reads the reason field", async () => {
     const { slug, orgId } = seedOrg();
-    const escalated = seedIteration(orgId, "escalated");
+    const escalated = seedVisualEscalation(orgId);
     const formData = new FormData();
     formData.set("reason", VALID_REASON);
 
     const result = await overrideEscalationAction(slug, formData as unknown as string);
 
-    expect(result).toMatchObject({ ok: true, iterationId: escalated });
-    expect(mocks.overrideEscalation).toHaveBeenCalledWith(escalated, "operator", VALID_REASON);
+    expect(result).toMatchObject({ ok: true, started: true, iterationId: escalated });
+    await vi.waitFor(() =>
+      expect(mocks.overrideEscalation).toHaveBeenCalledWith(escalated, "operator", VALID_REASON)
+    );
   });
 });
 
@@ -222,6 +361,18 @@ describe("retryEscalationAction", () => {
 
     expect("error" in result).toBe(true);
     if ("error" in result) expect(result.error).toMatch(/no escalated iteration/);
+    expect(mocks.retryEscalated).not.toHaveBeenCalled();
+  });
+
+  test("slot held: a running iteration for the same org rejects retry before launch", async () => {
+    const { slug, orgId } = seedOrg();
+    seedIteration(orgId, "escalated");
+    seedIteration(orgId, "running");
+
+    const result = await retryEscalationAction(slug);
+
+    expect("error" in result).toBe(true);
+    if ("error" in result) expect(result.error).toMatch(/already running/);
     expect(mocks.retryEscalated).not.toHaveBeenCalled();
   });
 

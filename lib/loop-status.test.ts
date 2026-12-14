@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "./db";
-import { iterationOperatorDetailFor, latestIterationByStatusFor } from "./loop-status";
+import {
+  iterationOperatorDetailByIdFor,
+  iterationOperatorDetailFor,
+  iterationStatusByIdFor,
+  latestIterationByStatusFor,
+} from "./loop-status";
 import type { ReviewDefect } from "../worker/review";
 
 // Isolated sqlite root so this suite never touches the developer checkout's
@@ -200,5 +205,31 @@ describe("iterationOperatorDetailFor", () => {
       reviewJson: JSON.stringify({ verdict: "pass", defects: [defect("D1", "medium")] }),
     });
     expect(iterationOperatorDetailFor(mediumOrg)?.overrideEligible).toBe(false);
+  });
+});
+
+describe("by-id operator reads", () => {
+  test("detail by id describes the requested iteration, not the org's latest", () => {
+    const orgId = seedOrg();
+    const report = JSON.stringify({ verdict: "correction", defects: [defect("D1", "critical")] });
+    const escalated = seedIteration(orgId, { status: "escalated", attempt: 2, reviewJson: report });
+    seedStage(escalated, 2, "gates", "passed", { artifact: { ok: true, failures: [] } });
+    const newer = seedIteration(orgId, { status: "paused", attempt: 1 });
+
+    const byId = iterationOperatorDetailByIdFor(escalated);
+    expect(byId).toMatchObject({ id: escalated, status: "escalated", attempt: 2, overrideEligible: true });
+    expect(byId?.blocking.map((d) => d.id)).toEqual(["D1"]);
+    expect(iterationOperatorDetailByIdFor(newer)?.status).toBe("paused");
+    expect(iterationOperatorDetailByIdFor(999999)).toBeNull();
+  });
+
+  test("status by id returns the stored row status (pre-launch re-check seam)", () => {
+    const orgId = seedOrg();
+    const paused = seedIteration(orgId, { status: "paused" });
+    const completed = seedIteration(orgId, { status: "completed" });
+
+    expect(iterationStatusByIdFor(paused)).toMatchObject({ id: paused, status: "paused", paused: true });
+    expect(iterationStatusByIdFor(completed)?.status).toBe("completed");
+    expect(iterationStatusByIdFor(999999)).toBeNull();
   });
 });

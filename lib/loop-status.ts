@@ -172,19 +172,21 @@ function loadOperatorReport(
   return { report: null, defectError: null };
 }
 
-/** Latest iteration for one org with its stage list + defects (null when none). */
-export function iterationOperatorDetailFor(organizationId: number): IterationOperatorDetail | null {
+type OperatorIterationRow = LoopIterationStatus & { reviewJson: string | null };
+
+const OPERATOR_ITERATION_COLUMNS =
+  "id, status, version_id AS versionId, error, phase, attempt, review_json AS reviewJson";
+
+/** One iteration by id (null when none) — the pre-launch status re-check seam. */
+export function iterationStatusByIdFor(iterationId: number): LoopIterationStatus | null {
   runMigrations();
   const row = getDb()
-    .prepare(
-      `SELECT id, status, version_id AS versionId, error, phase, attempt, review_json AS reviewJson
-       FROM customization_iterations WHERE organization_id = ? ORDER BY id DESC LIMIT 1`
-    )
-    .get(organizationId) as
-    | (LoopIterationStatus & { reviewJson: string | null })
-    | undefined;
-  if (!row) return null;
+    .prepare(`SELECT ${LOOP_ITERATION_COLUMNS} FROM customization_iterations WHERE id = ?`)
+    .get(iterationId) as LoopIterationRow | undefined;
+  return row ? toLoopIterationStatus(row) : null;
+}
 
+function buildOperatorDetail(row: OperatorIterationRow): IterationOperatorDetail {
   const base = toLoopIterationStatus(row);
   const stageRows = getDb()
     .prepare(
@@ -230,6 +232,32 @@ export function iterationOperatorDetailFor(organizationId: number): IterationOpe
     defectError,
     overrideEligible: base.status === "escalated" && blocking.length > 0 && !gatesFailed,
   };
+}
+
+/** Latest iteration for one org with its stage list + defects (null when none). */
+export function iterationOperatorDetailFor(organizationId: number): IterationOperatorDetail | null {
+  runMigrations();
+  const row = getDb()
+    .prepare(
+      `SELECT ${OPERATOR_ITERATION_COLUMNS}
+       FROM customization_iterations WHERE organization_id = ? ORDER BY id DESC LIMIT 1`
+    )
+    .get(organizationId) as OperatorIterationRow | undefined;
+  return row ? buildOperatorDetail(row) : null;
+}
+
+/**
+ * Operator detail for one specific iteration (null when unknown). The
+ * override action's synchronous eligibility pre-check reads the resolved
+ * iteration through this (mirroring the pipeline's pre-claim checks)
+ * instead of the org-latest view.
+ */
+export function iterationOperatorDetailByIdFor(iterationId: number): IterationOperatorDetail | null {
+  runMigrations();
+  const row = getDb()
+    .prepare(`SELECT ${OPERATOR_ITERATION_COLUMNS} FROM customization_iterations WHERE id = ?`)
+    .get(iterationId) as OperatorIterationRow | undefined;
+  return row ? buildOperatorDetail(row) : null;
 }
 
 /** Latest generation/iteration/job state for one org slug. */

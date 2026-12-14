@@ -1,7 +1,11 @@
 "use server";
 
 import { enqueueJob, getDb } from "../../lib/db";
-import { latestIterationByStatusFor } from "../../lib/loop-status";
+import {
+  iterationOperatorDetailByIdFor,
+  iterationStatusByIdFor,
+  latestIterationByStatusFor,
+} from "../../lib/loop-status";
 import { createOrganization, getOrganization, type BusinessType } from "../../lib/orgs";
 import { listFeedback } from "../../lib/feedback";
 import { generateInitialVersion } from "../../worker/generate";
@@ -35,13 +39,13 @@ import { resetPreviewData } from "../../lib/seed";
  * - `resetPreviewAction(slug)` — explicit only: requires a `confirm=true`
  *   field, otherwise returns an error and never touches preview data.
  * - `resumeIterationAction(slug)` / `retryEscalationAction(slug)` — resolve
- *   the org's latest paused / escalated iteration server-side, then launch
- *   the model pipeline in the background (generate pattern: infra failures
- *   land back on the iteration row as paused/escalated; return fast).
+ *   the org's latest paused / escalated iteration server-side, synchronously
+ *   re-check the single-flight slot + status, then launch the model pipeline
+ *   in the background (generate pattern; return fast).
  * - `overrideEscalationAction(slug, reason)` — reason (trimmed, ≥10 chars)
- *   is validated before anything else; the pipeline call is awaited because
- *   override is bounded (restage + promote, no model turns) and its
- *   visual-only rejection must surface to the operator.
+ *   and visual-only eligibility are pre-validated synchronously (rejections
+ *   surface as `{ error }` before any launch), then the restage+promote runs
+ *   in the background behind a job row (releaseAction pattern).
  *
  * `.bind`-bound actions used as `<form action>` receive a trailing FormData
  * arg — every action accepts and ignores it, except `resetPreviewAction`
@@ -270,13 +274,49 @@ export async function resetPreviewAction(slug: string, formData?: FormData): Pro
 const OPERATOR_ACTOR = "operator";
 
 /**
+ * Synchronous single-flight pre-check: the pipeline functions claim the
+ * org's `running` slot as their first step, and that claim throws if
+ * another iteration holds it. Checking here — in the same synchronous
+ * stretch as the launch invocation below (no `await` between check and
+ * launch, and the pipeline's claim runs in its synchronous prefix) —
+ * surfaces that failure as `{ error }` instead of a swallowed background
+ * rejection after `{ ok: true }` already returned.
+ */
+function runningSlotError(slug: string, organizationId: number): { error: string } | null {
+  const running = latestIterationByStatusFor(organizationId, "running");
+  if (!running) return null;
+  return {
+    error:
+      `iteration ${running.id} is already running for org ${JSON.stringify(slug)}: ` +
+      `the single-flight slot is held — wait for it to settle, then retry`,
+  };
+}
+
+/** Synchronous status re-check of a just-resolved iteration id (see above). */
+function staleStatusError(
+  slug: string,
+  iterationId: number,
+  expected: "paused" | "escalated",
+  verb: string
+): { error: string } | null {
+  const current = iterationStatusByIdFor(iterationId);
+  if (current?.status === expected) return null;
+  return {
+    error:
+      `iteration ${iterationId} is no longer ${expected} for org ${JSON.stringify(slug)} ` +
+      `(status ${current?.status ?? "missing"}): nothing to ${verb}`,
+  };
+}
+
+/**
  * Explicit resume of the org's latest paused iteration. The iteration is
  * resolved server-side from the slug (latest = highest id among `paused`
  * rows — see latestIterationByStatusFor); the client never supplies an id.
- * The resumed pipeline runs model stages for minutes, so it launches in
- * the background like generateAction: infra failures re-pause the
- * iteration (recorded on its row) and claim failures leave it paused for
- * the operator — either way the dashboard pill shows the settled state.
+ * Slot + status are re-checked synchronously immediately before launch
+ * (no `await` in between), then the resumed pipeline — model stages for
+ * minutes — launches in the background like generateAction: infra
+ * failures re-pause the iteration (recorded on its row) and the dashboard
+ * pill shows the settled state.
  */
 export async function resumeIterationAction(
   slug: string,
@@ -292,6 +332,10 @@ export async function resumeIterationAction(
     if (isBudgetExhausted(slug)) {
       return { error: `token budget exhausted for org ${JSON.stringify(slug)}: resume paused, preview keeps serving` };
     }
+    const slotError = runningSlotError(slug, org.id);
+    if (slotError) return slotError;
+    const staleError = staleStatusError(slug, paused.id, "paused", "resume");
+    if (staleError) return staleError;
     const bg = resumeIteration(paused.id);
     bg.catch(() => {
       // Failure bookkeeping lives on the iteration row (paused/escalated
@@ -320,14 +364,20 @@ function overrideReasonText(reason: unknown, formData?: FormData): string {
 }
 
 /**
- * Promote past a visual-only escalation with a recorded reason. The
- * reason gate runs first (explicit-only, like resetPreviewAction's
- * confirm): trimmed, at least 10 characters, otherwise rejected before
- * the pipeline is called. Visual-only eligibility itself is enforced by
- * `overrideEscalation` (gate failures can never be overridden) — this
- * action awaits it so that rejection surfaces as `{ error }` instead of
- * being lost. Override runs no model stages (restage + promote of the
- * already-built candidate), so awaiting it is bounded like approve.
+ * Promote past a visual-only escalation with a recorded reason. All
+ * validation is synchronous and happens **before any launch**:
+ * (1) the reason gate (explicit-only, like resetPreviewAction's confirm):
+ * trimmed, at least 10 characters; (2) visual-only eligibility, mirroring
+ * the pipeline's pre-claim checks in `overrideEscalation` — escalated,
+ * blocking defects in the stored review report, final gates artifact not
+ * failed — via the loop-status operator detail (strict report validation,
+ * review_json-then-artifact precedence). Ineligible ⇒ `{ error }` with
+ * the pipeline's own message, `overrideEscalation` never called.
+ * Eligible ⇒ launched in the background behind a job row exactly like
+ * releaseAction (restage is a full rebuild+spawn — minutes — and must not
+ * tie the HTTP request to the pipeline's `running` claim; the job row
+ * carries the outcome, the pipeline restores `escalated` on caught
+ * failures, and boot recovery pauses any stranded `running` row).
  * No token-budget gate: override spends no model tokens.
  */
 export async function overrideEscalationAction(
@@ -350,8 +400,20 @@ export async function overrideEscalationAction(
     if (!escalated) {
       return { error: `no escalated iteration for org ${JSON.stringify(slug)}: nothing to override` };
     }
-    await overrideEscalation(escalated.id, OPERATOR_ACTOR, reasonText);
-    return { ok: true, iterationId: escalated.id };
+    const detail = iterationOperatorDetailByIdFor(escalated.id);
+    if (!detail || !detail.overrideEligible) {
+      return {
+        error:
+          "override is only allowed for escalations caused by blocking visual defects (critical/high review defects); " +
+          "gate failures (protected path, secret scan, migration safety, scope, type, test, build) cannot be overridden",
+      };
+    }
+    const slotError = runningSlotError(slug, org.id);
+    if (slotError) return slotError;
+    const jobId = enqueueJob("override", { slug, iterationId: escalated.id });
+    getDb().prepare("UPDATE jobs SET status = 'running' WHERE id = ?").run(jobId);
+    launchInBackground(jobId, () => overrideEscalation(escalated.id, OPERATOR_ACTOR, reasonText));
+    return { ok: true, started: true, iterationId: escalated.id, jobId };
   } catch (e) {
     return err(e);
   }
@@ -360,8 +422,9 @@ export async function overrideEscalationAction(
 /**
  * Operator retry of the org's latest escalated iteration (fresh pipeline
  * cycle, attempt reset by the pipeline). Resolved server-side from the
- * slug like resume; the fresh run is a full model pipeline, so it
- * launches in the background and returns fast.
+ * slug like resume, with the same synchronous slot + status re-checks
+ * immediately before launch; the fresh run is a full model pipeline, so
+ * it launches in the background and returns fast.
  */
 export async function retryEscalationAction(
   slug: string,
@@ -377,6 +440,10 @@ export async function retryEscalationAction(
     if (isBudgetExhausted(slug)) {
       return { error: `token budget exhausted for org ${JSON.stringify(slug)}: retry paused, preview keeps serving` };
     }
+    const slotError = runningSlotError(slug, org.id);
+    if (slotError) return slotError;
+    const staleError = staleStatusError(slug, escalated.id, "escalated", "retry");
+    if (staleError) return staleError;
     const bg = retryEscalated(escalated.id);
     bg.catch(() => {
       // Failure bookkeeping lives on the iteration row (paused/escalated

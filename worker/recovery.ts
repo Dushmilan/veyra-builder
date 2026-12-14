@@ -31,6 +31,14 @@
  *        `interrupted` and NEVER auto-flipped. (Heuristic: once an env has
  *        an active version, inactive+dir rows are ordinary superseded
  *        versions, not interruptions.)
+ *  - (e) `customization_iterations` rows stuck in `running` are paused
+ *        (spec §7: boot reconciles to paused, never auto-reruns): the
+ *        previous Builder process died mid-iteration, so the row is
+ *        stranded holding the org's single-flight slot forever unless
+ *        paused here. The restart is appended to the row's `error`; the
+ *        operator resumes explicitly from the failed stage. Only
+ *        `running` rows are touched — terminal/escalated rows are final
+ *        operator/worker decisions and stay as they are.
  *
  * Everything is dry-runnable (`dryRun: true` reports without mutating) and
  * re-running changes nothing further (jobs already terminal, locks/dirs
@@ -96,6 +104,8 @@ export interface RecoveryResult {
   orphanedPreviews: OrphanedPreview[];
   /** Built-but-never-flipped versions on envs with no active version (report-only). */
   interrupted: InterruptedPublish[];
+  /** Iterations flipped running -> paused (ids). */
+  iterationsPaused: number[];
 }
 
 export interface RecoveryOptions {
@@ -118,7 +128,7 @@ export function recoverySummary(r: RecoveryResult): string {
   return (
     `jobsMarked=${r.jobsMarked.length} staleLocks=${r.staleLocks.length} ` +
     `partialDirs=${r.partialDirs.length} orphaned=${r.orphanedPreviews.length} ` +
-    `interrupted=${r.interrupted.length}`
+    `interrupted=${r.interrupted.length} iterationsPaused=${r.iterationsPaused.length}`
   );
 }
 
@@ -207,6 +217,34 @@ function fetchLockAgeMs(lockDir: string, now: number): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Phase (e): pause iterations stranded in `running` by the dead process
+ * (spec §7 — boot reconciles to paused; resume stays explicit). The
+ * restart note is appended to any stage error already recorded so the
+ * operator sees both why it stopped and that boot paused it. Returns
+ * the paused iteration ids.
+ */
+function pauseStrandedIterations(dryRun: boolean): number[] {
+  const db = getDb();
+  const rows = db
+    .prepare("SELECT id, error FROM customization_iterations WHERE status = 'running' ORDER BY id")
+    .all() as { id: number; error: string | null }[];
+  const paused: number[] = [];
+  const note =
+    "builder restart: iteration was running when the previous Builder process died; " +
+    "paused on boot — resume explicitly";
+  for (const row of rows) {
+    paused.push(row.id);
+    if (dryRun) continue;
+    const combined = row.error ? `${row.error}; ${note}` : note;
+    db.prepare("UPDATE customization_iterations SET status = 'paused', error = ? WHERE id = ?").run(
+      combined.slice(0, 4000),
+      row.id
+    );
+  }
+  return paused;
 }
 
 /** Phase (c): break a stale mirror fetch lock. Returns the lock dir when broken. */
@@ -331,9 +369,10 @@ export async function reconcileOnStartup(opts: RecoveryOptions = {}): Promise<Re
   const lockDir = opts.fetchLockDir ?? join(dataDir(), "mirror.fetch.lock");
   const isAlive = opts.isAlive ?? defaultIsAlive;
   const jobsMarked = reapStaleJobs(now, staleJobMs, dryRun);
+  const iterationsPaused = pauseStrandedIterations(dryRun);
   const staleLocks = breakStaleFetchLock(lockDir, now, dryRun);
   const partialDirs = sweepPartialReleases(releasesRoot, dryRun);
   const orphanedPreviews = await findOrphanedPreviews(isAlive);
   const interrupted = findInterruptedPublishes(releasesRoot);
-  return { jobsMarked, staleLocks, partialDirs, orphanedPreviews, interrupted };
+  return { jobsMarked, staleLocks, partialDirs, orphanedPreviews, interrupted, iterationsPaused };
 }

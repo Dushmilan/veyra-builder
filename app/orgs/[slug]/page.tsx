@@ -57,7 +57,11 @@ export default async function OrgDashboardPage({
   // Plain server-action forms discard return values (no useActionState):
   // these inline wrappers run the Task 4 actions for their effects. Each
   // carries its own "use server" so Next serializes it as a server
-  // reference; only plain data (slug, version id) is captured.
+  // reference; only plain data (slug, version id) is captured. The
+  // operator wrappers (resume/retry/override) additionally throw on
+  // `{ error }` so synchronous pre-check rejections reach the operator
+  // instead of being silently discarded like the fire-and-forget
+  // generate/iterate results (whose outcomes land on DB rows).
   const runGenerate = async (formData: FormData) => {
     "use server";
     await generateAction(slug, formData);
@@ -76,16 +80,23 @@ export default async function OrgDashboardPage({
   };
   const runResume = async (formData: FormData) => {
     "use server";
-    await resumeIterationAction(slug, formData);
+    const result = await resumeIterationAction(slug, formData);
+    if ("error" in result) throw new Error(String(result.error));
   };
   const runRetry = async (formData: FormData) => {
     "use server";
-    await retryEscalationAction(slug, formData);
+    const result = await retryEscalationAction(slug, formData);
+    if ("error" in result) throw new Error(String(result.error));
   };
   const runOverride = async (formData: FormData) => {
     "use server";
     const reason = formData.get("reason");
-    await overrideEscalationAction(slug, typeof reason === "string" ? reason : "", formData);
+    const result = await overrideEscalationAction(
+      slug,
+      typeof reason === "string" ? reason : "",
+      formData
+    );
+    if ("error" in result) throw new Error(String(result.error));
   };
 
   return (

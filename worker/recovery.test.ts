@@ -62,6 +62,24 @@ function okDeps(overrides: Partial<PublishDeps> = {}): PublishDeps {
   };
 }
 
+function seedIterationRow(slug: string, status: string, error: string | null = null): number {
+  const org = getDb()
+    .prepare("INSERT INTO organizations (slug, name) VALUES (?, ?) RETURNING id")
+    .get(slug, slug) as { id: number };
+  return (
+    getDb()
+      .prepare("INSERT INTO customization_iterations (organization_id, status, error) VALUES (?, ?, ?) RETURNING id")
+      .get(org.id, status, error) as { id: number }
+  ).id;
+}
+
+function iterationRow(id: number): { status: string; error: string | null } {
+  return getDb().prepare("SELECT status, error FROM customization_iterations WHERE id = ?").get(id) as {
+    status: string;
+    error: string | null;
+  };
+}
+
 function jobStatus(id: number): string {
   return (getDb().prepare("SELECT status FROM jobs WHERE id = ?").get(id) as { status: string }).status;
 }
@@ -333,5 +351,40 @@ describe("stale mirror fetch locks", () => {
     expect(fresh.staleLocks).toHaveLength(0);
     expect(existsSync(lockDir)).toBe(true);
     rmSync(lockDir, { recursive: true, force: true });
+  });
+});
+
+describe("stranded running iterations pause on boot", () => {
+  test("running iteration becomes paused with a restart note; other statuses untouched", async () => {
+    const running = seedIterationRow("rc-iter-running", "running", "agent failed: boom");
+    const completed = seedIterationRow("rc-iter-completed", "completed");
+    const escalated = seedIterationRow("rc-iter-escalated", "escalated");
+    const paused = seedIterationRow("rc-iter-paused", "paused", "capture failed: x");
+    const queued = seedIterationRow("rc-iter-queued", "queued");
+
+    const res = await reconcileOnStartup({ isAlive: async () => true });
+
+    expect(res.iterationsPaused).toContain(running);
+    expect(iterationRow(running).status).toBe("paused");
+    expect(iterationRow(running).error).toContain("agent failed: boom");
+    expect(iterationRow(running).error).toMatch(/builder restart/);
+    expect(iterationRow(completed).status).toBe("completed");
+    expect(iterationRow(escalated).status).toBe("escalated");
+    expect(iterationRow(paused).status).toBe("paused");
+    expect(iterationRow(paused).error).toBe("capture failed: x");
+    expect(iterationRow(queued).status).toBe("queued");
+
+    // Idempotent: nothing left running to pause on a second boot.
+    const second = await reconcileOnStartup({ isAlive: async () => true });
+    expect(second.iterationsPaused).not.toContain(running);
+  });
+
+  test("dry-run reports stranded iterations without mutating them", async () => {
+    const running = seedIterationRow("rc-iter-dry", "running");
+
+    const dry = await reconcileOnStartup({ dryRun: true, isAlive: async () => true });
+
+    expect(dry.iterationsPaused).toContain(running);
+    expect(iterationRow(running).status).toBe("running");
   });
 });

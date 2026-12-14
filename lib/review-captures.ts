@@ -84,6 +84,26 @@ export function capturesForVersion(versionId: number, opts: CapturesForVersionOp
 }
 
 /**
+ * Re-label one promoted version's candidate captures as `reference` rows
+ * (the pipeline's promote step, Task 10). Optionally narrows to one
+ * capture attempt. Returns the number of rows re-labeled; already-
+ * reference rows are untouched, so a second call is a no-op.
+ */
+export function markCapturesReference(versionId: number, attempt?: number): number {
+  if (!Number.isInteger(versionId) || versionId <= 0) {
+    throw new Error(`markCapturesReference: versionId must be a positive integer, got ${JSON.stringify(versionId)}`);
+  }
+  runMigrations();
+  const res = getDb()
+    .prepare(
+      `UPDATE review_captures SET kind = 'reference'
+       WHERE version_id = ? AND kind = 'candidate' AND (? IS NULL OR attempt = ?)`
+    )
+    .run(versionId, attempt ?? null, attempt ?? null);
+  return res.changes;
+}
+
+/**
  * Reference captures for an org slug: the `kind='reference'` rows of
  * the newest preview version of that org which carries any reference
  * rows (the last promoted version, once Task 10 re-labels on promote).

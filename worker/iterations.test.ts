@@ -112,8 +112,9 @@ function greenDeps(overrides: Partial<IterationDeps> = {}): IterationDeps {
       webPort: 5901,
     })) as IterationDeps["publishVersion"],
     captureScreenshot: async (_feedbackId: number) => join(tmpdir(), "shot.png"),
-    diffStat: (_slug: string, _sha: string) =>
-      "10\t2\tfrontend/app/pricing/page.tsx\n3\t0\tbackend/handlers/pricing.go\n",
+    // Frontend-only: the pipeline scope gate (Task 10) rejects paths
+    // outside the planner contract's frontend-only allowedPaths.
+    diffStat: (_slug: string, _sha: string) => "10\t2\tfrontend/app/pricing/page.tsx\n",
     ...overrides,
   };
 }
@@ -297,10 +298,7 @@ describe("iteration happy path", () => {
     const changes = getDb()
       .prepare("SELECT path, additions, deletions FROM iteration_changes WHERE iteration_id = ? ORDER BY path")
       .all(it) as { path: string; additions: number; deletions: number }[];
-    expect(changes).toEqual([
-      { path: "backend/handlers/pricing.go", additions: 3, deletions: 0 },
-      { path: "frontend/app/pricing/page.tsx", additions: 10, deletions: 2 },
-    ]);
+    expect(changes).toEqual([{ path: "frontend/app/pricing/page.tsx", additions: 10, deletions: 2 }]);
 
     // Items completed, publish called for the new version, queue drained.
     for (const fid of feedbackIds) {
@@ -375,7 +373,9 @@ describe("iteration failure paths", () => {
       })
     );
     const done = await waitForIteration(it);
-    expect(done.status).toBe("failed");
+    // Task 10: a gate failure now consumes corrections and escalates
+    // (was: immediate `failed`) — items still settle needs-clarification.
+    expect(done.status).toBe("escalated");
     expect(done.error).toMatch(/validat/i);
     expect(published).toBe(0);
     // Route still serves the seed version: the stubbed publish never ran.
@@ -393,7 +393,7 @@ describe("iteration failure paths", () => {
     }
   });
 
-  test("publish failure marks items needs-clarification and keeps the old version live", async () => {
+  test("stage/publish failure pauses the iteration (infra) and keeps the old version live", async () => {
     const { versionId, feedbackIds } = await seedOrgWithFeedback("pubfail-org", ["ship it"]);
     const it = await startIteration(
       "pubfail-org",
@@ -405,7 +405,9 @@ describe("iteration failure paths", () => {
       })
     );
     const done = await waitForIteration(it);
-    expect(done.status).toBe("failed");
+    // Task 10: stage infrastructure failures pause the iteration for
+    // explicit resume (was: `failed` + needs-clarification).
+    expect(done.status).toBe("paused");
     expect(done.error).toMatch(/readyz/);
     const { route } = await import("./proxy");
     // Real publish flipped the route to the seed version; the failed
@@ -414,10 +416,10 @@ describe("iteration failure paths", () => {
     const row = getDb().prepare("SELECT status FROM feedback_items WHERE id = ?").get(feedbackIds[0]) as {
       status: string;
     };
-    expect(row.status).toBe("needs-clarification");
+    expect(row.status).toBe("implementing"); // paused: resume continues it
   });
 
-  test("agent crash fails the iteration with reason, items stay reachable", async () => {
+  test("agent crash pauses the iteration with reason, items stay reachable for resume", async () => {
     const { feedbackIds } = await seedOrgWithFeedback("crash-org", ["boom"]);
     const it = await startIteration(
       "crash-org",
@@ -429,15 +431,15 @@ describe("iteration failure paths", () => {
       })
     );
     const done = await waitForIteration(it);
-    expect(done.status).toBe("failed");
+    // Task 10: an agent crash is an infra failure ⇒ paused (was: `failed`
+    // + needs-clarification). The error is recorded on the iteration and
+    // the item stays `implementing` so resume can continue it.
+    expect(done.status).toBe("paused");
+    expect(done.error).toMatch(/opencode/);
     const row = getDb().prepare("SELECT status FROM feedback_items WHERE id = ?").get(feedbackIds[0]) as {
       status: string;
     };
-    expect(row.status).toBe("needs-clarification");
-    const note = getDb()
-      .prepare("SELECT note FROM iteration_feedback WHERE iteration_id = ? AND feedback_id = ?")
-      .get(it, feedbackIds[0]) as { note: string | null };
-    expect(note?.note ?? "").toMatch(/opencode/);
+    expect(row.status).toBe("implementing");
   });
 });
 

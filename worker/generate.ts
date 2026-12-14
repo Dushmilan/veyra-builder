@@ -1,22 +1,22 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { getDb, runMigrations, enqueueJob } from "../lib/db";
+import { dataDir } from "../lib/git";
+import type { TaskContract } from "../lib/contracts";
 import { getOrganization } from "../lib/orgs";
+import { runPipeline, type PipelineDeps } from "./pipeline";
 import { appUrlFor, provisionOrg as defaultProvisionOrg } from "../lib/provision";
 import {
   assertAgentCredential as defaultAssertAgentCredential,
-  runAgent as defaultRunAgent,
   type AgentResult,
   type RunAgentArgs,
 } from "./agent";
 import {
-  recordVersion as defaultRecordVersion,
   validateCommit as defaultValidateCommit,
   type RecordVersionInput,
   type ValidationResult,
 } from "./validate";
-import {
-  publishVersion as defaultPublishVersion,
-  type PublishResult,
-} from "./publish";
+import type { PublishResult } from "./publish";
 import {
   seedPreviewDb as defaultSeedPreviewDb,
   type SeedResult,
@@ -30,18 +30,27 @@ import {
 
 /**
  * Task 2 initial-generation pipeline: org business profile → first
- * published preview version (v1).
+ * published preview version (v1), delegating to the shared multi-agent
+ * pipeline (worker/pipeline.ts, Task 10) after creating a
+ * `customization_iterations` row — first builds get the same
+ * plan/review/corrections/resume/escalation as feedback iterations.
  *
  * Order: resolve org → budget gate (BEFORE the agent turn) →
- * provisionOrg (idempotent) → first-build prompt → reserve estimate →
- * runAgent → validateCommit (failure records a validation_runs row, no
- * version row, no publish) → recordVersion (inactive) → seedPreviewDb →
- * publishVersion (flips active). Every run is wrapped in a `generate`
- * jobs-table row so getGenerationStatus can report progress; any failure
- * marks the job failed with the log excerpt and rethrows.
+ * provisionOrg (idempotent) → reserve estimate → create the iteration
+ * row (running) → runPipeline(kind="generate", no feedback, profile).
+ * The preview DB seed runs as the pipeline's prepareCandidate hook
+ * (after gates pass, before staging — preserving the old "no seed on
+ * validation failure" invariant). Validation failures record one
+ * validation_runs row here (the pipeline's validateCommit runs with
+ * recordRun:false, as before). Every run is wrapped in a `generate`
+ * jobs-table row so getGenerationStatus can report progress; any
+ * failure (including pipeline pause/escalation) marks the job failed
+ * with the log excerpt and rethrows.
  *
  * All external effects go through GenerateDeps with real defaults —
- * mirrors the IterationDeps pattern in worker/iterations.ts.
+ * mirrors the IterationDeps pattern in worker/iterations.ts. Legacy
+ * single-turn fakes (runAgent/publishVersion) keep working through the
+ * compat mapping in buildPipelineDeps; `deps.pipeline` wins per-field.
  */
 
 export interface GenerateDeps {
@@ -69,6 +78,8 @@ export interface GenerateDeps {
   appUrlFor?: (slug: string) => string;
   /** Credential preflight (default: real assertAgentCredential — fails the job before any spend). */
   assertAgentCredential?: () => string;
+  /** Shared-pipeline stage fakes (Task 10); explicit fields win over legacy fields. */
+  pipeline?: PipelineDeps;
 }
 
 export interface GenerateResult {
@@ -150,10 +161,116 @@ function summarizeValidation(result: ValidationResult): string {
   return bad.length > 0 ? `failing checks: ${bad.join(", ")}` : "validation failed";
 }
 
+const LEGACY_PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+function syntheticLegacyContract(slug: string, profile: BusinessProfile): TaskContract {
+  return {
+    objective: `Initial build for ${profile.businessName} (${profile.businessType}) for organization ${slug}`,
+    requirements: [`Scaffold the customized preview for ${profile.businessName}`],
+    affectedPages: [],
+    reuseComponents: [],
+    allowedPaths: ["frontend/**"],
+    protectedPaths: [],
+    exclusions: [],
+    acceptanceCriteria: [],
+    testRequirements: [],
+  };
+}
+
 /**
- * Generate the org's initial preview version: provision → agent →
- * validate → record → seed → publish. Throws when the org is unknown or
- * its token budget is exhausted (before any agent spend).
+ * Map GenerateDeps onto PipelineDeps (see worker/iterations.ts for the
+ * same compat rationale): explicit `deps.pipeline` wins per-field;
+ * legacy single-turn `runAgent` is the implement turn only (plan/review
+ * answered synthetically without calling it), legacy `publishVersion`
+ * becomes stageCandidate with a no-op promote, and legacy callers get
+ * inert capture/review fakes plumbed through. The preview seed runs as
+ * prepareCandidate so a gate failure still never seeds.
+ */
+function buildPipelineDeps(deps: GenerateDeps, slug: string, profile: BusinessProfile): PipelineDeps {
+  const out: PipelineDeps = { ...(deps.pipeline ?? {}) };
+  out.validateCommit ??= deps.validateCommit ?? ((sha: string) => defaultValidateCommit(sha, { recordRun: false }));
+  out.recordVersion ??= deps.recordVersion;
+  out.prepareCandidate ??= async () => {
+    const seed = deps.seedPreviewDb ?? defaultSeedPreviewDb;
+    await seed(slug, profile);
+  };
+
+  const legacyAgent = deps.runAgent;
+  if (!out.runAgent && legacyAgent) {
+    out.runAgent = async (args) => {
+      if (args.role === "plan") {
+        return {
+          commitSha: "0".repeat(40),
+          sessionId: "ses_legacy_plan",
+          usage: { input: 0, output: 0, total: 0 },
+          finalText: JSON.stringify(syntheticLegacyContract(slug, profile)),
+          role: "plan",
+        };
+      }
+      if (args.role === "review") {
+        return {
+          commitSha: "0".repeat(40),
+          sessionId: "ses_legacy_review",
+          usage: { input: 0, output: 0, total: 0 },
+          finalText: JSON.stringify({ verdict: "pass", defects: [] }),
+          role: "review",
+        };
+      }
+      const result = await legacyAgent({
+        ...args,
+        timeoutMs: args.timeoutMs ?? deps.timeoutMs ?? 30 * 60_000,
+      });
+      return { ...result, finalText: result.finalText ?? "", role: result.role ?? "implement" };
+    };
+    out.captureReviewSet ??= async (opts) => {
+      const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, "legacy-candidate.png");
+      writeFileSync(path, LEGACY_PNG_BYTES);
+      return [path];
+    };
+    out.runReview ??= async () => ({ verdict: "pass", defects: [] });
+    // Legacy fakes carry no diff plumbing; scope sees no paths (the
+    // validateCommit fake/real gates still run in full).
+    out.changedPaths ??= () => [];
+  }
+
+  if (!out.stageCandidate && deps.publishVersion) {
+    const publish = deps.publishVersion;
+    out.stageCandidate = async (versionId) => {
+      const result = await publish(versionId);
+      return { versionId, reviewToken: "legacy-publish-token", apiPort: result.apiPort, webPort: result.webPort };
+    };
+    out.promoteCandidate ??= async () => {};
+  }
+  return out;
+}
+
+function createGenerateIteration(organizationId: number): number {
+  runMigrations();
+  try {
+    const row = getDb()
+      .prepare("INSERT INTO customization_iterations (organization_id, status) VALUES (?, 'running') RETURNING id")
+      .get(organizationId) as { id: number };
+    return row.id;
+  } catch (err) {
+    if ((err as { code?: string })?.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      throw new Error("generation already running for this organization (single-flight): wait for it to settle, then retry");
+    }
+    throw err;
+  }
+}
+
+/**
+ * Generate the org's initial preview version: provision → create the
+ * iteration row → shared pipeline (plan → implement → gates → stage →
+ * capture → review → promote). Throws when the org is unknown or its
+ * token budget is exhausted (before any agent spend), and when the
+ * pipeline settles paused/escalated (surfaced as a failed generation
+ * job; the iteration row carries the resumable/escalated state).
  */
 export async function generateInitialVersion(
   slug: string,
@@ -165,7 +282,6 @@ export async function generateInitialVersion(
     throw new Error(`unknown org ${JSON.stringify(slug)}: create the organization first`);
   }
   const sessionId = org.session.id;
-  const tokenBudget = org.session.token_budget;
   const profile: BusinessProfile = {
     businessName: org.project.profile.businessName,
     businessType: org.project.profile.businessType,
@@ -193,40 +309,65 @@ export async function generateInitialVersion(
     const reserve = deps.reserveTokens ?? defaultReserveTokens;
     reserve(sessionId, estimate(prompt));
 
-    const agent = deps.runAgent ?? defaultRunAgent;
-    const result = await agent({
+    const iterationId = createGenerateIteration(org.id);
+    await runPipeline({
+      iterationId,
       slug,
-      prompt,
-      budget: tokenBudget,
-      timeoutMs: deps.timeoutMs ?? 30 * 60_000,
+      kind: "generate",
+      feedbackIds: [],
+      profile,
+      deps: buildPipelineDeps(deps, slug, profile),
     });
 
-    const validate = deps.validateCommit ?? ((sha: string) => defaultValidateCommit(sha, { recordRun: false }));
-    const validation = validate(result.commitSha);
-    if (!validation.ok) {
-      persistValidationFailure(result.commitSha, validation);
-      throw new Error(
-        `validation failed for ${result.commitSha} (${summarizeValidation(validation)}): ${validation.buildLog.slice(0, VALIDATION_LOG_EXCERPT)}`
-      );
+    const row = getDb()
+      .prepare("SELECT status, version_id, phase, error, attempt FROM customization_iterations WHERE id = ?")
+      .get(iterationId) as
+      | { status: string; version_id: number | null; phase: string | null; error: string | null; attempt: number }
+      | undefined;
+    if (!row) throw new Error(`generation iteration ${iterationId} disappeared`);
+    if (row.status === "completed" && row.version_id !== null) {
+      const version = getDb().prepare("SELECT commit_sha FROM preview_versions WHERE id = ?").get(row.version_id) as
+        | { commit_sha: string }
+        | undefined;
+      if (!version) throw new Error(`generation promoted version ${row.version_id} is missing`);
+      const urlFor = deps.appUrlFor ?? appUrlFor;
+      markJobDone(jobId);
+      return { versionId: row.version_id, commitSha: version.commit_sha, previewUrl: urlFor(slug) };
     }
-
-    const record = deps.recordVersion ?? defaultRecordVersion;
-    const versionId = record({
-      slug,
-      commitSha: result.commitSha,
-      result: validation,
-      artifactDigest: null,
-    });
-
-    const seed = deps.seedPreviewDb ?? defaultSeedPreviewDb;
-    await seed(slug, profile);
-
-    const publish = deps.publishVersion ?? defaultPublishVersion;
-    await publish(versionId);
-
-    const urlFor = deps.appUrlFor ?? appUrlFor;
-    markJobDone(jobId);
-    return { versionId, commitSha: result.commitSha, previewUrl: urlFor(slug) };
+    if (row.status === "escalated") {
+      // Gate-caused escalations keep the old behavior: exactly one
+      // validation_runs row for the final attempt's commit.
+      const gatesRow = getDb()
+        .prepare(
+          "SELECT artifact_json FROM iteration_stages WHERE iteration_id = ? AND stage = 'gates' AND attempt = ? ORDER BY id DESC LIMIT 1"
+        )
+        .get(iterationId, row.attempt) as { artifact_json: string | null } | undefined;
+      let gates: Record<string, any> | null = null;
+      try {
+        gates = gatesRow?.artifact_json ? (JSON.parse(gatesRow.artifact_json) as Record<string, any>) : null;
+      } catch {
+        gates = null;
+      }
+      if (gates && gates.ok === false && typeof gates.commitSha === "string") {
+        const checks = Array.isArray(gates.validation?.checks) ? gates.validation.checks : [];
+        persistValidationFailure(gates.commitSha, {
+          ok: false,
+          checks: checks.map((c: any) => ({ name: String(c?.name ?? "check"), ok: c?.ok === true, output: String(c?.output ?? "") })),
+          buildLog:
+            typeof gates.validation?.buildLog === "string"
+              ? gates.validation.buildLog
+              : (Array.isArray(gates.failures) ? gates.failures.join("\n") : row.error ?? ""),
+        });
+        throw new Error(
+          `validation failed for ${gates.commitSha} (${summarizeValidation({ ok: false, checks: checks as ValidationResult["checks"], buildLog: "" })}): generation escalated after gate failures: ${row.error ?? ""}`
+        );
+      }
+      throw new Error(`generation escalated after blocking review defects: ${row.error ?? ""}`);
+    }
+    if (row.status === "paused") {
+      throw new Error(`generation paused at stage ${row.phase}: ${row.error ?? ""}`);
+    }
+    throw new Error(`generation ended in status ${row.status}: ${row.error ?? ""}`);
   } catch (err) {
     failJob(jobId, err);
     throw err;

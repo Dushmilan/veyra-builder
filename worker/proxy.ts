@@ -132,6 +132,48 @@ export function resetRouteCacheForTests(): void {
 }
 
 /**
+ * Resolve a staged candidate for `(host, token)`: only a
+ * `state='candidate'` row whose `review_token` equals the token EXACTLY
+ * and whose environment host matches. Always a fresh DB query — the token
+ * path never reads or writes the TTL cache, so a just-staged candidate is
+ * visible immediately and a discarded/promoted one vanishes immediately.
+ */
+function routeCandidateFromDb(host: string, candidateToken: string): RouteTarget | null {
+  runMigrations();
+  const row = getDb()
+    .prepare(
+      `SELECT v.id AS id, v.api_port AS apiPort, v.web_port AS webPort, o.slug AS slug
+       FROM preview_versions v
+       JOIN preview_environments e ON e.id = v.environment_id AND e.kind = 'preview' AND e.host = ?
+       JOIN organizations o ON o.id = e.organization_id
+       WHERE v.state = 'candidate' AND v.review_token = ?`
+    )
+    .get(host, candidateToken) as
+    | { id: number; slug: string; apiPort: number | null; webPort: number | null }
+    | undefined;
+  if (!row || row.apiPort == null || row.webPort == null) return null;
+  return { host, orgSlug: row.slug, version: row.id, apiPort: row.apiPort, webPort: row.webPort };
+}
+
+/**
+ * Resolve one request: with a candidate token, an exact
+ * `(host, state='candidate', review_token)` match routes to that
+ * candidate; any mismatch (wrong token, another org's token, discarded or
+ * promoted version) — or no token — falls back to the normal active
+ * `route(host)`. A cross-org token therefore never reaches the other
+ * org's ports. `route()` already prefers the in-memory live route over
+ * the DB fallback, so publish flips stay immediate on the normal path.
+ */
+export function routeForRequest(hostHeader: string, candidateToken?: string): RouteTarget | null {
+  const host = normalizeHost(hostHeader);
+  if (candidateToken) {
+    const candidate = routeCandidateFromDb(host, candidateToken);
+    if (candidate) return candidate;
+  }
+  return route(hostHeader);
+}
+
+/**
  * SSRF guard: the upstream port must belong to the target org — either the
  * org's allocated preview ports or a port persisted on one of its preview
  * versions. A tampered DB row pointing at an arbitrary port (e.g. internal
@@ -294,7 +336,10 @@ function hopByHopHeaders(): Set<string> {
 
 /** Headers a client must never control on the upstream request. */
 function untrustedForwardHeaders(): Set<string> {
-  return new Set(["x-forwarded-host", "x-forwarded-proto", "x-forwarded-for", "forwarded"]);
+  // `x-veyra-candidate` authenticates only the proxy's routing decision
+  // (routeForRequest); it is stripped before forwarding so the preview
+  // app never sees — and can never spoof — the review token.
+  return new Set(["x-forwarded-host", "x-forwarded-proto", "x-forwarded-for", "forwarded", "x-veyra-candidate"]);
 }
 
 /**
@@ -340,17 +385,24 @@ export interface ProxyResolution {
  * Pure routing decision for one `(Host, method, path)` triple: intercept
  * feedback, otherwise resolve the upstream URL (`/api/*` → api port).
  * Returns `target: null` when no live route exists (caller answers 502/404).
+ *
+ * `candidateToken` (the `x-veyra-candidate` header value, when present)
+ * is passed to `routeForRequest` ONLY: feedback interception always
+ * resolves the ACTIVE version via `route()` — the token is never trusted
+ * for feedback org/version stamping (recordFeedback likewise resolves
+ * through route()).
  */
 export function resolveProxy(
   hostHeader: string,
   method: string,
-  path: string
+  path: string,
+  candidateToken?: string
 ): ProxyResolution {
   const upstreamHeaders = proxyHeadersFor(hostHeader);
   if (isFeedbackRequest(path, method)) {
     return { upstreamHeaders, intercepted: "feedback", target: route(hostHeader) };
   }
-  const target = route(hostHeader);
+  const target = routeForRequest(hostHeader, candidateToken);
   if (!target) return { upstreamHeaders, intercepted: null, target: null };
   const { port } = targetForRoute(target, path);
   const clean = path.startsWith("/") ? path : `/${path}`;

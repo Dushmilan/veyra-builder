@@ -10,8 +10,11 @@ import {
   buildEnvExtra,
   buildHomeDir,
   buildRelease,
+  discardCandidate,
   previewEnvFor,
+  promoteCandidate,
   publishVersion,
+  stageCandidate,
   stageWebRelease,
   __resetPublishForTests,
   type PublishDeps,
@@ -25,6 +28,7 @@ import {
   resetRoutesForTests,
   resolveProxy,
   route,
+  routeForRequest,
   targetForRoute,
 } from "./proxy";
 import { worktreePathFor } from "../lib/git";
@@ -227,6 +231,179 @@ describe("atomic publish", () => {
       .get(v1) as { api_port: number; web_port: number };
     expect(row.api_port).toBe(4511);
     expect(row.web_port).toBe(4521);
+  });
+});
+
+describe("candidate staging (stage/promote split)", () => {
+  function versionRow(id: number) {
+    return getDb()
+      .prepare("SELECT state, review_token, is_active, api_port, web_port FROM preview_versions WHERE id = ?")
+      .get(id) as {
+      state: string;
+      review_token: string | null;
+      is_active: number;
+      api_port: number | null;
+      web_port: number | null;
+    };
+  }
+
+  test("staging never flips active; token routes only to the candidate", async () => {
+    const oldId = seedVersion("acme", SHA_A);
+    await publishVersion(oldId, okDeps({ findPorts: async () => ({ apiPort: 4601, webPort: 4602 }) }));
+    const newId = seedVersion("acme", SHA_B);
+    const staged = await stageCandidate(
+      newId,
+      okDeps({ findPorts: async () => ({ apiPort: 4611, webPort: 4612 }) })
+    );
+    expect(staged.versionId).toBe(newId);
+    expect(staged.reviewToken).toMatch(/^[0-9a-f]{32}$/);
+    expect(staged.apiPort).toBe(4611);
+    expect(staged.webPort).toBe(4612);
+    // The customer host without the token still serves the reviewed active.
+    expect(route("org-acme.localhost")?.version).toBe(oldId);
+    const candidate = routeForRequest("org-acme.localhost", staged.reviewToken);
+    expect(candidate?.version).toBe(newId);
+    expect(candidate?.apiPort).toBe(4611);
+    expect(candidate?.webPort).toBe(4612);
+    const row = versionRow(newId);
+    expect(row.state).toBe("candidate");
+    expect(row.review_token).toBe(staged.reviewToken);
+    expect(row.is_active).toBe(0);
+    expect(row.api_port).toBe(4611);
+    expect(row.web_port).toBe(4612);
+  });
+
+  test("wrong and cross-org tokens fall back to the host's active version", async () => {
+    const oldId = seedVersion("acme", SHA_A);
+    await publishVersion(oldId, okDeps({ findPorts: async () => ({ apiPort: 4621, webPort: 4622 }) }));
+    // Org B stages its own candidate; its token must never route org A's host
+    // (controller ruling: mismatch ⇒ host's active version, never B's ports).
+    const otherId = seedVersion("globex", SHA_A);
+    const otherStaged = await stageCandidate(
+      otherId,
+      okDeps({ findPorts: async () => ({ apiPort: 4631, webPort: 4632 }) })
+    );
+    expect(routeForRequest("org-acme.localhost", "deadbeef")?.version).toBe(oldId);
+    const cross = routeForRequest("org-acme.localhost", otherStaged.reviewToken);
+    expect(cross?.version).toBe(oldId);
+    expect(cross?.apiPort).toBe(4621);
+    expect(cross?.webPort).toBe(4622);
+    // Absent token ⇒ normal route.
+    expect(routeForRequest("org-acme.localhost")?.version).toBe(oldId);
+    expect(routeForRequest("org-acme.localhost", undefined)?.version).toBe(oldId);
+    // Org B's own host with its token DOES reach its candidate.
+    expect(routeForRequest("org-globex.localhost", otherStaged.reviewToken)?.version).toBe(otherId);
+  });
+
+  test("promote flips active, clears token, stops previous procs", async () => {
+    const oldId = seedVersion("acme", SHA_A);
+    let oldStops = 0;
+    await publishVersion(
+      oldId,
+      okDeps({
+        findPorts: async () => ({ apiPort: 4641, webPort: 4642 }),
+        spawnPreview: async () => ({
+          stop: async () => {
+            oldStops += 1;
+          },
+        }),
+      })
+    );
+    const newId = seedVersion("acme", SHA_B);
+    const staged = await stageCandidate(
+      newId,
+      okDeps({ findPorts: async () => ({ apiPort: 4651, webPort: 4652 }) })
+    );
+    await promoteCandidate(newId);
+    expect(route("org-acme.localhost")?.version).toBe(newId);
+    const row = versionRow(newId);
+    expect(row.state).toBe("active");
+    expect(row.is_active).toBe(1);
+    expect(row.review_token).toBeNull();
+    const prev = versionRow(oldId);
+    expect(prev.is_active).toBe(0);
+    expect(prev.state).toBe("superseded");
+    expect(oldStops).toBe(2);
+    // The cleared token no longer special-routes; it falls back to active.
+    expect(routeForRequest("org-acme.localhost", staged.reviewToken)?.version).toBe(newId);
+  });
+
+  test("failed promote keeps previous active", async () => {
+    const oldId = seedVersion("acme", SHA_A);
+    await publishVersion(oldId, okDeps({ findPorts: async () => ({ apiPort: 4661, webPort: 4662 }) }));
+    const brokenId = seedVersion("acme", SHA_B);
+    await stageCandidate(
+      brokenId,
+      okDeps({ findPorts: async () => ({ apiPort: 4671, webPort: 4672 }) })
+    );
+    // Tamper: the staged candidate loses its bound ports → promote refuses.
+    getDb().prepare("UPDATE preview_versions SET api_port = NULL WHERE id = ?").run(brokenId);
+    await expect(promoteCandidate(brokenId)).rejects.toThrow(/candidate/i);
+    expect(route("org-acme.localhost")?.version).toBe(oldId);
+    // A never-staged version cannot promote either.
+    const freshId = seedVersion("acme", SHA_A);
+    await expect(promoteCandidate(freshId)).rejects.toThrow(/candidate/i);
+    expect(route("org-acme.localhost")?.version).toBe(oldId);
+  });
+
+  test("discard stops candidate procs, clears token, keeps active", async () => {
+    const oldId = seedVersion("acme", SHA_A);
+    await publishVersion(oldId, okDeps({ findPorts: async () => ({ apiPort: 4681, webPort: 4682 }) }));
+    const newId = seedVersion("acme", SHA_B);
+    let candidateStops = 0;
+    const staged = await stageCandidate(
+      newId,
+      okDeps({
+        findPorts: async () => ({ apiPort: 4691, webPort: 4692 }),
+        spawnPreview: async () => ({
+          stop: async () => {
+            candidateStops += 1;
+          },
+        }),
+      })
+    );
+    await discardCandidate(newId);
+    expect(candidateStops).toBe(2);
+    const row = versionRow(newId);
+    expect(row.state).toBe("discarded");
+    expect(row.review_token).toBeNull();
+    expect(row.is_active).toBe(0);
+    expect(route("org-acme.localhost")?.version).toBe(oldId);
+    expect(routeForRequest("org-acme.localhost", staged.reviewToken)?.version).toBe(oldId);
+    await expect(promoteCandidate(newId)).rejects.toThrow(/candidate/i);
+    expect(route("org-acme.localhost")?.version).toBe(oldId);
+  });
+
+  test("candidate token never influences feedback stamping", async () => {
+    const oldId = seedVersion("acme", SHA_A);
+    await publishVersion(oldId, okDeps({ findPorts: async () => ({ apiPort: 4701, webPort: 4702 }) }));
+    const newId = seedVersion("acme", SHA_B);
+    const staged = await stageCandidate(
+      newId,
+      okDeps({ findPorts: async () => ({ apiPort: 4711, webPort: 4712 }) })
+    );
+    // Feedback interception resolves the ACTIVE version even with a token.
+    const resolution = resolveProxy(
+      "org-acme.localhost:4000",
+      "POST",
+      "/__veyra/feedback",
+      staged.reviewToken
+    );
+    expect(resolution.intercepted).toBe("feedback");
+    expect(resolution.target?.version).toBe(oldId);
+    const id = recordFeedback({
+      host: "org-acme.localhost:4000",
+      page: "/",
+      message: "stamped against active",
+    });
+    const row = getDb()
+      .prepare("SELECT preview_version_id FROM feedback_items WHERE id = ?")
+      .get(id) as { preview_version_id: number };
+    expect(row.preview_version_id).toBe(oldId);
+    // Non-feedback with the token resolves to the candidate's ports.
+    const page = resolveProxy("org-acme.localhost:4000", "GET", "/pricing", staged.reviewToken);
+    expect(page.target?.version).toBe(newId);
+    expect(page.upstreamUrl).toBe(`http://127.0.0.1:${staged.webPort}/pricing`);
   });
 });
 

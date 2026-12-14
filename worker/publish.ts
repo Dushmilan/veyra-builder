@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -432,9 +433,16 @@ function flipActiveVersion(ctx: VersionContext, ports: VersionPorts): { previous
     .prepare("SELECT id FROM preview_versions WHERE environment_id = ? AND is_active = 1")
     .get(ctx.envId) as { id: number } | undefined;
   const tx = db.transaction(() => {
-    db.prepare("UPDATE preview_versions SET is_active = 0 WHERE environment_id = ?").run(ctx.envId);
+    // Only the live active row is demoted — candidate rows of other
+    // versions keep their state. The promoted row becomes the single
+    // 'active' and its review token is cleared in the same transaction.
+    db.prepare(
+      "UPDATE preview_versions SET is_active = 0, state = 'superseded' WHERE environment_id = ? AND is_active = 1 AND id <> ?"
+    ).run(ctx.envId, ctx.versionId);
     const res = db
-      .prepare("UPDATE preview_versions SET is_active = 1, api_port = ?, web_port = ? WHERE id = ?")
+      .prepare(
+        "UPDATE preview_versions SET is_active = 1, state = 'active', review_token = NULL, api_port = ?, web_port = ? WHERE id = ?"
+      )
       .run(ports.apiPort, ports.webPort, ctx.versionId);
     if (res.changes !== 1) throw new Error(`cannot activate preview version ${ctx.versionId}`);
   });
@@ -476,6 +484,53 @@ export function assertNoPendingDestructiveOverride(versionId: number, allowed: b
   }
 }
 
+export interface StageCandidateResult {
+  versionId: number;
+  reviewToken: string;
+  webPort: number;
+  apiPort: number;
+}
+
+interface StagedLockResult {
+  releaseDir: string;
+  apiPort: number;
+  webPort: number;
+  reviewToken: string;
+}
+
+/**
+ * Validation + destructive-override gates shared by publishVersion and
+ * stageCandidate (`assertVersionValidated` closes the Phase 4.2 deferred
+ * item; the override check is the Phase 4.2 fix). Checked before taking
+ * the env lock so a refusal costs nothing and cannot wedge concurrent
+ * publishes.
+ */
+function assertPublishable(versionId: number, deps: PublishDeps): void {
+  assertVersionValidated(versionId);
+  assertNoPendingDestructiveOverride(versionId, deps.allowDestructiveOverride === true);
+}
+
+/** Run `fn` under the per-environment publish lock (see publishLocks). */
+async function withEnvPublishLock<T>(envId: number, fn: () => Promise<T>): Promise<T> {
+  const prior = publishLocks.get(envId) ?? Promise.resolve();
+  let releaseLock!: () => void;
+  const current = new Promise<void>((resolve) => {
+    releaseLock = resolve;
+  });
+  // The tail resolves only after this publish releases the lock, so the
+  // next waiter chains behind us. Tails never reject (release is
+  // unconditional in `finally`), so waiters cannot inherit a failure.
+  const tail = prior.then(() => current);
+  publishLocks.set(envId, tail);
+  try {
+    await prior;
+    return await fn();
+  } finally {
+    releaseLock();
+    if (publishLocks.get(envId) === tail) publishLocks.delete(envId);
+  }
+}
+
 /**
  * Atomically publish one validated version: build → start on next free
  * ports → readyz → flip route → stop old procs. Failed builds, failed
@@ -496,34 +551,15 @@ export async function publishVersion(
 ): Promise<PublishResult> {
   runMigrations();
   const ctx = getVersionContext(versionId);
-  // Validation gate (closes the Phase 4.2 deferred item): refuse versions
-  // whose RECORDED validation result is not ok. Checked before taking the
-  // env lock so a refusal costs nothing and cannot wedge concurrent
-  // publishes. Legacy rows without a recorded result fail open with a
-  // logged warning (see assertVersionValidated).
-  assertVersionValidated(versionId);
-  // Destructive-override enforcement (Phase 4.2 fix): a version whose
-  // validation passed via an explicit migration override never auto-
-  // publishes. Checked before taking the env lock so a refusal costs
-  // nothing and cannot wedge concurrent publishes.
-  assertNoPendingDestructiveOverride(versionId, deps.allowDestructiveOverride === true);
-  const prior = publishLocks.get(ctx.envId) ?? Promise.resolve();
-  let releaseLock!: () => void;
-  const current = new Promise<void>((resolve) => {
-    releaseLock = resolve;
+  assertPublishable(versionId, deps);
+  // Legacy path: stage + promote under ONE lock acquisition, so observable
+  // behavior (serialization, teardown, flip ordering) is identical to the
+  // pre-split publish.
+  return withEnvPublishLock(ctx.envId, async () => {
+    const staged = await stageLocked(ctx, versionId, deps);
+    await promoteLocked(ctx, versionId);
+    return { releaseDir: staged.releaseDir, apiPort: staged.apiPort, webPort: staged.webPort };
   });
-  // The tail resolves only after this publish releases the lock, so the
-  // next waiter chains behind us. Tails never reject (release is
-  // unconditional in `finally`), so waiters cannot inherit a failure.
-  const tail = prior.then(() => current);
-  publishLocks.set(ctx.envId, tail);
-  try {
-    await prior;
-    return await runPublish(ctx, versionId, deps);
-  } finally {
-    releaseLock();
-    if (publishLocks.get(ctx.envId) === tail) publishLocks.delete(ctx.envId);
-  }
 }
 
 /** Real-git worktree state for the I-1 assertion (fail-closed on error). */
@@ -579,11 +615,17 @@ function assertLiveWorktree(
   }
 }
 
-/** Publish body: runs under the caller's per-environment lock. */
-async function runPublish(  ctx: VersionContext,
+/**
+ * Stage body: runs under the caller's per-environment lock. Everything the
+ * old publish did up to (but not including) the flip: I-1 checks, build,
+ * spawn, readyz, pre-flip re-assert — then persist the candidate marker
+ * (state + token + bound ports) with NO flip and NO live-route change.
+ */
+async function stageLocked(
+  ctx: VersionContext,
   versionId: number,
   deps: PublishDeps
-): Promise<PublishResult> {
+): Promise<StagedLockResult> {
   const worktree = (deps.worktreeFor ?? worktreePathFor)(ctx.slug);
   // I-1: refuse before allocating ports or building anything when the
   // live tree is not exactly the recorded commit (HEAD + clean).
@@ -628,6 +670,62 @@ async function runPublish(  ctx: VersionContext,
     throw err;
   }
 
+  // Stage complete: persist candidate state + random review token + the
+  // bound ports on the row. NO flip: is_active stays 0, the live route and
+  // the active version's procs are untouched.
+  let reviewToken: string;
+  try {
+    reviewToken = markCandidate(versionId, ports);
+  } catch (err) {
+    running.delete(versionId);
+    await Promise.all([api.stop(), web.stop()]);
+    throw err;
+  }
+  return { releaseDir, apiPort: ports.apiPort, webPort: ports.webPort, reviewToken };
+}
+
+/**
+ * Persist the staged-candidate marker: state='candidate', a fresh random
+ * 32-hex-char review token, and the actually bound ports (routeForRequest
+ * resolves them after a Builder restart). Retries on the astronomically
+ * unlikely token collision against the partial unique index.
+ */
+function markCandidate(versionId: number, ports: VersionPorts): string {
+  const db = getDb();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const reviewToken = randomBytes(16).toString("hex");
+    try {
+      const res = db
+        .prepare(
+          "UPDATE preview_versions SET state = 'candidate', review_token = ?, api_port = ?, web_port = ?, is_active = 0 WHERE id = ?"
+        )
+        .run(reviewToken, ports.apiPort, ports.webPort, versionId);
+      if (res.changes !== 1) throw new Error(`unknown preview version ${versionId}`);
+      return reviewToken;
+    } catch (err) {
+      if (attempt === 4 || !/UNIQUE/i.test((err as Error).message)) throw err;
+    }
+  }
+  throw new Error(`cannot stage candidate for preview version ${versionId}: review token collision`);
+}
+
+/**
+ * Promote body: runs under the caller's per-environment lock. Refuses
+ * unless the row is a staged candidate with bound ports — a failed
+ * promote (flip transaction included) leaves the previous version active
+ * and serving, so the candidate stays staged and retryable.
+ */
+async function promoteLocked(ctx: VersionContext, versionId: number): Promise<void> {
+  const row = getDb()
+    .prepare("SELECT state, api_port AS apiPort, web_port AS webPort FROM preview_versions WHERE id = ?")
+    .get(versionId) as { state: string; apiPort: number | null; webPort: number | null } | undefined;
+  if (!row) throw new Error(`unknown preview version ${versionId}`);
+  if (row.state !== "candidate" || row.apiPort == null || row.webPort == null) {
+    throw new Error(
+      `cannot promote preview version ${versionId}: not a staged candidate (state=${row.state}, apiPort=${row.apiPort}, webPort=${row.webPort})`
+    );
+  }
+  const ports: VersionPorts = { apiPort: row.apiPort, webPort: row.webPort };
   const { previous } = flipActiveVersion(ctx, ports);
   updateRoute({
     host: ctx.host,
@@ -650,5 +748,63 @@ async function runPublish(  ctx: VersionContext,
       }
     }
   }
-  return { releaseDir, apiPort: ports.apiPort, webPort: ports.webPort };
+}
+
+/**
+ * Stage one validated version as a review candidate: build → start on the
+ * next free ports → readyz → persist `state='candidate'` with a random
+ * 32-hex-char review token and the bound ports on the row. NO flip: the
+ * active version keeps serving the customer host and its procs keep
+ * running. The candidate answers only via `routeForRequest` carrying the
+ * returned token.
+ */
+export async function stageCandidate(
+  versionId: number,
+  deps: PublishDeps = {}
+): Promise<StageCandidateResult> {
+  runMigrations();
+  const ctx = getVersionContext(versionId);
+  assertPublishable(versionId, deps);
+  return withEnvPublishLock(ctx.envId, async () => {
+    const staged = await stageLocked(ctx, versionId, deps);
+    return {
+      versionId,
+      reviewToken: staged.reviewToken,
+      webPort: staged.webPort,
+      apiPort: staged.apiPort,
+    };
+  });
+}
+
+/**
+ * Promote a staged candidate: clear its review token, flip it active
+ * (existing `flipActiveVersion` + `updateRoute`), and stop the previous
+ * version's procs. Refuses — previous version still active — when the
+ * version is not a staged candidate with bound ports.
+ */
+export async function promoteCandidate(versionId: number): Promise<void> {
+  runMigrations();
+  const ctx = getVersionContext(versionId);
+  await withEnvPublishLock(ctx.envId, () => promoteLocked(ctx, versionId));
+}
+
+/**
+ * Discard a candidate: stop its procs (best-effort), then mark the row
+ * `state='discarded'` with the review token cleared and `is_active=0`.
+ * The active version and its route are untouched.
+ */
+export async function discardCandidate(versionId: number): Promise<void> {
+  runMigrations();
+  const ctx = getVersionContext(versionId);
+  await withEnvPublishLock(ctx.envId, async () => {
+    const procs = running.get(versionId);
+    if (procs) {
+      running.delete(versionId);
+      await Promise.allSettled([procs.api.stop(), procs.web.stop()]);
+    }
+    const res = getDb()
+      .prepare("UPDATE preview_versions SET state = 'discarded', review_token = NULL, is_active = 0 WHERE id = ?")
+      .run(versionId);
+    if (res.changes !== 1) throw new Error(`unknown preview version ${versionId}`);
+  });
 }

@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
 import { recordVersion } from "./validate";
-import { publishVersion, __resetPublishForTests, type PublishDeps } from "./publish";
+import { publishVersion, stageCandidate, __resetPublishForTests, type PublishDeps } from "./publish";
 import {
   forwardRequest,
   isPortAllowedForOrg,
   resetRouteCacheForTests,
   resetRoutesForTests,
   route,
+  routeForRequest,
   updateRoute,
 } from "./proxy";
 
@@ -70,6 +71,7 @@ describe("forwardRequest header hygiene", () => {
         "x-forwarded-proto": "https",
         "x-forwarded-for": "1.2.3.4",
         forwarded: "for=1.2.3.4;host=evil.example.com",
+        "x-veyra-candidate": "deadbeefdeadbeefdeadbeefdeadbeef",
       },
     }, {
       fetchFn: (async (url: string, init?: RequestInit) => {
@@ -87,6 +89,55 @@ describe("forwardRequest header hygiene", () => {
     expect(seen["x-forwarded-proto"]).toBeUndefined();
     expect(seen["x-forwarded-for"]).toBeUndefined();
     expect(seen["forwarded"]).toBeUndefined();
+    // The review token authenticates only the proxy's routing decision —
+    // it must never reach the preview app.
+    expect(seen["x-veyra-candidate"]).toBeUndefined();
+  });
+
+  test("token header stripped before forwarding", async () => {
+    let seen: Record<string, string> = {};
+    const res = await forwardRequest(
+      "http://127.0.0.1:9/x",
+      { headers: { "x-veyra-candidate": "abc123", authorization: "Bearer s" } },
+      {
+        fetchFn: (async (_url: string, init?: RequestInit) => {
+          const h = new Headers(init?.headers);
+          h.forEach((v, k) => {
+            seen[k] = v;
+          });
+          return new Response("ok");
+        }) as typeof fetch,
+      }
+    );
+    expect(await res.text()).toBe("ok");
+    expect(seen["x-veyra-candidate"]).toBeUndefined();
+    expect(seen["authorization"]).toBe("Bearer s");
+  });
+});
+
+describe("candidate token routing", () => {
+  test("token path never serves the TTL-cached active route", async () => {
+    const v1 = seedVersion("acme", SHA_A);
+    await publishVersion(v1, okDeps({ findPorts: async () => ({ apiPort: 5311, webPort: 5312 }) }));
+    // Drop the in-memory route so route() resolves (and caches) via the DB
+    // fallback — the exact state a standalone proxy process lives in.
+    resetRoutesForTests();
+    expect(route("org-acme.localhost")?.version).toBe(v1);
+    const v2 = seedVersion("acme", "b".repeat(40));
+    const staged = await stageCandidate(
+      v2,
+      okDeps({ findPorts: async () => ({ apiPort: 5321, webPort: 5322 }) })
+    );
+    // The token path queries the candidate row directly — a fresh cache
+    // entry for the active version must not shadow it.
+    const candidate = routeForRequest("org-acme.localhost", staged.reviewToken);
+    expect(candidate?.version).toBe(v2);
+    expect(candidate?.apiPort).toBe(5321);
+    // Plain routing still serves the cached active version untouched.
+    expect(route("org-acme.localhost")?.version).toBe(v1);
+    // A wrong token falls back to that same active version (never null,
+    // never another org's ports).
+    expect(routeForRequest("org-acme.localhost", "deadbeef")?.version).toBe(v1);
   });
 });
 

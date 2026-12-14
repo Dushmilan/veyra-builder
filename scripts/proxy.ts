@@ -13,6 +13,9 @@
  *     the proxy sets its own X-Forwarded-Host (host:port preserved).
  *   - POST /__veyra/feedback is intercepted in-process via recordFeedback
  *     and never proxied to the preview proc.
+ *   - `x-veyra-candidate` (per-version review token) routes only an exact
+ *     staged-candidate match, is stripped before forwarding, and is never
+ *     trusted for feedback org/version stamping.
  *   - bodies stream through without buffering (SSE-safe).
  */
 
@@ -49,6 +52,17 @@ function sendHtml(res: ServerResponse, status: number, title: string, message: s
   res.end(html);
 }
 
+/**
+ * The per-version review token (`x-veyra-candidate`), when the client
+ * sent one. It authenticates only this proxy's routing decision
+ * (routeForRequest via resolveProxy) — never forwarded upstream and
+ * never consulted for feedback stamping.
+ */
+function candidateTokenOf(req: IncomingMessage): string | undefined {
+  const value = req.headers["x-veyra-candidate"];
+  return Array.isArray(value) ? value[0] : value;
+}
+
 function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -70,17 +84,21 @@ function pipeUpstream(
   extraHeaders: Record<string, string>
 ): void {
   // Defense in depth: upstream host is fixed; only the validated port varies.
+  // The review token is stripped here too: req.headers carries it in, and
+  // it must never reach the preview app (or the Builder app fallback).
+  const forwardedHeaders: Record<string, string | string[] | undefined> = {
+    ...req.headers,
+    host: `127.0.0.1:${port}`,
+    ...extraHeaders,
+  };
+  delete forwardedHeaders["x-veyra-candidate"];
   const upstream = httpRequest(
     {
       host: "127.0.0.1",
       port,
       path,
       method: req.method,
-      headers: {
-        ...req.headers,
-        host: `127.0.0.1:${port}`,
-        ...extraHeaders,
-      },
+      headers: forwardedHeaders,
     },
     (up) => {
       // Strip hop-by-hop + any upstream forwarding headers; set our own.
@@ -108,7 +126,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const method = req.method ?? "GET";
   const path = req.url ?? "/";
 
-  const resolution = resolveProxy(hostHeader, method, path);
+  const resolution = resolveProxy(hostHeader, method, path, candidateTokenOf(req));
 
   // Feedback overlay POST: handle in-process, never proxy.
   if (resolution.intercepted === "feedback" && resolution.target) {
@@ -233,7 +251,7 @@ export function startProxy(port: number = proxyPort()): ReturnType<typeof create
   // path would use. Preview HMR goes to the web proc; Builder HMR to Next.
   server.on("upgrade", (req, socket) => {
     const hostHeader = (req.headers.host ?? "") as string;
-    const resolution = resolveProxy(hostHeader, "GET", req.url ?? "/");
+    const resolution = resolveProxy(hostHeader, "GET", req.url ?? "/", candidateTokenOf(req));
     let port: number | null = null;
     if (resolution.target && resolution.upstreamUrl) {
       const m = resolution.upstreamUrl.match(/:(\d+)(\/|$)/);
@@ -257,7 +275,7 @@ export function startProxy(port: number = proxyPort()): ReturnType<typeof create
         `${req.method} ${req.url} HTTP/${req.httpVersion}`,
         `host: 127.0.0.1:${port}`,
         ...Object.entries(req.headers)
-          .filter(([k]) => !["host", "connection", "upgrade"].includes(k.toLowerCase()))
+          .filter(([k]) => !["host", "connection", "upgrade", "x-veyra-candidate"].includes(k.toLowerCase()))
           .flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => `${k}: ${x}`) : [`${k}: ${v}`])),
         `x-forwarded-host: ${hostHeader}`,
         "x-forwarded-proto: http",

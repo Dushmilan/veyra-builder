@@ -151,13 +151,20 @@ function summarizeValidation(result: ValidationResult): string {
 
 /**
  * Assemble PipelineDeps from GenerateDeps: explicit `deps.pipeline`
- * fields win; validateCommit/recordVersion pass through honestly, the
- * 30-minute first-build timeout applies to pipeline agent turns, and
+ * fields win; validateCommit/recordVersion pass through honestly, the org
+ * session token_budget is the default per-turn budget, the 30-minute
+ * first-build timeout applies to pipeline agent turns, and
  * the preview seed runs as prepareCandidate so a gate failure still
  * never seeds. No legacy single-turn compat shim (fix round 1, I3).
  */
-function buildPipelineDeps(deps: GenerateDeps, slug: string, profile: BusinessProfile): PipelineDeps {
+function buildPipelineDeps(
+  deps: GenerateDeps,
+  slug: string,
+  profile: BusinessProfile,
+  orgTokenBudget: number
+): PipelineDeps {
   const out: PipelineDeps = { ...(deps.pipeline ?? {}) };
+  out.tokenBudget ??= orgTokenBudget;
   out.validateCommit ??= deps.validateCommit ?? ((sha: string) => defaultValidateCommit(sha, { recordRun: false }));
   out.recordVersion ??= deps.recordVersion;
   out.timeoutMs ??= deps.timeoutMs ?? 30 * 60_000;
@@ -235,7 +242,7 @@ export async function generateInitialVersion(
       kind: "generate",
       feedbackIds: [],
       profile,
-      deps: buildPipelineDeps(deps, slug, profile),
+      deps: buildPipelineDeps(deps, slug, profile, org.session.token_budget),
     });
 
     const row = getDb()

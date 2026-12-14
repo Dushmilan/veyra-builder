@@ -5,6 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
 import { dataDir } from "../lib/git";
 import { createOrganization } from "../lib/orgs";
+import type { RunAgentArgs } from "./agent";
 import { listVersions } from "./iterations";
 import {
   generateInitialVersion,
@@ -67,6 +68,7 @@ export interface FakeGenerateDeps extends GenerateDeps {
   reserveTokens: Mock;
   estimateTokens: Mock;
   agentCalls: { plan: number; implement: number; review: number };
+  agentArgs: RunAgentArgs[];
   staged: number[];
   promoted: number[];
 }
@@ -103,6 +105,7 @@ function planContractJson(): string {
 
 function fakeDeps({ head }: { head: string }): FakeGenerateDeps {
   const agentCalls = { plan: 0, implement: 0, review: 0 };
+  const agentArgs: RunAgentArgs[] = [];
   const staged: number[] = [];
   const promoted: number[] = [];
   return {
@@ -113,10 +116,12 @@ function fakeDeps({ head }: { head: string }): FakeGenerateDeps {
     reserveTokens: vi.fn((_sessionId: number, _n: number) => 1),
     estimateTokens: vi.fn((_prompt: string) => 100),
     agentCalls,
+    agentArgs,
     staged,
     promoted,
     pipeline: {
-      runAgent: (async (args: { role?: string }) => {
+      runAgent: (async (args: RunAgentArgs) => {
+        agentArgs.push(args);
         if (args.role === "plan") {
           agentCalls.plan += 1;
           return { commitSha: "0".repeat(40), sessionId: "ses_plan", usage: { input: 1, output: 1, total: 2 }, finalText: planContractJson(), role: "plan" };
@@ -127,7 +132,7 @@ function fakeDeps({ head }: { head: string }): FakeGenerateDeps {
         }
         agentCalls.implement += 1;
         return { commitSha: head, sessionId: "ses_test", usage: { input: 1, output: 1, total: 2 }, finalText: "ok", role: "implement" };
-      }) as GenerateDeps["pipeline"] extends { runAgent?: infer R } ? R : never,
+      }),
       stageCandidate: async (versionId: number) => {
         staged.push(versionId);
         const token = `tok-${versionId}`;
@@ -182,6 +187,32 @@ test("generateInitialVersion provisions, runs agent, validates, records, seeds, 
   expect(out.previewUrl).toContain("acme");
   expect(deps.validateCommit).toHaveBeenCalledWith(HEAD_V1);
   expect(getGenerationStatus("acme").status).toBe("done");
+});
+
+test("forwards a non-default org token budget to plan, implement, and review agent turns", async () => {
+  createOrganization({ name: "Budgeted", slug: "budgeted", businessType: "consulting", tokenBudget: 123456 });
+  const deps = fakeDeps({ head: HEAD_V1 });
+  // Exercise the real review wrapper so its runAgent budget is captured too.
+  delete deps.pipeline!.runReview;
+
+  await generateInitialVersion("budgeted", deps);
+
+  const roles = deps.agentArgs.map((args) => args.role);
+  expect(roles).toEqual(expect.arrayContaining(["plan", "implement", "review"]));
+  for (const role of ["plan", "implement", "review"] as const) {
+    expect(deps.agentArgs.filter((args) => args.role === role).map((args) => args.budget)).toEqual([123456]);
+  }
+});
+
+test("an explicit pipeline tokenBudget override wins over the org default", async () => {
+  createOrganization({ name: "Budget Override", slug: "budget-override", businessType: "consulting", tokenBudget: 123456 });
+  const deps = fakeDeps({ head: HEAD_V1 });
+  deps.pipeline!.tokenBudget = 777000;
+  delete deps.pipeline!.runReview;
+
+  await generateInitialVersion("budget-override", deps);
+
+  expect(deps.agentArgs.map((args) => args.budget)).toEqual([777000, 777000, 777000]);
 });
 
 test("budget exhausted blocks generation before the agent turn", async () => {

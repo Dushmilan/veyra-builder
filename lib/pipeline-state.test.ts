@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "./db";
 import {
+  ITERATION_STAGES,
   ITERATION_STATUSES,
   ITERATION_TRANSITIONS,
   canTransitionIteration,
@@ -215,13 +216,26 @@ describe("resumePoint", () => {
     expect(resumePoint(id)).toEqual({ attempt: 1, stage: "implement" });
   });
 
-  test("null when there are no stages, and when the current attempt fully passed", () => {
+  test("no stage rows yet => first stage of the current attempt", () => {
     const id = seedIteration("running");
-    expect(resumePoint(id)).toBeNull();
+    expect(resumePoint(id)).toEqual({ attempt: 0, stage: "plan" });
+  });
+
+  test("partial pass => next never-started stage (between-stages pause)", () => {
+    const id = seedIteration("running");
     const plan = startStage(id, 0, "plan");
     passStage(plan, {});
     const impl = startStage(id, 0, "implement");
     passStage(impl, {});
+    // Crashed/paused after implement passed, before startStage("gates").
+    expect(resumePoint(id)).toEqual({ attempt: 0, stage: "gates" });
+  });
+
+  test("null only when all seven stages of the current attempt passed", () => {
+    const id = seedIteration("running");
+    for (const stage of ITERATION_STAGES) {
+      passStage(startStage(id, 0, stage), {});
+    }
     expect(resumePoint(id)).toBeNull();
   });
 
@@ -233,6 +247,9 @@ describe("resumePoint", () => {
     passStage(plan, {});
     const impl = startStage(id, 1, "implement");
     passStage(impl, {});
+    passStage(startStage(id, 1, "gates"), {});
+    passStage(startStage(id, 1, "stage"), {});
+    passStage(startStage(id, 1, "capture"), {});
     const review = startStage(id, 1, "review");
     failStage(review, "blocking defect");
     expect(resumePoint(id)).toEqual({ attempt: 1, stage: "review" });
@@ -248,6 +265,7 @@ describe("resumePoint", () => {
 
   test("a rerun of the same stage supersedes its earlier failed row", () => {
     const id = seedIteration("running");
+    passStage(startStage(id, 0, "plan"), {});
     const first = startStage(id, 0, "implement");
     failStage(first, "crash");
     const rerun = startStage(id, 0, "implement");
@@ -259,6 +277,7 @@ describe("resumePoint", () => {
 
   test("order is canonical (plan->...->promote), not insertion order", () => {
     const id = seedIteration("running");
+    passStage(startStage(id, 0, "plan"), {});
     const review = startStage(id, 0, "review");
     failStage(review, "leftover");
     const impl = startStage(id, 0, "implement");

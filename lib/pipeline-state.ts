@@ -12,9 +12,11 @@ import { getDb, runMigrations } from "./db";
  *
  * Stages are write-ahead: `startStage` inserts a `running` row before the
  * stage runs, `passStage`/`failStage` finish it. Resume = the first stage
- * (canonical pipeline order plan → … → promote) whose latest row in the
- * current attempt is not `passed`; a rerun inserts a fresh row, so the
- * latest row per stage is the stage's current state.
+ * (canonical pipeline order plan → … → promote) in the current attempt
+ * whose latest row is missing or not `passed` (a never-started stage is
+ * non-passed, so a between-stages pause still resumes); a rerun inserts a
+ * fresh row, so the latest row per stage is the stage's current state.
+ * The iteration's `attempt` column is authoritative for "current attempt".
  */
 
 export const ITERATION_STATUSES = ["queued", "running", "paused", "escalated", "completed", "failed"] as const;
@@ -237,35 +239,24 @@ export function failStage(stageId: number, error: string): void {
 
 /**
  * The stage an explicit resume should rerun: in the iteration's current
- * attempt, the first stage (canonical order) whose latest row is not
- * `passed`, or null when the current attempt has no unpassed stage
- * (including no stage rows at all / unknown iteration).
+ * attempt (`iteration.attempt`, authoritative), the first stage in
+ * canonical order whose latest row is missing or not `passed`. Null only
+ * for an unknown iteration or when all seven stages passed.
  */
 export function resumePoint(iterationId: number): { attempt: number; stage: string } | null {
   const iteration = getIterationRow(iterationId);
   if (!iteration) return null;
+  const currentAttempt = typeof iteration.attempt === "number" ? iteration.attempt : 0;
   const rows = getDb()
     .prepare(
-      "SELECT id, attempt, stage, status FROM iteration_stages WHERE iteration_id = ? ORDER BY id ASC"
+      "SELECT stage, status FROM iteration_stages WHERE iteration_id = ? AND attempt = ? ORDER BY id ASC"
     )
-    .all(iterationId) as { id: number; attempt: number; stage: string; status: string }[];
-  if (rows.length === 0) return null;
-  const columnAttempt = typeof iteration.attempt === "number" ? iteration.attempt : 0;
-  const currentAttempt = rows.some((r) => r.attempt === columnAttempt)
-    ? columnAttempt
-    : Math.max(...rows.map((r) => r.attempt));
+    .all(iterationId, currentAttempt) as { stage: string; status: string }[];
   // Latest row per stage wins: a rerun supersedes its earlier failed row.
-  const latestByStage = new Map<string, { id: number; stage: string; status: string }>();
-  for (const row of rows) {
-    if (row.attempt === currentAttempt) latestByStage.set(row.stage, row);
+  const latestStatusByStage = new Map<string, string>();
+  for (const row of rows) latestStatusByStage.set(row.stage, row.status);
+  for (const stage of ITERATION_STAGES) {
+    if (latestStatusByStage.get(stage) !== "passed") return { attempt: currentAttempt, stage };
   }
-  const order = (stage: string): number => {
-    const i = (ITERATION_STAGES as readonly string[]).indexOf(stage);
-    return i === -1 ? ITERATION_STAGES.length : i;
-  };
-  const unpassed = [...latestByStage.values()]
-    .filter((r) => r.status !== "passed")
-    .sort((a, b) => order(a.stage) - order(b.stage) || a.id - b.id);
-  if (unpassed.length === 0) return null;
-  return { attempt: currentAttempt, stage: unpassed[0].stage };
+  return null;
 }

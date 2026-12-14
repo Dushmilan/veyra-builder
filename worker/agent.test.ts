@@ -139,6 +139,34 @@ echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}
   return bin;
 }
 
+/**
+ * Fake `opencode` whose `run` output carries a session id but NO text part
+ * (info line only), after dirtying the worktree without committing — the
+ * implement turn that exits 0, edits, and never emits assistant text.
+ */
+function makeInfoOnlyOpencode(): string {
+  const dir = join(tmpdir(), `veyra-fake-opencode-infoonly-${process.pid}`);
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, "opencode");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+env > "$HOME/env.dump"
+echo "$@" >> "$HOME/argv.dump"
+if [ "$1" = "session" ]; then
+  cat <<'EOF'
+${DEFAULT_EXPORT_BODY}
+EOF
+  exit 0
+fi
+echo change > change.txt
+echo '{"type": "info", "timestamp": 1, "sessionID": "ses_fake123"}'
+`
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
 describe("agent credential", () => {
   test("assertAgentCredential throws a fix-it error when the file is missing", () => {
     expect(() => assertAgentCredential(join(tmpdir(), "veyra-no-such-auth.json"))).toThrow(
@@ -429,6 +457,14 @@ describe("agent runner", () => {
       const runLine = lines.find((l) => l.includes("--auto"));
       expect(runLine).toBeDefined();
       expect(runLine).toContain(`--ro-bind ${worktree} ${worktree}`);
+      // The usage-export sandbox (session export) binds ro too for plan —
+      // no rw worktree surface anywhere in a read-only stage.
+      const exportLines = lines.filter((l) => l.includes("session export"));
+      expect(exportLines.length).toBeGreaterThan(0);
+      for (const line of exportLines) {
+        expect(line).toContain(`--ro-bind ${worktree} ${worktree}`);
+        expect(line).not.toContain(`--bind ${worktree} ${worktree}`);
+      }
       const dump = readFileSync(
         join(process.env.BUILDER_DATA_DIR as string, "agent-home", "plan-ro", "env.dump"),
         "utf8"
@@ -518,6 +554,95 @@ describe("agent runner", () => {
       if (prevBwrap !== undefined) process.env.VEYRA_SANDBOX_BWRAP = prevBwrap;
       else delete process.env.VEYRA_SANDBOX_BWRAP;
       resetSandboxProbeCache();
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
+    }
+  }, 60_000);
+
+  test("plan run scopes credential to the resolved planner provider, not the implement model", async () => {
+    const { repo } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    // Two-provider host auth fixture, found via $HOME (hostAuthPath seam).
+    const hostHome = join(tmpdir(), `veyra-hosthome-${process.pid}-plancred`);
+    const authDir = join(hostHome, ".local", "share", "opencode");
+    mkdirSync(authDir, { recursive: true });
+    writeFileSync(
+      join(authDir, "auth.json"),
+      JSON.stringify({
+        "opencode-go": { type: "api", key: "implement-key" },
+        openrouter: { type: "api", key: "planner-key" },
+      })
+    );
+    const prevHome = process.env.HOME;
+    const prevAgentModel = process.env.BUILDER_AGENT_MODEL;
+    process.env.HOME = hostHome;
+    process.env.BUILDER_AGENT_MODEL = "opencode-go/muse-ember-1.1-free";
+    process.env.OPENCODE_BIN = makeFakeOpencode();
+    try {
+      const res = await runAgent({
+        slug: "plan-cred",
+        prompt: "plan it",
+        budget: 100_000,
+        role: "plan",
+        model: "openrouter/z-ai/glm-5.3",
+      });
+      expect(res.role).toBe("plan");
+      const scoped = readFileSync(
+        join(agentHomeDir("plan-cred"), ".local", "share", "opencode", "auth.json"),
+        "utf8"
+      );
+      expect(scoped).toContain("openrouter");
+      expect(scoped).toContain("planner-key");
+      expect(scoped).not.toContain("implement-key");
+      const dump = readFileSync(
+        join(process.env.BUILDER_DATA_DIR as string, "agent-home", "plan-cred", "env.dump"),
+        "utf8"
+      );
+      expect(dump).toContain("OPENROUTER_API_KEY=planner-key");
+      expect(dump).not.toContain("OPENCODE_GO_API_KEY=");
+    } finally {
+      if (prevHome !== undefined) process.env.HOME = prevHome;
+      else delete process.env.HOME;
+      if (prevAgentModel !== undefined) process.env.BUILDER_AGENT_MODEL = prevAgentModel;
+      else delete process.env.BUILDER_AGENT_MODEL;
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
+      rmSync(hostHome, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("implement run with no text part still commits and returns empty finalText", async () => {
+    const { repo, head } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    process.env.OPENCODE_BIN = makeInfoOnlyOpencode();
+    try {
+      const res = await runAgent({ slug: "impl-info-only", prompt: "edit it", budget: 100_000 });
+      expect(res.role).toBe("implement");
+      expect(res.finalText).toBe("");
+      // The dirty edit is committed on behalf (implement behavior unchanged).
+      expect(res.commitSha).not.toBe(head);
+      expect(res.usage).toEqual({ input: 130, output: 70, total: 200 });
+      const { path: worktree } = ensureWorktree("impl-info-only");
+      const status = execFileSync("git", ["status", "--porcelain"], {
+        cwd: worktree,
+        encoding: "utf8",
+      }).trim();
+      expect(status).toBe("");
+    } finally {
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
+    }
+  }, 60_000);
+
+  test("plan run with no text part still fails (text required for read-only stages)", async () => {
+    const { repo } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    process.env.OPENCODE_BIN = makeInfoOnlyOpencode();
+    try {
+      await expect(
+        runAgent({ slug: "plan-info-only", prompt: "plan it", budget: 100_000, role: "plan" })
+      ).rejects.toThrow(/no assistant text/);
+    } finally {
       delete process.env.VEYRA_PATH;
       delete process.env.OPENCODE_BIN;
     }

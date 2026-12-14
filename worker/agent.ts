@@ -120,7 +120,10 @@ export function assertAgentCredential(source: string = authSourcePath()): string
  * rotating the host key takes effect on the next run. Config stays clean
  * regardless.
  */
-export function ensureAgentHome(slug: string): string {
+export function ensureAgentHome(
+  slug: string,
+  model: string = process.env.BUILDER_AGENT_MODEL ?? "opencode-go/muse-ember-1.1-free"
+): string {
   const home = agentHomeDir(slug);
   mkdirSync(join(home, ".config", "opencode"), { recursive: true });
   mkdirSync(join(home, ".local", "share", "opencode"), { recursive: true });
@@ -131,9 +134,9 @@ export function ensureAgentHome(slug: string): string {
     "utf8"
   );
   assertAgentCredential();
-  const cred = readHostCredential(
-    process.env.BUILDER_AGENT_MODEL ?? "opencode-go/muse-ember-1.1-free"
-  );
+  // Scoped to the resolved run's model provider (per-role models may be
+  // cross-provider, e.g. BUILDER_PLANNER_MODEL=openrouter/...).
+  const cred = readHostCredential(model);
   writeScopedCredential(home, cred);
   return home;
 }
@@ -371,7 +374,8 @@ export function collectChildUsage(sandboxHome: string, sessionId: string): Child
 
 /**
  * Run `session export` for one session. Runs INSIDE the same sandbox shape
- * as the agent (bwrap + prlimit, same worktree/home binds): the export
+ * as the agent (bwrap + prlimit, same worktree/home binds — pass
+ * `worktreeReadOnly` for plan/review so the export stays ro-bound): the export
  * reads the sandbox opencode.db, so it must see the same files. The merge
  * is idempotent by session id: a child listed inline in the export AND
  * present as a `parent_id` row counts once. (An inline child without any
@@ -382,7 +386,8 @@ export function exportSessionUsage(
   sessionId: string,
   env: NodeJS.ProcessEnv,
   cwd: string,
-  sandboxHome: string
+  sandboxHome: string,
+  opts?: { worktreeReadOnly?: boolean }
 ): NormalizedUsage {
   const boxed = sandboxedArgv({
     worktree: cwd,
@@ -390,6 +395,9 @@ export function exportSessionUsage(
     command: opencodeBin(),
     cmdArgs: ["session", "export", "--standalone", sessionId],
     sandboxEnv: env,
+    // Read-only roles (plan/review) keep the worktree ro-bound here too —
+    // the export must not reintroduce a rw surface after the run's spawn.
+    worktreeReadOnly: opts?.worktreeReadOnly ?? false,
   });
   const res = spawnSync(boxed.argv[0], boxed.argv.slice(1), {
     // Direct fallback (VEYRA_SANDBOX=off only): bwrap --setenv is absent,
@@ -630,7 +638,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
 
   const { path: worktree } = ensureWorktree(args.slug);
   const dbName = dbNameFor(args.slug);
-  const home = ensureAgentHome(args.slug);
+  const home = ensureAgentHome(args.slug, model);
   const env = {
     // Plan/review never see the app DB: no DATABASE_URL crosses.
     ...buildAgentEnv(args.slug, readOnly ? undefined : appDatabaseUrl(dbName), home),
@@ -638,9 +646,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     TMPDIR: "/tmp",
     TEMP: "/tmp",
     TMP: "/tmp",
-    ...credentialEnvAdditions(
-      readHostCredential(process.env.BUILDER_AGENT_MODEL ?? "opencode-go/muse-ember-1.1-free")
-    ),
+    ...credentialEnvAdditions(readHostCredential(model)),
   };
 
   // Read-only roles: capture HEAD before spawn and assert it afterwards
@@ -701,7 +707,9 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     () => {
       if (!tracker.sessionId) return tracker.lastTotal;
       try {
-        const usage = exportSessionUsage(tracker.sessionId, env, worktree, home);
+        const usage = exportSessionUsage(tracker.sessionId, env, worktree, home, {
+          worktreeReadOnly: readOnly,
+        });
         tracker.lastTotal = usage.total;
       } catch {
         // Export mid-run can fail (db lock); keep the last known total.
@@ -736,7 +744,15 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       throw new Error(`opencode run exited ${code}${why}: ${stderr.slice(-2000) || stdout.slice(-2000)}`);
     }
     sessionId = parseRunOutput(stdout);
-    finalText = parseRunOutputText(stdout);
+    // Text is required for plan/review (stage artifacts are parsed from
+    // it); an implement turn may legitimately emit no text part — fall
+    // back to "" so its commit/ledger path below is unchanged.
+    try {
+      finalText = parseRunOutputText(stdout);
+    } catch (err) {
+      if (readOnly) throw err;
+      finalText = "";
+    }
   } catch (err) {
     killProcessGroup(spawned.child.pid as number, "SIGKILL");
     throw err;
@@ -752,7 +768,9 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     }
   }
 
-  const usage = exportSessionUsage(sessionId, env, worktree, home);
+  const usage = exportSessionUsage(sessionId, env, worktree, home, {
+    worktreeReadOnly: readOnly,
+  });
   recordActual(runId, usage);
   // Read-only roles never commit on behalf: their SHA is the unchanged
   // HEAD asserted above. Implement keeps the commit-on-behalf fallback:

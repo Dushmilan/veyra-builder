@@ -8,10 +8,10 @@ import { dataDir } from "../lib/git";
 import { submitFeedback, getFeedback, transitionFeedback } from "../lib/feedback";
 import type { TaskContract } from "../lib/contracts";
 import { capturesForVersion, markCapturesReference, recordCapture, referenceCapturesFor } from "../lib/review-captures";
-import { passStage, resumePoint, startStage, transitionIteration } from "../lib/pipeline-state";
+import { failStage, passStage, resumePoint, startStage, transitionIteration } from "../lib/pipeline-state";
 import { recordVersion, type ValidationResult } from "./validate";
 import { publishVersion, __resetPublishForTests, type PublishDeps } from "./publish";
-import { resetRoutesForTests } from "./proxy";
+import { resetRoutesForTests, route } from "./proxy";
 import { DEFAULT_VIEWPORTS } from "./capture-review";
 import type { AgentResult, RunAgentArgs } from "./agent";
 import type { ReviewDefect, ReviewReport } from "./review";
@@ -260,6 +260,100 @@ async function seedCrashedAtReview(args: {
   return { iterationId, feedbackIds, versionId };
 }
 
+function passingGatesArtifact(commitSha: string): Record<string, unknown> {
+  return {
+    commitSha,
+    ok: true,
+    failures: [],
+    changedPaths: ["frontend/app/pricing/page.tsx"],
+    validation: { ok: true, checks: [{ name: "go test", ok: true, output: "pass" }], buildLog: "pass" },
+    scope: { ok: true, violations: [] },
+  };
+}
+
+/** Seed a paused attempt whose implement and gates rows already have artifacts. */
+async function seedAttemptThroughGates(args: {
+  slug: string;
+  h: ReturnType<typeof harness>;
+  attempt: number;
+  gatesArtifact?: Record<string, unknown>;
+}): Promise<{ iterationId: number; feedbackIds: number[]; commitSha: string }> {
+  const { feedbackIds } = await seedOrg(args.slug);
+  const iterationId = createIteration(args.slug, feedbackIds);
+  for (const fid of feedbackIds) {
+    transitionFeedback(fid, "analyzing");
+    transitionFeedback(fid, "accepted");
+    transitionFeedback(fid, "implementing");
+  }
+  const contract = args.h.contract;
+  getDb().prepare("UPDATE customization_iterations SET planner_spec_json = ? WHERE id = ?").run(JSON.stringify(contract), iterationId);
+  // Corrections reuse this persisted contract and intentionally have no plan row.
+  if (args.attempt === 0) passStage(startStage(iterationId, 0, "plan"), contract);
+  const commitSha = [SHA_B, SHA_C, SHA_D][args.attempt] ?? SHA_B;
+  passStage(startStage(iterationId, args.attempt, "implement"), { commitSha, sessionId: "ses_seed" });
+  passStage(
+    startStage(iterationId, args.attempt, "gates"),
+    args.gatesArtifact ?? passingGatesArtifact(commitSha)
+  );
+  return { iterationId, feedbackIds, commitSha };
+}
+
+type InfraResumeStage = "implement" | "gates" | "capture" | "review" | "promote";
+
+/** Seed an infra-paused correction attempt at one stage, with all prior artifacts passed. */
+async function seedPausedAtStage(args: {
+  slug: string;
+  h: ReturnType<typeof harness>;
+  attempt: number;
+  stage: InfraResumeStage;
+}): Promise<{ iterationId: number; feedbackIds: number[]; versionId: number | null }> {
+  const { iterationId, feedbackIds, commitSha } = await seedAttemptThroughGates(args);
+  const order = ["implement", "gates", "stage", "capture", "review", "promote"] as const;
+  let versionId: number | null = null;
+  if (order.indexOf(args.stage) >= order.indexOf("capture")) {
+    versionId = recordVersion({ slug: args.slug, commitSha, result: okValidation() });
+    const staged = await args.h.deps.stageCandidate!(versionId);
+    getDb().prepare("UPDATE customization_iterations SET version_id = ? WHERE id = ?").run(versionId, iterationId);
+    passStage(startStage(iterationId, args.attempt, "stage"), {
+      versionId,
+      commitSha,
+      reviewToken: staged.reviewToken,
+      apiPort: staged.apiPort,
+      webPort: staged.webPort,
+    });
+    const paths = await args.h.deps.captureReviewSet!({
+      slug: args.slug,
+      versionId,
+      attempt: args.attempt,
+      targets: [{ key: "dashboard", path: "/orgs/O/dashboard" }],
+      token: staged.reviewToken,
+    });
+    passStage(startStage(iterationId, args.attempt, "capture"), {
+      versionId,
+      attempt: args.attempt,
+      paths,
+      targets: ["dashboard"],
+      capturedKeys: ["dashboard"],
+      skippedKeys: [],
+      count: paths.length,
+    });
+    if (args.stage === "promote") {
+      const report = { verdict: "pass", defects: [] } satisfies ReviewReport;
+      passStage(startStage(iterationId, args.attempt, "review"), {
+        report,
+        verdict: "pass",
+        blockingDefectIds: [],
+        alignment: { rule: "index", unmatchedCandidates: [], unmatchedReferences: [], candidateCount: paths.length, referenceCount: 0 },
+        verdictMismatch: false,
+      });
+      getDb().prepare("UPDATE customization_iterations SET review_json = ? WHERE id = ?").run(JSON.stringify(report), iterationId);
+    }
+  }
+  failStage(startStage(iterationId, args.attempt, args.stage), `infra crash at ${args.stage}`);
+  transitionIteration(iterationId, "paused", { error: `infra crash at ${args.stage}` });
+  return { iterationId, feedbackIds, versionId };
+}
+
 function versionState(versionId: number): string {
   return (getDb().prepare("SELECT state FROM preview_versions WHERE id = ?").get(versionId) as { state: string }).state;
 }
@@ -297,6 +391,7 @@ function harness(
     changedPathsList: [["frontend/app/pricing/page.tsx"]] as string[][],
     captureMode: "ok" as "ok" | "throw-once" | "empty",
     capturedOnce: false,
+    candidateHealthy: true,
   };
   const calls = {
     plan: [] as RunAgentArgs[],
@@ -308,6 +403,7 @@ function harness(
     discard: [] as number[],
     capture: [] as Array<{ versionId: number; attempt: number; token: string; targets: string[] }>,
     review: [] as Array<{ candidateShots: string[]; referenceShots: string[]; attempt: number }>,
+    health: [] as number[],
   };
   let planIdx = 0;
   let implIdx = 0;
@@ -342,8 +438,9 @@ function harness(
     },
     stageCandidate: async (versionId: number) => {
       calls.stage.push(versionId);
+      state.candidateHealthy = true;
       const token = `tok-${versionId}-${++stageSeq}`;
-      getDb().prepare("UPDATE preview_versions SET state = 'candidate', review_token = ?, is_active = 0 WHERE id = ?").run(token, versionId);
+      getDb().prepare("UPDATE preview_versions SET state = 'candidate', review_token = ?, is_active = 0, api_port = 4910, web_port = 5910 WHERE id = ?").run(token, versionId);
       return { versionId, reviewToken: token, apiPort: 4910, webPort: 5910 };
     },
     promoteCandidate: async (versionId: number) => {
@@ -403,6 +500,10 @@ function harness(
     changedPaths: () => {
       const paths = state.changedPathsList[Math.min(changedIdx++, state.changedPathsList.length - 1)] ?? [];
       return [...paths];
+    },
+    candidateReady: async (versionId: number) => {
+      calls.health.push(versionId);
+      return state.candidateHealthy;
     },
     tokenBudget: 500_000,
   };
@@ -734,6 +835,7 @@ describe("resume regressions (fix round 1)", () => {
       report: { verdict: "pass", defects: [] },
     });
     expect(versionState(versionId)).toBe("candidate");
+    h.state.candidateHealthy = false;
     expect(resumePoint(iterationId)).toEqual({ attempt: 0, stage: "promote" });
     const before = {
       stage: h.calls.stage.length,
@@ -758,6 +860,7 @@ describe("resume regressions (fix round 1)", () => {
     h.state.reports = [{ verdict: "pass", defects: [] }];
     const { iterationId, versionId } = await seedCrashedAtReview({ slug: "respawn-review-org", h });
     expect(versionState(versionId)).toBe("candidate");
+    h.state.candidateHealthy = false;
     expect(resumePoint(iterationId)).toEqual({ attempt: 0, stage: "review" });
     const before = { stage: h.calls.stage.length, promote: h.calls.promote.length, review: h.calls.review.length };
 
@@ -767,6 +870,244 @@ describe("resume regressions (fix round 1)", () => {
     expect(h.calls.stage.slice(before.stage)).toEqual([versionId]);
     expect(h.calls.review.length).toBe(before.review + 1);
     expect(h.calls.promote.slice(before.promote)).toEqual([versionId]);
+  });
+});
+
+describe("final review: gate artifact reconstruction", () => {
+  for (const kind of ["scope", "validation"] as const) {
+    for (const attempt of [0, 1, 2] as const) {
+      test(`crash after ${kind}-failed gates applies correction semantics at attempt ${attempt}`, async () => {
+        const slug = `gate-artifact-${kind}-${attempt}`;
+        const h = harness();
+        const commitSha = [SHA_B, SHA_C, SHA_D][attempt];
+        const failure = kind === "scope" ? "scope violation: backend/evil.ts (outside allowed_paths)" : "validation check go test failed: FAIL";
+        const gatesArtifact = {
+          ...passingGatesArtifact(commitSha),
+          ok: false,
+          failures: [failure],
+          validation: {
+            ok: kind === "scope",
+            checks: [{ name: "go test", ok: kind === "scope", output: kind === "scope" ? "pass" : "FAIL" }],
+            buildLog: kind === "scope" ? "pass" : "FAIL",
+          },
+          scope: { ok: kind !== "scope", violations: kind === "scope" ? [{ path: "backend/evil.ts", reason: "outside allowed_paths" }] : [] },
+        };
+        const { iterationId, feedbackIds } = await seedAttemptThroughGates({ slug, h, attempt, gatesArtifact });
+        transitionIteration(iterationId, "paused", { error: "crash after gates artifact" });
+        if (kind === "scope") h.state.changedPathsList = [["backend/evil.ts"], ["backend/evil.ts"], ["backend/evil.ts"]];
+        else h.state.validateOk = false;
+        const before = { versions: versionCount(slug), implement: h.calls.implement.length };
+
+        await resumeIteration(iterationId, h.deps);
+
+        expect(iterationRow(iterationId).status).toBe("escalated");
+        expect(getFeedback(feedbackIds[0])!.status).toBe("needs-clarification");
+        if (attempt === 2) expect(iterationRow(iterationId).error).toContain(failure);
+        else expect(iterationRow(iterationId).error).toMatch(/scope|validation/i);
+        expect(versionCount(slug)).toBe(before.versions);
+        expect(h.calls.stage).toEqual([]);
+        expect(h.calls.promote).toEqual([]);
+        expect(h.calls.implement.length - before.implement).toBe(2 - attempt);
+        if (attempt < 2) expect(h.calls.implementPrompts.some((prompt) => prompt.includes(failure))).toBe(true);
+      });
+    }
+  }
+});
+
+describe("final review: correction-attempt infra resume", () => {
+  const stages: InfraResumeStage[] = ["implement", "gates", "capture", "review", "promote"];
+  for (const attempt of [1, 2] as const) {
+    for (const stage of stages) {
+      test(`attempt ${attempt} resume at ${stage} reruns only that stage and its successors`, async () => {
+        const slug = `infra-resume-${attempt}-${stage}`;
+        const h = harness();
+        const { iterationId } = await seedPausedAtStage({ slug, h, attempt, stage });
+        const before = {
+          plan: h.calls.plan.length,
+          implement: h.calls.implement.length,
+          validate: h.calls.validate.length,
+          stage: h.calls.stage.length,
+          capture: h.calls.capture.length,
+          review: h.calls.review.length,
+          promote: h.calls.promote.length,
+        };
+        const order = ["implement", "gates", "stage", "capture", "review", "promote"] as const;
+        const runs = (name: (typeof order)[number]): boolean => order.indexOf(stage) <= order.indexOf(name);
+
+        await resumeIteration(iterationId, h.deps);
+
+        expect(iterationRow(iterationId).status).toBe("completed");
+        expect(h.calls.plan.length - before.plan).toBe(0);
+        expect(h.calls.implement.length - before.implement).toBe(runs("implement") ? 1 : 0);
+        expect(h.calls.validate.length - before.validate).toBe(runs("gates") ? 1 : 0);
+        expect(h.calls.stage.length - before.stage).toBe(runs("stage") ? 1 : 0);
+        expect(h.calls.capture.length - before.capture).toBe(runs("capture") ? 1 : 0);
+        expect(h.calls.review.length - before.review).toBe(runs("review") ? 1 : 0);
+        expect(h.calls.promote.length - before.promote).toBe(1);
+      });
+    }
+  }
+});
+
+describe("final review: candidate health on resume and promote", () => {
+  test("resume at capture with dead candidate procs restages before capturing", async () => {
+    const slug = "capture-dead-candidate";
+    const h = harness();
+    const { iterationId, versionId } = await seedPausedAtStage({ slug, h, attempt: 0, stage: "capture" });
+    h.state.candidateHealthy = false;
+    const before = { stage: h.calls.stage.length, capture: h.calls.capture.length, implement: h.calls.implement.length };
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.stage.length - before.stage).toBe(1);
+    expect(h.calls.capture.length - before.capture).toBe(1);
+    expect(h.calls.implement.length).toBe(before.implement);
+    expect(h.calls.health).toContain(versionId);
+  });
+
+  test("healthy candidate resume probes readiness without restaging", async () => {
+    const slug = "capture-healthy-candidate";
+    const h = harness();
+    const { iterationId } = await seedPausedAtStage({ slug, h, attempt: 0, stage: "capture" });
+    const before = h.calls.stage.length;
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.stage.length).toBe(before);
+    expect(h.calls.health.length).toBeGreaterThan(0);
+  });
+
+  test("candidate killed after capture pauses on failed restage and never flips the active preview", async () => {
+    const slug = "promote-dead-candidate";
+    const { versionId: activeBefore, feedbackIds } = await seedOrg(slug);
+    const h = harness();
+    const iterationId = createIteration(slug, feedbackIds);
+    const stage = h.deps.stageCandidate!;
+    let stageCalls = 0;
+    h.deps.stageCandidate = async (versionId) => {
+      stageCalls += 1;
+      if (stageCalls > 1) throw new Error("candidate restage failed");
+      return stage(versionId);
+    };
+    const review = h.deps.runReview!;
+    h.deps.runReview = async (args) => {
+      const report = await review(args);
+      h.state.candidateHealthy = false;
+      return report;
+    };
+
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/restage|re-stage|candidate/i);
+    expect(activeVersionId(slug)).toBe(activeBefore);
+    expect(h.calls.promote).toEqual([]);
+    expect(stageCalls).toBe(2);
+  });
+});
+
+describe("final review: post-flip finalization", () => {
+  test("crash after normal promote flip resumes without a second flip and finishes captures/feedback", async () => {
+    const slug = "post-flip-promote";
+    const h = harness();
+    const { iterationId, feedbackIds, versionId } = await seedPausedAtStage({ slug, h, attempt: 0, stage: "promote" });
+    await h.deps.promoteCandidate!(versionId!);
+    resetRoutesForTests();
+    const promoteCalls = h.calls.promote.length;
+    h.deps.promoteCandidate = async () => {
+      throw new Error("not a staged candidate");
+    };
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.promote.length).toBe(promoteCalls);
+    expect(getFeedback(feedbackIds[0])!.status).toBe("completed");
+    expect(capturesForVersion(versionId!, { attempt: 0, kind: "reference" })).toHaveLength(2);
+    expect(capturesForVersion(versionId!, { attempt: 0, kind: "candidate" })).toEqual([]);
+    expect(route(`org-${slug}.localhost`)?.version).toBe(versionId);
+    expect(stageArtifact(iterationId, "promote")).toMatchObject({ versionId, alreadyActive: true });
+  });
+
+  test("staging a replacement discards the same iteration's previous candidate", async () => {
+    const slug = "replace-stale-candidate";
+    const h = harness();
+    const { iterationId, commitSha } = await seedAttemptThroughGates({ slug, h, attempt: 0 });
+    const previousId = recordVersion({ slug, commitSha: SHA_E, result: okValidation() });
+    await h.deps.stageCandidate!(previousId);
+    getDb().prepare("UPDATE customization_iterations SET version_id = ? WHERE id = ?").run(previousId, iterationId);
+    transitionIteration(iterationId, "paused", { error: "crash before replacement stage" });
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(iterationRow(iterationId).version_id).not.toBe(previousId);
+    expect(versionState(previousId)).toBe("discarded");
+    expect(h.calls.discard).toContain(previousId);
+    expect(getDb().prepare("SELECT commit_sha FROM preview_versions WHERE id = ?").get(iterationRow(iterationId).version_id)).toEqual({ commit_sha: commitSha });
+  });
+
+  async function seedVisualEscalation(slug: string) {
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B, SHA_C, SHA_D] });
+    h.state.reports = [{ verdict: "correction", defects: [defect("D7", "high")] }];
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+    expect(iterationRow(iterationId).status).toBe("escalated");
+    return { h, iterationId, feedbackIds, versionId: iterationRow(iterationId).version_id! };
+  }
+
+  test("override writes actor/reason ahead of staging and finalizes the same row", async () => {
+    const slug = "override-write-ahead";
+    const { h, iterationId, versionId } = await seedVisualEscalation(slug);
+    const stage = h.deps.stageCandidate!;
+    const seenAtStage: Array<{ status: string; artifact_json: string | null }> = [];
+    h.deps.stageCandidate = async (id) => {
+      const row = getDb().prepare("SELECT status, artifact_json FROM iteration_stages WHERE iteration_id = ? AND stage = 'override' ORDER BY id DESC LIMIT 1").get(iterationId) as { status: string; artifact_json: string | null } | undefined;
+      if (row) seenAtStage.push(row);
+      return stage(id);
+    };
+
+    await overrideEscalation(iterationId, "op", "customer accepted layout", h.deps);
+
+    expect(seenAtStage[0]?.status).toBe("running");
+    expect(JSON.parse(seenAtStage[0]?.artifact_json ?? "{}")).toMatchObject({ actor: "op", reason: "customer accepted layout", versionId });
+    const rows = getDb().prepare("SELECT status, artifact_json FROM iteration_stages WHERE iteration_id = ? AND stage = 'override'").all(iterationId) as { status: string; artifact_json: string }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("passed");
+    expect(JSON.parse(rows[0].artifact_json)).toMatchObject({ actor: "op", reason: "customer accepted layout" });
+  });
+
+  test("crash after override flip resumes with reason intact and no second flip or override row", async () => {
+    const slug = "post-flip-override";
+    const { h, iterationId, feedbackIds, versionId } = await seedVisualEscalation(slug);
+    const attempt = iterationRow(iterationId).attempt;
+    transitionIteration(iterationId, "running", { versionId, error: null });
+    getDb().prepare(
+      `INSERT INTO iteration_stages (iteration_id, attempt, stage, status, artifact_json)
+       VALUES (?, ?, 'override', 'running', ?)`
+    ).run(iterationId, attempt, JSON.stringify({ actor: "op", reason: "customer accepted layout", versionId, overriddenDefectIds: ["D7"] }));
+    await h.deps.promoteCandidate!(versionId);
+    transitionIteration(iterationId, "paused", { error: "boot reconciled post-flip crash" });
+    resetRoutesForTests();
+    const promoteCalls = h.calls.promote.length;
+    h.deps.promoteCandidate = async () => {
+      throw new Error("not a staged candidate");
+    };
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.promote.length).toBe(promoteCalls);
+    expect(getFeedback(feedbackIds[0])!.status).toBe("completed");
+    expect(capturesForVersion(versionId, { attempt, kind: "reference" })).toHaveLength(2);
+    const rows = getDb().prepare("SELECT status, artifact_json FROM iteration_stages WHERE iteration_id = ? AND stage = 'override'").all(iterationId) as { status: string; artifact_json: string }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("passed");
+    expect(JSON.parse(rows[0].artifact_json)).toMatchObject({ actor: "op", reason: "customer accepted layout", versionId });
+    expect(route(`org-${slug}.localhost`)?.version).toBe(versionId);
   });
 });
 

@@ -47,6 +47,8 @@ import {
   stageCandidate as realStageCandidate,
   promoteCandidate as realPromoteCandidate,
   discardCandidate as realDiscardCandidate,
+  candidateReady as realCandidateReady,
+  confirmActiveVersionRoute,
   type StageCandidateResult,
 } from "./publish";
 import {
@@ -109,6 +111,8 @@ export interface PipelineDeps {
   promoteCandidate?: (versionId: number) => Promise<void>;
   /** Discard a staged candidate (default: real discardCandidate). */
   discardCandidate?: (versionId: number) => Promise<void>;
+  /** Readiness probe for a persisted candidate (default: readyz on both ports). */
+  candidateReady?: (versionId: number) => Promise<boolean>;
   /** Candidate screenshot capture (default: real captureReviewSet). */
   captureReviewSet?: (opts: CaptureReviewSetOptions) => Promise<string[]>;
   /** Vision review (default: real runReview over the resolved runAgent). */
@@ -598,6 +602,7 @@ interface ResolvedDeps {
   stageCandidate: (versionId: number) => Promise<StageCandidateResult>;
   promoteCandidate: (versionId: number) => Promise<void>;
   discardCandidate: (versionId: number) => Promise<void>;
+  candidateReady: (versionId: number) => Promise<boolean>;
   captureReviewSet: (opts: CaptureReviewSetOptions) => Promise<string[]>;
   runReview: (args: RunReviewArgs) => Promise<ReviewReport>;
   diffStat: (slug: string, sha: string) => string;
@@ -618,6 +623,7 @@ function resolveDeps(deps: PipelineDeps = {}): ResolvedDeps {
     stageCandidate: deps.stageCandidate ?? ((versionId: number) => realStageCandidate(versionId)),
     promoteCandidate: deps.promoteCandidate ?? ((versionId: number) => realPromoteCandidate(versionId)),
     discardCandidate: deps.discardCandidate ?? ((versionId: number) => realDiscardCandidate(versionId)),
+    candidateReady: deps.candidateReady ?? ((versionId: number) => realCandidateReady(versionId)),
     captureReviewSet: deps.captureReviewSet ?? ((opts: CaptureReviewSetOptions) => realCaptureReviewSet(opts)),
     runReview:
       deps.runReview ??
@@ -914,6 +920,7 @@ async function runStageStage(ctx: ExecContext, attempt: number): Promise<StageOu
   const sha = ctx.commitSha;
   if (!sha) throw new Error(`iteration ${ctx.iterationId} has no implement commit for stage stage`);
 
+  const previousVersionId = mustLoadIteration(ctx.iterationId).version_id;
   let versionId = reusableVersionId(ctx);
   if (versionId === null) {
     if (!ctx.validation || !ctx.validation.ok) {
@@ -928,6 +935,17 @@ async function runStageStage(ctx: ExecContext, attempt: number): Promise<StageOu
     updateIterationColumns(ctx.iterationId, { versionId });
   }
   ctx.versionId = versionId;
+
+  // Defensive cleanup for crash/correction windows: an older candidate from
+  // this same iteration must not retain a live token/procs once a replacement
+  // is staged. Active/superseded rows are never discarded by this helper.
+  if (previousVersionId !== null && previousVersionId !== versionId) {
+    try {
+      await discardCandidateIfStaged(ctx, previousVersionId);
+    } catch (err) {
+      return { type: "infra", stageId, error: `discard previous candidate failed: ${errMessage(err)}` };
+    }
+  }
 
   try {
     await ctx.deps.prepareCandidate?.(versionId);
@@ -1162,18 +1180,16 @@ async function discardCandidateIfStaged(ctx: ExecContext, versionId: number): Pr
   const row = getDb().prepare("SELECT state FROM preview_versions WHERE id = ?").get(versionId) as
     | { state: string }
     | undefined;
-  if (!row || row.state === "discarded") return;
+  if (!row || row.state !== "candidate") return;
   await ctx.deps.discardCandidate(versionId);
 }
 
 /**
- * Respawn-check for resumed attempts (fix round 1, I2): after a worker
- * restart the staged candidate's procs are dead even though its row
- * still says `candidate`. When resuming at review/promote, re-stage
- * (stageCandidate rebuilds + respawns) before review/promote proceeds.
- * Callers must apply the blocking-report check FIRST: a discarded
- * candidate (blocking review) is never re-staged here — the
- * correction/escalation path governs it.
+ * Readiness-check for capture/review/promote. A healthy staged candidate is
+ * reused without another build; a dead one is restaged (which rebuilds and
+ * respawns it), and a failed restage is an infra pause. Callers must apply
+ * the blocking-report check FIRST: a discarded candidate is never restaged
+ * here — the correction/escalation path governs it.
  */
 async function ensureCandidateRespawned(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
   const versionId = ctx.versionId;
@@ -1182,6 +1198,16 @@ async function ensureCandidateRespawned(ctx: ExecContext, attempt: number): Prom
     | { state: string }
     | undefined;
   if (!row || row.state !== "candidate") return { type: "passed" };
+  let healthy = false;
+  try {
+    healthy = await ctx.deps.candidateReady(versionId);
+  } catch {
+    healthy = false; // probe failure means dead: restage or pause, never assume ready
+  }
+  if (healthy) {
+    ctx.token ??= tokenForVersion(versionId);
+    return { type: "passed" };
+  }
   const stageId = startStage(ctx.iterationId, attempt, "stage");
   try {
     const staged = await ctx.deps.stageCandidate(versionId);
@@ -1198,6 +1224,13 @@ async function ensureCandidateRespawned(ctx: ExecContext, attempt: number): Prom
   } catch (err) {
     return { type: "infra", stageId, error: `re-stage candidate failed: ${errMessage(err)}` };
   }
+}
+
+function isActiveVersion(versionId: number): boolean {
+  const row = getDb().prepare("SELECT state, is_active AS isActive FROM preview_versions WHERE id = ?").get(versionId) as
+    | { state: string; isActive: number }
+    | undefined;
+  return row?.state === "active" && row.isActive === 1;
 }
 
 async function runPromoteStage(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
@@ -1219,10 +1252,28 @@ async function runPromoteStage(ctx: ExecContext, attempt: number): Promise<Stage
   if (versionId === null) {
     return { type: "infra", stageId, error: "promote: no staged candidate version" };
   }
-  try {
-    await ctx.deps.promoteCandidate(versionId);
-  } catch (err) {
-    return { type: "infra", stageId, error: `promote failed: ${errMessage(err)}` };
+  ctx.versionId = versionId;
+  const alreadyActive = isActiveVersion(versionId);
+  if (alreadyActive) {
+    // Crash window: flipActiveVersion committed, but this stage/completion
+    // did not. Confirm the route and finish finalization WITHOUT flipping
+    // (promoteCandidate correctly rejects a second flip as non-candidate).
+    try {
+      confirmActiveVersionRoute(versionId);
+    } catch (err) {
+      return { type: "infra", stageId, error: `post-promote route confirmation failed: ${errMessage(err)}` };
+    }
+  } else {
+    // Capture/review may have happened long ago (or before a restart). Never
+    // flip to persisted ports without a fresh readiness probe immediately
+    // before promote; restage a dead candidate or pause if restaging fails.
+    const readiness = await ensureCandidateRespawned(ctx, attempt);
+    if (readiness.type === "infra") return readiness;
+    try {
+      await ctx.deps.promoteCandidate(versionId);
+    } catch (err) {
+      return { type: "infra", stageId, error: `promote failed: ${errMessage(err)}` };
+    }
   }
   // Promote is irreversible (route flipped); a re-label failure must not
   // strand the iteration half-promoted — record it on the artifact.
@@ -1235,6 +1286,7 @@ async function runPromoteStage(ctx: ExecContext, attempt: number): Promise<Stage
   }
   passStage(stageId, {
     versionId,
+    alreadyActive,
     referenceCapturesRelabeled: relabeled,
     ...(relabelError ? { relabelError } : {}),
   });
@@ -1356,11 +1408,30 @@ async function executePipeline(
     } else {
       const gates = latestStageArtifact(ctx.iterationId, "gates", attempt);
       const gv = (gates?.validation ?? {}) as { ok?: unknown; checks?: unknown; buildLog?: unknown };
+      const scope = (gates?.scope ?? {}) as { ok?: unknown };
       ctx.validation = {
         ok: gv.ok === true,
         checks: Array.isArray(gv.checks) ? (gv.checks as ValidationResult["checks"]) : [],
         buildLog: typeof gv.buildLog === "string" ? gv.buildLog : "",
       };
+      // A gates row is passed when the gates EVALUATED, including when the
+      // outcome was a correction. On crash/resume, honor the complete
+      // top-level artifact before staging: nested validation.ok is true for
+      // scope-only failures and must never promote an out-of-scope commit.
+      const recordedFailures = Array.isArray(gates?.failures) ? gates.failures.map((f) => String(f)) : [];
+      const gatesFailed =
+        !!gates &&
+        (gates.ok === false || recordedFailures.length > 0 || gv.ok === false || scope.ok === false);
+      if (gatesFailed) {
+        const failures = recordedFailures.length > 0 ? recordedFailures : ["gates failed"];
+        const correctionOut: Extract<StageOutcome, { type: "correction" }> = {
+          type: "correction",
+          context: { gateFailures: failures },
+          summary: failures.join("; "),
+        };
+        if (applyCorrection(correctionOut)) return;
+        continue;
+      }
     }
 
     // ---- stage ----
@@ -1387,6 +1458,15 @@ async function executePipeline(
 
     // ---- capture ----
     if (shouldRun("capture")) {
+      // A restart during capture loses the candidate's in-memory procs.
+      // Probe before reusing its persisted token/ports; restage only if dead.
+      if (firstAttempt && resumeFrom === "capture") {
+        const respawn = await ensureCandidateRespawned(ctx, attempt);
+        if (respawn.type === "infra") {
+          pauseAt(ctx, respawn.stageId, respawn.error);
+          return;
+        }
+      }
       const out = await runCaptureStage(ctx, attempt);
       if (out.type === "infra") {
         pauseAt(ctx, out.stageId, out.error);
@@ -1572,6 +1652,32 @@ export async function resumeIteration(iterationId: number, deps?: PipelineDeps):
   const feedbackIds = feedbackIdsFor(iterationId);
   const kind: PipelineKind = feedbackIds.length > 0 ? "iteration" : "generate";
   const profile = kind === "generate" ? getOrganization(slug)?.project?.profile : undefined;
+  const overrideStage = latestOverrideStage(iterationId, row.attempt);
+  if (overrideStage) {
+    let artifact: OverrideArtifact;
+    try {
+      artifact = JSON.parse(overrideStage.artifact_json ?? "") as OverrideArtifact;
+    } catch {
+      throw new Error(`iteration ${iterationId}: override write-ahead artifact is unreadable`);
+    }
+    if (
+      typeof artifact.actor !== "string" ||
+      typeof artifact.reason !== "string" ||
+      !Number.isInteger(artifact.versionId)
+    ) {
+      throw new Error(`iteration ${iterationId}: override write-ahead artifact is incomplete`);
+    }
+    transitionIteration(iterationId, "running", { error: null });
+    const ctx = baseContext({ iterationId, slug, kind, feedbackIds, profile, deps });
+    try {
+      await continueOverride(ctx, overrideStage.id, artifact);
+    } catch (err) {
+      const message = `override resume failed: ${errMessage(err)}`;
+      failStage(overrideStage.id, message);
+      transitionIteration(iterationId, "paused", { error: truncate(message, 4000) });
+    }
+    return;
+  }
   const point = resumePoint(iterationId);
   if (point === null) {
     // Every stage of the current attempt already passed (crash between
@@ -1619,6 +1725,93 @@ export async function retryEscalated(iterationId: number, deps?: PipelineDeps): 
   const kind: PipelineKind = feedbackIds.length > 0 ? "iteration" : "generate";
   const profile = kind === "generate" ? getOrganization(slug)?.project?.profile : undefined;
   await runPipeline({ iterationId, slug, kind, feedbackIds, profile, deps });
+}
+
+interface OverrideArtifact {
+  actor: string;
+  reason: string;
+  versionId: number;
+  commitSha: string;
+  overriddenDefectIds: string[];
+  referenceCapturesRelabeled?: number;
+  relabelError?: string;
+}
+
+interface OverrideStageRow {
+  id: number;
+  attempt: number;
+  status: string;
+  artifact_json: string | null;
+}
+
+function latestOverrideStage(iterationId: number, attempt: number): OverrideStageRow | null {
+  const row = getDb()
+    .prepare("SELECT id, attempt, status, artifact_json FROM iteration_stages WHERE iteration_id = ? AND attempt = ? AND stage = 'override' ORDER BY id DESC LIMIT 1")
+    .get(iterationId, attempt) as OverrideStageRow | undefined;
+  return row ?? null;
+}
+
+/** Insert or reuse the single override write-ahead row for this attempt. */
+function writeOverrideAhead(iterationId: number, attempt: number, artifact: OverrideArtifact): number {
+  runMigrations();
+  const existing = latestOverrideStage(iterationId, attempt);
+  const json = JSON.stringify(artifact);
+  if (existing) {
+    getDb()
+      .prepare("UPDATE iteration_stages SET status = 'running', artifact_json = ?, error = NULL, finished_at = NULL WHERE id = ?")
+      .run(json, existing.id);
+    return existing.id;
+  }
+  return (
+    getDb()
+      .prepare("INSERT INTO iteration_stages (iteration_id, attempt, stage, status, artifact_json) VALUES (?, ?, 'override', 'running', ?) RETURNING id")
+      .get(iterationId, attempt, json) as { id: number }
+  ).id;
+}
+
+/** Continue an override from its durable write-ahead row; safe after the flip. */
+async function continueOverride(ctx: ExecContext, stageId: number, artifact: OverrideArtifact): Promise<void> {
+  const versionId = artifact.versionId;
+  ctx.versionId = versionId;
+  if (isActiveVersion(versionId)) {
+    confirmActiveVersionRoute(versionId);
+  } else {
+    const version = getDb().prepare("SELECT state FROM preview_versions WHERE id = ?").get(versionId) as
+      | { state: string }
+      | undefined;
+    if (!version) throw new Error(`cannot override: version ${versionId} no longer exists`);
+    if (version.state === "candidate") {
+      const readiness = await ensureCandidateRespawned(ctx, iterationAttempt(ctx));
+      if (readiness.type === "infra") throw new Error(readiness.error);
+    } else {
+      const staged = await ctx.deps.stageCandidate(versionId);
+      ctx.token = staged.reviewToken;
+    }
+    await ctx.deps.promoteCandidate(versionId);
+  }
+
+  let relabeled = 0;
+  let relabelError: string | undefined;
+  try {
+    relabeled = markCapturesReference(versionId, iterationAttempt(ctx));
+  } catch (err) {
+    relabelError = errMessage(err);
+  }
+  const finalArtifact: OverrideArtifact = {
+    ...artifact,
+    referenceCapturesRelabeled: artifact.referenceCapturesRelabeled ?? relabeled,
+    ...(relabelError ? { relabelError } : {}),
+  };
+  getDb()
+    .prepare("UPDATE iteration_stages SET status = 'passed', artifact_json = ?, error = NULL, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?")
+    .run(JSON.stringify(finalArtifact), stageId);
+  transitionIteration(ctx.iterationId, "completed", { versionId, error: null });
+  const note = `shipped in preview version ${versionId} (escalation overridden by ${artifact.actor}: ${artifact.reason})`;
+  for (const fid of ctx.feedbackIds) settleFeedback(ctx.iterationId, fid, "completed", note);
+}
+
+function iterationAttempt(ctx: ExecContext): number {
+  return mustLoadIteration(ctx.iterationId).attempt;
 }
 
 /**
@@ -1682,53 +1875,38 @@ export async function overrideEscalation(
     | undefined;
   if (!version) throw new Error(`cannot override: escalated version ${versionId} no longer exists`);
 
-  const resolved = resolveDeps(deps);
-  // Claim the single-flight `running` slot FIRST (fix round 1, I1): if
-  // another iteration is running, the partial unique index throws here
-  // before anything is staged/promoted. On stage/promote failure the
-  // iteration is restored to `escalated` (operator may retry override).
+  const slug = slugForIteration(row);
+  const feedbackIds = feedbackIdsFor(iterationId);
+  const kind: PipelineKind = feedbackIds.length > 0 ? "iteration" : "generate";
+  const ctx = baseContext({ iterationId, slug, kind, feedbackIds, deps });
+  ctx.report = report;
+  const artifact: OverrideArtifact = {
+    actor: actorTrimmed,
+    reason: reasonTrimmed,
+    versionId,
+    commitSha: version.commit_sha,
+    overriddenDefectIds: blocking.map((d) => d.id),
+  };
+  // Claim the single-flight slot before any mutation, then persist the
+  // actor/reason write-ahead BEFORE staging/promotion. A crash after the
+  // flip can now be finalized explicitly without another override row.
   const originalError = row.error;
   transitionIteration(iterationId, "running", { versionId, error: null });
+  const overrideStageId = writeOverrideAhead(iterationId, row.attempt, artifact);
   try {
-    await resolved.stageCandidate(versionId);
-    await resolved.promoteCandidate(versionId);
+    await continueOverride(ctx, overrideStageId, artifact);
   } catch (err) {
     try {
-      transitionIteration(iterationId, "escalated", { versionId, error: originalError });
+      if (isActiveVersion(versionId)) {
+        transitionIteration(iterationId, "paused", { versionId, error: errMessage(err) });
+      } else {
+        transitionIteration(iterationId, "escalated", { versionId, error: originalError });
+      }
     } catch {
-      // Restore is best-effort; the original failure is what matters.
+      // Restore/pause is best-effort; preserve the original failure.
     }
     throw err;
   }
-  let relabeled = 0;
-  try {
-    relabeled = markCapturesReference(versionId, row.attempt);
-  } catch {
-    relabeled = 0; // promote already flipped; mirrors the promote-stage ruling
-  }
-
-  runMigrations();
-  getDb()
-    .prepare(
-      `INSERT INTO iteration_stages (iteration_id, attempt, stage, status, artifact_json, finished_at)
-       VALUES (?, ?, 'override', 'passed', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`
-    )
-    .run(
-      iterationId,
-      row.attempt,
-      JSON.stringify({
-        actor: actorTrimmed,
-        reason: reasonTrimmed,
-        versionId,
-        commitSha: version.commit_sha,
-        referenceCapturesRelabeled: relabeled,
-        overriddenDefectIds: blocking.map((d) => d.id),
-      })
-    );
-
-  transitionIteration(iterationId, "completed", { versionId, error: null });
-  const note = `shipped in preview version ${versionId} (escalation overridden by ${actorTrimmed}: ${reasonTrimmed})`;
-  for (const fid of feedbackIdsFor(iterationId)) settleFeedback(iterationId, fid, "completed", note);
 }
 
 /** Ops/review helper: latest parsed stage artifact (not part of the brief surface). */

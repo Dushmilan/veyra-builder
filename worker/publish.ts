@@ -646,6 +646,18 @@ async function stageLocked(
   };
   const api = await spawn("api", spawnOpts);
   const web = await spawn("web", spawnOpts);
+  const previous = running.get(versionId);
+  if (previous) {
+    running.delete(versionId);
+    try {
+      // Restaging one version replaces its candidate pair; never overwrite
+      // the only process handles while leaving the old pair alive.
+      await Promise.all([previous.api.stop(), previous.web.stop()]);
+    } catch (err) {
+      await Promise.allSettled([api.stop(), web.stop()]);
+      throw err;
+    }
+  }
   running.set(versionId, { api, web });
 
   const wait = deps.waitReady ?? ((url: string) => waitForReadyz(url));
@@ -707,6 +719,52 @@ function markCandidate(versionId: number, ports: VersionPorts): string {
     }
   }
   throw new Error(`cannot stage candidate for preview version ${versionId}: review token collision`);
+}
+
+/**
+ * Probe a persisted candidate immediately before capture/promote. Both the
+ * API and the web proxy path must answer readyz; any missing state/ports or
+ * probe error means "dead", so the caller restages or pauses instead of
+ * flipping the customer route to an unreachable preview.
+ */
+export async function candidateReady(
+  versionId: number,
+  waitReady?: (url: string) => Promise<void>
+): Promise<boolean> {
+  runMigrations();
+  const row = getDb()
+    .prepare("SELECT state, api_port AS apiPort, web_port AS webPort FROM preview_versions WHERE id = ?")
+    .get(versionId) as { state: string; apiPort: number | null; webPort: number | null } | undefined;
+  if (!row || row.state !== "candidate" || row.apiPort == null || row.webPort == null) return false;
+  const probe =
+    waitReady ??
+    ((url: string) => waitForReadyz(url, { timeoutMs: 1_000, intervalMs: 100 }));
+  try {
+    await probe(`http://127.0.0.1:${row.apiPort}/api/v1/readyz`);
+    await probe(`http://127.0.0.1:${row.webPort}/api/v1/readyz`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Restore/confirm the in-memory route for an already-active version. */
+export function confirmActiveVersionRoute(versionId: number): void {
+  runMigrations();
+  const ctx = getVersionContext(versionId);
+  const row = getDb()
+    .prepare("SELECT state, is_active AS isActive, api_port AS apiPort, web_port AS webPort FROM preview_versions WHERE id = ?")
+    .get(versionId) as { state: string; isActive: number; apiPort: number | null; webPort: number | null };
+  if (row.state !== "active" || row.isActive !== 1 || row.apiPort == null || row.webPort == null) {
+    throw new Error(`cannot confirm active route for preview version ${versionId}: version is not active with bound ports`);
+  }
+  updateRoute({
+    host: ctx.host,
+    orgSlug: ctx.slug,
+    version: versionId,
+    apiPort: row.apiPort,
+    webPort: row.webPort,
+  });
 }
 
 /**
@@ -797,6 +855,14 @@ export async function discardCandidate(versionId: number): Promise<void> {
   runMigrations();
   const ctx = getVersionContext(versionId);
   await withEnvPublishLock(ctx.envId, async () => {
+    const row = getDb().prepare("SELECT state FROM preview_versions WHERE id = ?").get(versionId) as
+      | { state: string }
+      | undefined;
+    if (!row) throw new Error(`unknown preview version ${versionId}`);
+    if (row.state === "discarded") return;
+    if (row.state !== "candidate") {
+      throw new Error(`cannot discard preview version ${versionId}: expected candidate, got ${row.state}`);
+    }
     const procs = running.get(versionId);
     if (procs) {
       running.delete(versionId);

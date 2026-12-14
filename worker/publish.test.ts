@@ -10,6 +10,7 @@ import {
   buildEnvExtra,
   buildHomeDir,
   buildRelease,
+  candidateReady,
   discardCandidate,
   previewEnvFor,
   promoteCandidate,
@@ -346,6 +347,22 @@ describe("candidate staging (stage/promote split)", () => {
     expect(route("org-acme.localhost")?.version).toBe(oldId);
   });
 
+  test("candidateReady probes both persisted preview ports and fails closed", async () => {
+    const id = seedVersion("ready-candidate", SHA_A);
+    await stageCandidate(id, okDeps({ findPorts: async () => ({ apiPort: 4695, webPort: 4696 }) }));
+    const urls: string[] = [];
+    await expect(candidateReady(id, async (url) => {
+      urls.push(url);
+    })).resolves.toBe(true);
+    expect(urls).toEqual([
+      "http://127.0.0.1:4695/api/v1/readyz",
+      "http://127.0.0.1:4696/api/v1/readyz",
+    ]);
+    await expect(candidateReady(id, async () => {
+      throw new Error("connection refused");
+    })).resolves.toBe(false);
+  });
+
   test("discard stops candidate procs, clears token, keeps active", async () => {
     const oldId = seedVersion("acme", SHA_A);
     await publishVersion(oldId, okDeps({ findPorts: async () => ({ apiPort: 4681, webPort: 4682 }) }));
@@ -372,6 +389,58 @@ describe("candidate staging (stage/promote split)", () => {
     expect(routeForRequest("org-acme.localhost", staged.reviewToken)?.version).toBe(oldId);
     await expect(promoteCandidate(newId)).rejects.toThrow(/candidate/i);
     expect(route("org-acme.localhost")?.version).toBe(oldId);
+  });
+
+  test("restaging one version stops the prior candidate pair exactly once", async () => {
+    const id = seedVersion("restage-candidate", SHA_A);
+    const stops = [0, 0];
+    let pair = 0;
+    const deps = okDeps({
+      spawnPreview: async () => {
+        const current = pair;
+        return {
+          stop: async () => {
+            stops[current] += 1;
+          },
+        };
+      },
+    });
+    await stageCandidate(id, deps);
+    pair = 1;
+    await stageCandidate(id, deps);
+    expect(stops).toEqual([2, 0]);
+  });
+
+  test("discarding an already-discarded candidate is a no-op", async () => {
+    const id = seedVersion("discard-idempotent", SHA_A);
+    let stops = 0;
+    await stageCandidate(id, okDeps({
+      spawnPreview: async () => ({ stop: async () => { stops += 1; } }),
+    }));
+    await discardCandidate(id);
+    expect(stops).toBe(2);
+    await expect(discardCandidate(id)).resolves.toBeUndefined();
+    expect(stops).toBe(2);
+    expect(versionRow(id).state).toBe("discarded");
+  });
+
+  test("discard refuses active and superseded rows without stopping their procs", async () => {
+    const active = seedVersion("discard-guards", SHA_A);
+    let activeStops = 0;
+    await publishVersion(active, okDeps({
+      spawnPreview: async () => ({ stop: async () => { activeStops += 1; } }),
+    }));
+    await expect(discardCandidate(active)).rejects.toThrow(/active|candidate/i);
+    expect(versionRow(active).state).toBe("active");
+    expect(versionRow(active).is_active).toBe(1);
+    expect(activeStops).toBe(0);
+
+    const next = seedVersion("discard-guards", SHA_B);
+    await publishVersion(next, okDeps());
+    expect(versionRow(active).state).toBe("superseded");
+    await expect(discardCandidate(active)).rejects.toThrow(/superseded|candidate/i);
+    expect(versionRow(active).state).toBe("superseded");
+    expect(versionRow(next).state).toBe("active");
   });
 
   test("candidate token never influences feedback stamping", async () => {

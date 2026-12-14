@@ -285,6 +285,15 @@ describe("resumePoint", () => {
     expect(resumePoint(id)).toEqual({ attempt: 0, stage: "implement" });
   });
 
+  test.each([1, 2])("a stored contract is an implicitly passed plan for correction attempt %i", (attempt) => {
+    const id = seedIteration("running");
+    getDb()
+      .prepare("UPDATE customization_iterations SET attempt = ?, planner_spec_json = ? WHERE id = ?")
+      .run(attempt, JSON.stringify({ objective: "reused" }), id);
+    failStage(startStage(id, attempt, "implement"), "infra pause");
+    expect(resumePoint(id)).toEqual({ attempt, stage: "implement" });
+  });
+
   test("unknown iteration has no resume point", () => {
     expect(resumePoint(999_999)).toBeNull();
   });

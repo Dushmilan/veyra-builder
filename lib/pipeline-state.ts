@@ -256,6 +256,11 @@ export function resumePoint(iterationId: number): { attempt: number; stage: stri
   const latestStatusByStage = new Map<string, string>();
   for (const row of rows) latestStatusByStage.set(row.stage, row.status);
   for (const stage of ITERATION_STAGES) {
+    // Corrections never write a plan row: they reuse attempt 0's validated
+    // contract. A persisted contract is therefore the implicit passed-plan
+    // artifact for attempts 1–2; without this credit resume restarts at plan
+    // and reruns implement plus every downstream stage.
+    if (stage === "plan" && currentAttempt > 0 && iteration.planner_spec_json) continue;
     if (latestStatusByStage.get(stage) !== "passed") return { attempt: currentAttempt, stage };
   }
   return null;

@@ -1897,9 +1897,9 @@ export async function overrideEscalation(
   // actor/reason write-ahead BEFORE staging/promotion. A crash after the
   // flip can now be finalized explicitly without another override row.
   const originalError = row.error;
-  transitionIteration(iterationId, "running", { versionId, error: null });
-  const overrideStageId = writeOverrideAhead(iterationId, row.attempt, artifact);
   try {
+    transitionIteration(iterationId, "running", { versionId, error: null });
+    const overrideStageId = writeOverrideAhead(iterationId, row.attempt, artifact);
     await continueOverride(ctx, overrideStageId, artifact);
   } catch (err) {
     try {

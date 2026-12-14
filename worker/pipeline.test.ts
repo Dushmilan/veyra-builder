@@ -1104,6 +1104,43 @@ describe("final review: post-flip finalization", () => {
     expect(JSON.parse(rows[0].artifact_json)).toMatchObject({ actor: "op", reason: "customer accepted layout" });
   });
 
+  test("write-ahead failure restores escalated and a subsequent override retry succeeds", async () => {
+    const slug = "override-write-ahead-failure";
+    const { h, iterationId, feedbackIds, versionId } = await seedVisualEscalation(slug);
+    const activeBefore = activeVersionId(slug);
+    const before = { stage: h.calls.stage.length, promote: h.calls.promote.length };
+    getDb().exec(`
+      CREATE TRIGGER fail_override_write_ahead
+      BEFORE INSERT ON iteration_stages
+      WHEN NEW.stage = 'override'
+      BEGIN
+        SELECT RAISE(ABORT, 'forced override write-ahead failure');
+      END
+    `);
+
+    try {
+      await expect(overrideEscalation(iterationId, "op", "customer accepted layout", h.deps)).rejects.toThrow(/forced override write-ahead failure/);
+      expect(iterationRow(iterationId).status).toBe("escalated");
+      expect(h.calls.stage.length).toBe(before.stage);
+      expect(h.calls.promote.length).toBe(before.promote);
+      expect(activeVersionId(slug)).toBe(activeBefore);
+      expect(versionState(versionId)).toBe("discarded");
+      expect(getFeedback(feedbackIds[0])!.status).toBe("needs-clarification");
+      expect(getDb().prepare("SELECT COUNT(*) AS n FROM iteration_stages WHERE iteration_id = ? AND stage = 'override'").get(iterationId)).toEqual({ n: 0 });
+    } finally {
+      getDb().exec("DROP TRIGGER IF EXISTS fail_override_write_ahead");
+    }
+
+    await overrideEscalation(iterationId, "op", "customer accepted layout", h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(getFeedback(feedbackIds[0])!.status).toBe("completed");
+    expect(activeVersionId(slug)).toBe(versionId);
+    expect(h.calls.promote.length).toBe(before.promote + 1);
+    const rows = getDb().prepare("SELECT status FROM iteration_stages WHERE iteration_id = ? AND stage = 'override'").all(iterationId) as { status: string }[];
+    expect(rows).toEqual([{ status: "passed" }]);
+  });
+
   test("crash after override flip resumes with reason intact and no second flip or override row", async () => {
     const slug = "post-flip-override";
     const { h, iterationId, feedbackIds, versionId } = await seedVisualEscalation(slug);

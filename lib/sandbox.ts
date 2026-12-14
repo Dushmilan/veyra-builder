@@ -25,7 +25,8 @@ import { dirname, join } from "node:path";
  *      the real memory backstop here.
  *   3. bwrap user namespace: --unshare-pid --die-with-parent, read-only
  *      /usr + /etc/ssl, tmpfs /tmp, ONLY the org worktree + per-run home
- *      bound rw. The host auth.json is never bound; the parent reads it and
+ *      bound rw (worktree ro / extra binds only via SandboxTarget opt-in).
+ *      The host auth.json is never bound; the parent reads it and
  *      injects a scoped copy + env key (single-key behavior preserved).
  *   4. Network: VEYRA_SANDBOX_NET=off (default) keeps host networking so the
  *      agent can reach the model provider + npm registry. =restricted adds
@@ -324,7 +325,7 @@ export function systemdScopePrefix(
 // ---------------------------------------------------------------------------
 
 export interface SandboxTarget {
-  /** Org worktree, bound rw at the same path. */
+  /** Org worktree, bound rw at the same path (ro when worktreeReadOnly). */
   worktree: string;
   /** Per-run sandbox HOME, bound rw at the same path. */
   home: string;
@@ -332,6 +333,12 @@ export interface SandboxTarget {
   command: string;
   /** Args for the command (NOT including argv[0]). */
   cmdArgs: string[];
+  /** Bind the worktree --ro-bind instead of --bind. Default false. */
+  worktreeReadOnly?: boolean;
+  /** Extra paths bound rw at the same path, after home. Default []. */
+  extraRwBinds?: string[];
+  /** Extra paths bound ro at the same path, after the worktree, before home. Default []. */
+  extraRoBinds?: string[];
   net?: SandboxNetMode;
   /**
    * Exact environment for the inner proc. Emitted as --clearenv + --setenv
@@ -381,9 +388,10 @@ const OPTIONAL_RO_BINDS = [
 
 /**
  * Build the sandboxed argv for one command. Bind surface, by design:
- * ro /usr (+ merged-usr symlinks), ro system files above, rw worktree, rw
- * home, tmpfs /tmp, ro dir of the command binary (+ node runtime dir when
- * the command is a script). Everything else — other org worktrees, the data
+ * ro /usr (+ merged-usr symlinks), ro system files above, worktree (rw, or
+ * ro when worktreeReadOnly), extraRoBinds (ro), rw home, extraRwBinds (rw),
+ * tmpfs /tmp, ro dir of the command binary (+ node runtime dir when the
+ * command is a script). Everything else — other org worktrees, the data
  * dir, the host auth.json — is simply absent from the namespace.
  */
 export function buildSandboxArgv(
@@ -467,8 +475,10 @@ export function buildSandboxArgv(
   } catch {
     // Non-fatal: non-node commands don't need this.
   }
-  args.push("--bind", target.worktree, target.worktree);
+  args.push(target.worktreeReadOnly ? "--ro-bind" : "--bind", target.worktree, target.worktree);
+  for (const p of target.extraRoBinds ?? []) args.push("--ro-bind", p, p);
   args.push("--bind", target.home, target.home);
+  for (const p of target.extraRwBinds ?? []) args.push("--bind", p, p);
   if (net === "restricted") args.push("--unshare-net");
   return { wrapper: "bwrap", argv: [bwrapBin(env), ...args, cmdPath, ...target.cmdArgs] };
 }

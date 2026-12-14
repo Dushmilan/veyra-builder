@@ -412,6 +412,31 @@ describeSandbox("sandbox network restriction (flag-gated scaffold)", () => {
   });
 });
 
+describeSandbox("sandbox bind profiles", () => {
+  // "/bin/true", not the brief's "true": resolveCommandPath fails closed on
+  // the shell builtin (command -v true => "true", not a path).
+  test("read-only worktree binds ro", () => {
+    const { argv } = buildSandboxArgv({ worktree: "/wt", home: "/home", command: "/bin/true", cmdArgs: [], worktreeReadOnly: true });
+    // Slice offsets corrected from the brief's -2/+1 (that window is
+    // [prev, flag, src] and can never equal the 3-tuple below).
+    expect(argv.slice(argv.indexOf("/wt") - 1, argv.indexOf("/wt") + 2)).toEqual(["--ro-bind", "/wt", "/wt"]);
+    // Brief asserted no "--bind" anywhere, but Step 3 keeps home rw-bound;
+    // the intent is the worktree is not rw — here home is the only --bind.
+    expect(argv.filter((a) => a === "--bind")).toEqual(["--bind"]);
+    expect(argv[argv.indexOf("/home") - 1]).toBe("--bind");
+  });
+  test("extra rw bind emitted after home", () => {
+    const { argv } = buildSandboxArgv({ worktree: "/wt", home: "/h", command: "/bin/true", cmdArgs: [], extraRwBinds: ["/shots"] });
+    expect(argv.slice(argv.indexOf("/shots") - 1, argv.indexOf("/shots") + 1)).toEqual(["--bind", "/shots"]);
+    expect(argv.indexOf("/shots")).toBeGreaterThan(argv.indexOf("/h"));
+  });
+  test("extra ro binds emitted before home", () => {
+    const { argv } = buildSandboxArgv({ worktree: "/wt", home: "/h", command: "/bin/true", cmdArgs: [], extraRoBinds: ["/ref"] });
+    expect(argv.slice(argv.indexOf("/ref") - 1, argv.indexOf("/ref") + 1)).toEqual(["--ro-bind", "/ref"]);
+    expect(argv.indexOf("/ref")).toBeLessThan(argv.indexOf("/h"));
+  });
+});
+
 describe("process-group kill", () => {
   test("killProcessGroup takes down a detached tree (leader + grandchild)", async () => {
     const child = spawn("sh", ["-c", "sleep 60 & sleep 60"], {

@@ -8,10 +8,11 @@ import { consultingProfile } from "./seed-templates/consulting";
 import { agencyProfile } from "./seed-templates/agency";
 import { servicesProfile } from "./seed-templates/services";
 import { closeDb, runMigrations } from "./db";
+import { SEED_DEV_PASSWORD } from "./dev-seed-credential";
 
-// Dev-only plaintext for seeded users. Test-local on purpose: production
-// code paths (lib/seed.ts) export only the hash and cannot import this.
-const SEED_PASSWORD = "Preview123!";
+// Dev-only plaintext for seeded users lives in lib/dev-seed-credential.ts
+// (worker-side only, for the capture worker's seeded login). Production
+// code paths (lib/seed.ts) export only the hash and cannot import it.
 
 // Isolate Builder sqlite side effects under tmp so seed tests never touch
 // the developer checkout's data/ dir.
@@ -67,7 +68,7 @@ describe("profile-driven preview seeding", () => {
       expect(u.passwordHash).toMatch(/^\$argon2id\$v=19\$m=65536,t=3,p=2\$/);
       // Real verify round-trip: the stored hash must accept the dev-only
       // password and reject anything else, as `password.Verify` would.
-      await expect(argon2.verify(u.passwordHash, SEED_PASSWORD)).resolves.toBe(true);
+      await expect(argon2.verify(u.passwordHash, SEED_DEV_PASSWORD)).resolves.toBe(true);
       await expect(argon2.verify(u.passwordHash, "wrong-password")).resolves.toBe(false);
     }
   });

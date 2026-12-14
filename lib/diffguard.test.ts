@@ -3,7 +3,13 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDiff, assertValidSha, checkProtectedPaths, scanMigrationSql } from "./diffguard";
+import {
+  checkDiff,
+  assertValidSha,
+  changedPathsForSha,
+  checkProtectedPaths,
+  scanMigrationSql,
+} from "./diffguard";
 
 /** Minimal git repo; returns its dir. Files are committed one commit per entry. */
 function makeRepo(commits: Record<string, string>[]): { dir: string } {
@@ -26,6 +32,35 @@ function makeRepo(commits: Record<string, string>[]): { dir: string } {
 
 function head(dir: string): string {
   return execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+}
+
+function revParse(dir: string, rev: string): string {
+  return execFileSync("git", ["rev-parse", rev], { cwd: dir, encoding: "utf8" }).trim();
+}
+
+const MIRROR_ENV_KEYS = ["BUILDER_SOURCE_REPO", "BUILDER_MIRROR_PATH", "BUILDER_DATA_DIR"] as const;
+
+/**
+ * Point the default bare mirror (ensureMirror) at a throwaway bare clone of
+ * `repoDir`, so changedPathsForSha's no-repoDir signature can be exercised
+ * against a fixture repo exactly as Task 10's pipeline calls it. Restores
+ * the original env afterwards.
+ */
+function withMirrorFor(repoDir: string, fn: () => string[]): string[] {
+  const saved = new Map(MIRROR_ENV_KEYS.map((k) => [k, process.env[k]]));
+  const suffix = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  process.env.BUILDER_SOURCE_REPO = repoDir;
+  process.env.BUILDER_MIRROR_PATH = join(tmpdir(), `veyra-changedpaths-mirror-${suffix}.git`);
+  process.env.BUILDER_DATA_DIR = join(tmpdir(), `veyra-changedpaths-data-${suffix}`);
+  try {
+    return fn();
+  } finally {
+    for (const k of MIRROR_ENV_KEYS) {
+      const v = saved.get(k);
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 }
 
 describe("diff guard", () => {
@@ -205,5 +240,36 @@ describe("diff guard", () => {
     for (const bad of ["..", "", "HEAD", "abc", "z".repeat(40), "0".repeat(39)]) {
       expect(() => assertValidSha(bad)).toThrow(/invalid commit SHA/);
     }
+  });
+
+  test("changedPathsForSha lists the paths changed by a single commit", () => {
+    const { dir } = makeRepo([
+      { "README.md": "# fixture\n" },
+      { "frontend/b.ts": "export const b = 1;\n", "backend/x.go": "package x\n" },
+    ]);
+    const paths = withMirrorFor(dir, () => changedPathsForSha(head(dir)));
+    expect([...paths].sort()).toEqual(["backend/x.go", "frontend/b.ts"]);
+  });
+
+  test("changedPathsForSha with baseRef diffs baseRef...sha", () => {
+    const { dir } = makeRepo([
+      { "README.md": "# fixture\n", "frontend/a.ts": "export const a = 1;\n" },
+      { "frontend/a.ts": "export const a = 2;\n", "frontend/b.ts": "export const b = 1;\n" },
+    ]);
+    const base = revParse(dir, "HEAD~1");
+    const paths = withMirrorFor(dir, () => changedPathsForSha(head(dir), base));
+    expect([...paths].sort()).toEqual(["frontend/a.ts", "frontend/b.ts"]);
+  });
+
+  test("changedPathsForSha rejects invalid SHAs before any git use", () => {
+    expect(() => changedPathsForSha("HEAD")).toThrow(/invalid commit SHA/);
+    expect(() => changedPathsForSha("..")).toThrow(/invalid commit SHA/);
+  });
+
+  test("changedPathsForSha throws for an unknown commit", () => {
+    const { dir } = makeRepo([{ "README.md": "# fixture\n" }]);
+    expect(() => withMirrorFor(dir, () => changedPathsForSha("0".repeat(40)))).toThrow(
+      /unknown commit/
+    );
   });
 });

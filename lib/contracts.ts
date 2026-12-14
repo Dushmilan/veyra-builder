@@ -1,0 +1,181 @@
+import { isProtectedPath } from "./diffguard";
+
+/**
+ * Planner task contracts and the diff scope gate (spec §5: scope is a
+ * gate, not guidance).
+ *
+ * The planner emits a TaskContract; `validateTaskContract` checks its
+ * shape, `clampTaskContract` narrows it frontend-only at plan time
+ * (defense in depth), and `checkContractScope` enforces it against the
+ * implement commit's actual changed paths. The clamp is not the gate —
+ * `checkContractScope` re-checks protected paths via diffguard's
+ * `isProtectedPath` on every changed path.
+ */
+
+export interface TaskContract {
+  objective: string;
+  requirements: string[];
+  affectedPages: string[];
+  reuseComponents: string[];
+  allowedPaths: string[];
+  protectedPaths: string[];
+  exclusions: string[];
+  acceptanceCriteria: string[];
+  testRequirements: string[];
+}
+
+/**
+ * Canonical protected list appended by every clamp. Mirrors the paths
+ * encoded in lib/diffguard.ts (`isProtectedPath`): Makefile, .github/,
+ * deploy/, scripts/, any next.config.ts (the plan lists
+ * frontend/next.config.ts), .opencode/, and backend/migrations/.
+ */
+const CANONICAL_PROTECTED_PATHS = [
+  "Makefile",
+  ".github/**",
+  "deploy/**",
+  "scripts/**",
+  "frontend/next.config.ts",
+  "next.config.ts",
+  ".opencode/**",
+  "backend/migrations/**",
+] as const;
+
+function normalizePath(value: string): string {
+  let p = value;
+  while (p.startsWith("./")) p = p.slice(2);
+  return p.replace(/^\/+/, "");
+}
+
+function normalizePattern(value: string): string {
+  let p = normalizePath(value);
+  while (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+  return p;
+}
+
+function stringArrayField(field: string, value: unknown): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    throw new Error(`contract.${field}: must be an array of strings`);
+  }
+  return [...(value as string[])];
+}
+
+/**
+ * Validate a planner-supplied contract. Fields are checked in interface
+ * order, so the first missing/wrong-typed field is the one reported as
+ * `contract.<field>: ...`. Unknown fields are ignored (stripped).
+ */
+export function validateTaskContract(input: unknown): TaskContract {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("contract.objective: input must be an object");
+  }
+  const body = input as Record<string, unknown>;
+  if (typeof body.objective !== "string") {
+    throw new Error("contract.objective: must be a string");
+  }
+  const objective = body.objective;
+  const requirements = stringArrayField("requirements", body.requirements);
+  const affectedPages = stringArrayField("affectedPages", body.affectedPages);
+  const reuseComponents = stringArrayField("reuseComponents", body.reuseComponents);
+  const allowedPaths = stringArrayField("allowedPaths", body.allowedPaths);
+  const protectedPaths = stringArrayField("protectedPaths", body.protectedPaths);
+  const exclusions = stringArrayField("exclusions", body.exclusions);
+  const acceptanceCriteria = stringArrayField("acceptanceCriteria", body.acceptanceCriteria);
+  const testRequirements = stringArrayField("testRequirements", body.testRequirements);
+  return {
+    objective,
+    requirements,
+    affectedPages,
+    reuseComponents,
+    allowedPaths,
+    protectedPaths,
+    exclusions,
+    acceptanceCriteria,
+    testRequirements,
+  };
+}
+
+/**
+ * True when `path` matches `pattern`: a `**` suffix (`frontend/src/**`)
+ * matches by directory prefix, an exact string matches itself, and a
+ * bare pattern that is a directory prefix (`frontend/src`) also matches
+ * everything under it. Prefixes match on segment boundaries only
+ * (`frontend/src` does not match `frontend/srcother/x.ts`).
+ */
+export function matchesPathPattern(path: string, pattern: string): boolean {
+  const p = normalizePath(path);
+  const pat = normalizePattern(pattern);
+  if (pat === "**") return true;
+  if (pat.endsWith("/**")) {
+    const prefix = pat.slice(0, -3);
+    return prefix === "" || p === prefix || p.startsWith(`${prefix}/`);
+  }
+  return p === pat || p.startsWith(`${pat}/`);
+}
+
+function isUnderFrontend(entry: string): boolean {
+  const p = normalizePattern(entry);
+  return p === "frontend" || p.startsWith("frontend/");
+}
+
+function matchesAny(entry: string, patterns: readonly string[]): boolean {
+  return patterns.some((pattern) => matchesPathPattern(entry, pattern));
+}
+
+/**
+ * Narrow a validated contract to the enforceable scope: drop every
+ * allowedPaths entry that is not under `frontend/`, that is itself a
+ * protected path (diffguard's `isProtectedPath` or the protected list),
+ * or that an exclusion covers — exclusions win, and are kept. Matching
+ * is directional (the allowed entry tested against each
+ * protected/exclusion pattern), so a broad allow like `frontend/**`
+ * survives a narrow exclusion; the scope gate still blocks the excluded
+ * files per-path. The canonical protected list is always appended to
+ * protectedPaths (deduplicated). The input is not mutated.
+ */
+export function clampTaskContract(c: TaskContract): TaskContract {
+  const protectedPatterns: string[] = [...c.protectedPaths, ...CANONICAL_PROTECTED_PATHS];
+  const allowedPaths = c.allowedPaths.filter((entry) => {
+    if (!isUnderFrontend(entry)) return false;
+    if (isProtectedPath(entry)) return false;
+    if (matchesAny(entry, protectedPatterns)) return false;
+    if (matchesAny(entry, c.exclusions)) return false;
+    return true;
+  });
+  return {
+    objective: c.objective,
+    requirements: [...c.requirements],
+    affectedPages: [...c.affectedPages],
+    reuseComponents: [...c.reuseComponents],
+    allowedPaths,
+    protectedPaths: [...new Set(protectedPatterns)],
+    exclusions: [...c.exclusions],
+    acceptanceCriteria: [...c.acceptanceCriteria],
+    testRequirements: [...c.testRequirements],
+  };
+}
+
+/**
+ * The scope gate: a changed path is allowed iff it matches some
+ * allowedPaths entry, matches no exclusions entry, and is not protected
+ * (neither a diffguard-protected path nor a contract protectedPaths
+ * match). One violation per bad path, in input order. Reason
+ * precedence is most-specific-first: "protected path", then "excluded",
+ * then "outside allowed_paths".
+ */
+export function checkContractScope(
+  changedPaths: string[],
+  c: TaskContract
+): { ok: boolean; violations: { path: string; reason: string }[] } {
+  const violations: { path: string; reason: string }[] = [];
+  for (const path of changedPaths) {
+    if (isProtectedPath(path) || matchesAny(path, c.protectedPaths)) {
+      violations.push({ path, reason: "protected path" });
+    } else if (matchesAny(path, c.exclusions)) {
+      violations.push({ path, reason: "excluded" });
+    } else if (!matchesAny(path, c.allowedPaths)) {
+      violations.push({ path, reason: "outside allowed_paths" });
+    }
+  }
+  return { ok: violations.length === 0, violations };
+}

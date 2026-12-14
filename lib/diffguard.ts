@@ -392,3 +392,21 @@ export function checkDiff(sha: string, opts: CheckDiffOptions = {}): DiffResult 
   }
   return { ok: violations.length === 0, violations };
 }
+
+/**
+ * Name-only diff for the contract scope gate: the paths changed by
+ * `sha` (or by `baseRef...sha` when given), reusing checkDiff's
+ * internals. Runs against the bare mirror by default, like checkDiff.
+ * Throws on an invalid or unknown SHA, before/after git respectively.
+ */
+export function changedPathsForSha(sha: string, baseRef?: string): string[] {
+  assertValidSha(sha);
+  const repoDir = ensureMirror();
+  let changes: FileChange[];
+  try {
+    changes = listChangedFiles(sha, repoDir, baseRef);
+  } catch (err) {
+    throw new Error(`unknown commit ${(baseRef ? `${baseRef}...` : "") + sha}: ${(err as Error).message}`);
+  }
+  return changes.map((change) => change.path);
+}

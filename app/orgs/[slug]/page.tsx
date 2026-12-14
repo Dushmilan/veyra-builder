@@ -6,6 +6,7 @@ import { listVersions } from "../../../worker/iterations";
 import { listFeedback } from "../../../lib/feedback";
 import { isBudgetExhausted } from "../../../worker/release";
 import { getGenerationStatus } from "../../../worker/generate";
+import { iterationOperatorDetailFor } from "../../../lib/loop-status";
 import { loadApprovalDisplays } from "../../releases/page";
 import {
   generateAction,
@@ -14,6 +15,9 @@ import {
   releaseAction,
   rollbackAction,
   resetPreviewAction,
+  resumeIterationAction,
+  overrideEscalationAction,
+  retryEscalationAction,
 } from "../actions";
 
 /**
@@ -48,6 +52,7 @@ export default async function OrgDashboardPage({
   const active = versions.find((v) => v.isActive) ?? null;
   const pendingCount = listFeedback({ slug, status: "pending" }).length;
   const approvals = await loadApprovalDisplays(slug);
+  const pipeline = iterationOperatorDetailFor(org.id);
 
   // Plain server-action forms discard return values (no useActionState):
   // these inline wrappers run the Task 4 actions for their effects. Each
@@ -68,6 +73,19 @@ export default async function OrgDashboardPage({
   const runResetPreview = async (formData: FormData) => {
     "use server";
     await resetPreviewAction(slug, formData);
+  };
+  const runResume = async (formData: FormData) => {
+    "use server";
+    await resumeIterationAction(slug, formData);
+  };
+  const runRetry = async (formData: FormData) => {
+    "use server";
+    await retryEscalationAction(slug, formData);
+  };
+  const runOverride = async (formData: FormData) => {
+    "use server";
+    const reason = formData.get("reason");
+    await overrideEscalationAction(slug, typeof reason === "string" ? reason : "", formData);
   };
 
   return (
@@ -195,6 +213,195 @@ export default async function OrgDashboardPage({
             </button>
           </form>
         </div>
+      </section>
+
+      <section className="vb-card" data-testid="pipeline-card">
+        <h2>Pipeline</h2>
+        {!pipeline ? (
+          <div className="vb-empty">
+            No pipeline iteration yet — press Generate or Start iteration.
+          </div>
+        ) : (
+          <>
+            <p style={{ margin: "0 0 8px", fontSize: 14 }}>
+              Iteration <strong>#{pipeline.id}</strong>{" "}
+              <span
+                className={
+                  pipeline.status === "completed"
+                    ? "vb-pill good"
+                    : pipeline.escalated || pipeline.paused
+                      ? "vb-pill bad"
+                      : "vb-pill"
+                }
+                data-testid="iteration-status"
+              >
+                {pipeline.status}
+              </span>{" "}
+              <span className="vb-pill" data-testid="phase-attempt-chip">
+                phase {pipeline.phase ?? "—"} · attempt {pipeline.attempt}
+              </span>
+            </p>
+            {pipeline.error ? (
+              <p style={{ fontSize: 13, color: "#b91c1c" }} data-testid="iteration-error">
+                {pipeline.error}
+              </p>
+            ) : null}
+            {pipeline.stages.length === 0 ? (
+              <div className="vb-empty">No stages recorded for this attempt.</div>
+            ) : (
+              <table className="vb-table" data-testid="stage-list">
+                <thead>
+                  <tr>
+                    <th>Stage</th>
+                    <th>Status</th>
+                    <th>Error</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pipeline.stages.map((stage) => (
+                    <tr key={stage.stage} data-testid={`stage-${stage.stage}`}>
+                      <td>{stage.stage}</td>
+                      <td>
+                        {stage.status === "passed" ? (
+                          <span style={{ color: "#15803d" }}>passed</span>
+                        ) : stage.status === "failed" ? (
+                          <span style={{ color: "#b91c1c" }}>failed</span>
+                        ) : (
+                          stage.status
+                        )}
+                      </td>
+                      <td style={{ fontSize: 12 }}>{stage.error ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {pipeline.defectError ? (
+              <p style={{ fontSize: 13, color: "#b91c1c" }} data-testid="defect-error">
+                Review report unavailable: {pipeline.defectError}
+              </p>
+            ) : pipeline.defects.length > 0 ? (
+              <div data-testid="defect-list" style={{ marginTop: 12 }}>
+                <p style={{ margin: "0 0 6px", fontSize: 14 }}>
+                  <strong>Review defects</strong> — {pipeline.blocking.length} blocking
+                  (critical/high), {pipeline.nonBlocking.length} medium/low noted
+                </p>
+                <table className="vb-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Severity</th>
+                      <th>Component</th>
+                      <th>Description</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pipeline.defects.map((defect) => {
+                      const blocking = defect.severity === "critical" || defect.severity === "high";
+                      return (
+                        <tr
+                          key={defect.id}
+                          data-testid={`defect-${defect.id}`}
+                          style={blocking ? { color: "#b91c1c" } : undefined}
+                        >
+                          <td>
+                            <strong>{defect.id}</strong>
+                          </td>
+                          <td>
+                            {blocking ? (
+                              <span className="vb-pill bad">{defect.severity}</span>
+                            ) : (
+                              defect.severity
+                            )}
+                          </td>
+                          <td>{defect.component}</td>
+                          <td style={{ fontSize: 13 }}>{defect.description}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+            {pipeline.paused ? (
+              <div style={{ marginTop: 12 }}>
+                <div className="vb-btn-row">
+                  <form action={runResume}>
+                    <button
+                      className="vb-btn"
+                      type="submit"
+                      disabled={exhausted}
+                      title={exhausted ? "Paused: token budget exhausted" : "Resume the paused iteration from its failed stage"}
+                      data-testid="resume-button"
+                    >
+                      Resume
+                    </button>
+                  </form>
+                </div>
+                <p className="vb-sub" style={{ marginTop: 8 }}>
+                  Resume is explicit — only the failed stage reruns, and nothing runs until you click.
+                </p>
+              </div>
+            ) : null}
+            {pipeline.escalated ? (
+              <div style={{ marginTop: 12 }}>
+                <p style={{ margin: "0 0 8px", fontSize: 14 }} data-testid="escalation-summary">
+                  Escalated after attempt {pipeline.attempt}
+                  {pipeline.error ? `: ${pipeline.error}` : ""}. Retry reopens the linked feedback
+                  and runs a fresh cycle; override promotes past blocking <em>visual</em> defects
+                  only, with your reason recorded.
+                </p>
+                <div className="vb-btn-row">
+                  <form action={runRetry}>
+                    <button
+                      className="vb-btn"
+                      type="submit"
+                      disabled={exhausted}
+                      title={exhausted ? "Paused: token budget exhausted" : "Retry the escalated iteration as a fresh cycle"}
+                      data-testid="retry-button"
+                    >
+                      Retry
+                    </button>
+                  </form>
+                  <form action={runOverride} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <input
+                      name="reason"
+                      required
+                      minLength={10}
+                      placeholder="Override reason (≥10 chars, recorded)"
+                      data-testid="override-reason"
+                      style={{
+                        padding: "6px 10px",
+                        borderRadius: 6,
+                        border: "1px solid #cbd2de",
+                        fontSize: 14,
+                        minWidth: 280,
+                      }}
+                    />
+                    <button
+                      className="vb-btn"
+                      type="submit"
+                      disabled={!pipeline.overrideEligible}
+                      title={
+                        pipeline.overrideEligible
+                          ? "Promote past the blocking visual defects with the recorded reason"
+                          : "Override is only available when the escalation is visual-only (blocking review defects, no gate failures)"
+                      }
+                      data-testid="override-button"
+                    >
+                      Override
+                    </button>
+                  </form>
+                </div>
+                {!pipeline.overrideEligible ? (
+                  <p style={{ fontSize: 13 }}>
+                    Override unavailable: gate failures cannot be overridden — use Retry.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
       </section>
 
       <section className="vb-card">

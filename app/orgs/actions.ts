@@ -1,10 +1,12 @@
 "use server";
 
 import { enqueueJob, getDb } from "../../lib/db";
+import { latestIterationByStatusFor } from "../../lib/loop-status";
 import { createOrganization, getOrganization, type BusinessType } from "../../lib/orgs";
 import { listFeedback } from "../../lib/feedback";
 import { generateInitialVersion } from "../../worker/generate";
 import { startIteration } from "../../worker/iterations";
+import { overrideEscalation, resumeIteration, retryEscalated } from "../../worker/pipeline";
 import { getVersionContext } from "../../worker/publish";
 import {
   approveVersion,
@@ -32,6 +34,14 @@ import { resetPreviewData } from "../../lib/seed";
  *   version check; release launches in the background, rollback awaits.
  * - `resetPreviewAction(slug)` — explicit only: requires a `confirm=true`
  *   field, otherwise returns an error and never touches preview data.
+ * - `resumeIterationAction(slug)` / `retryEscalationAction(slug)` — resolve
+ *   the org's latest paused / escalated iteration server-side, then launch
+ *   the model pipeline in the background (generate pattern: infra failures
+ *   land back on the iteration row as paused/escalated; return fast).
+ * - `overrideEscalationAction(slug, reason)` — reason (trimmed, ≥10 chars)
+ *   is validated before anything else; the pipeline call is awaited because
+ *   override is bounded (restage + promote, no model turns) and its
+ *   visual-only rejection must surface to the operator.
  *
  * `.bind`-bound actions used as `<form action>` receive a trailing FormData
  * arg — every action accepts and ignores it, except `resetPreviewAction`
@@ -243,6 +253,136 @@ export async function resetPreviewAction(slug: string, formData?: FormData): Pro
     if (!getOrganization(slug)) return { error: `unknown org ${JSON.stringify(slug)}` };
     const counts = await resetPreviewData(slug);
     return { ok: true, slug, counts };
+  } catch (e) {
+    return err(e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Operator surface (Task 11): resume / override / retry
+// ---------------------------------------------------------------------------
+
+/**
+ * These actions have no authenticated user identity (the dashboard is
+ * localhost/no-auth — see app/api/orgs/[slug]/status/route.ts), so the
+ * override actor recorded on the stage artifact is the stable "operator".
+ */
+const OPERATOR_ACTOR = "operator";
+
+/**
+ * Explicit resume of the org's latest paused iteration. The iteration is
+ * resolved server-side from the slug (latest = highest id among `paused`
+ * rows — see latestIterationByStatusFor); the client never supplies an id.
+ * The resumed pipeline runs model stages for minutes, so it launches in
+ * the background like generateAction: infra failures re-pause the
+ * iteration (recorded on its row) and claim failures leave it paused for
+ * the operator — either way the dashboard pill shows the settled state.
+ */
+export async function resumeIterationAction(
+  slug: string,
+  _formData?: FormData
+): Promise<OrgActionResult> {
+  try {
+    const org = getOrganization(slug);
+    if (!org) return { error: `unknown org ${JSON.stringify(slug)}` };
+    const paused = latestIterationByStatusFor(org.id, "paused");
+    if (!paused) {
+      return { error: `no paused iteration for org ${JSON.stringify(slug)}: nothing to resume` };
+    }
+    if (isBudgetExhausted(slug)) {
+      return { error: `token budget exhausted for org ${JSON.stringify(slug)}: resume paused, preview keeps serving` };
+    }
+    const bg = resumeIteration(paused.id);
+    bg.catch(() => {
+      // Failure bookkeeping lives on the iteration row (paused/escalated
+      // with the stage error); never an unhandled rejection.
+    });
+    return { ok: true, started: true, iterationId: paused.id };
+  } catch (e) {
+    return err(e);
+  }
+}
+
+/**
+ * The override reason from whichever shape the caller used: an explicit
+ * string argument (programmatic/page-wrapper calls), the reason field of
+ * a FormData passed as the second argument (direct `.bind(null, slug)`
+ * form actions receive FormData there), or the trailing form's field.
+ */
+function overrideReasonText(reason: unknown, formData?: FormData): string {
+  if (typeof reason === "string" && reason.trim().length > 0) return reason.trim();
+  if (reason instanceof FormData) {
+    const fromForm = formString(reason, "reason");
+    if (fromForm) return fromForm;
+  }
+  if (typeof reason === "string") return reason.trim();
+  return formData ? formString(formData, "reason") : "";
+}
+
+/**
+ * Promote past a visual-only escalation with a recorded reason. The
+ * reason gate runs first (explicit-only, like resetPreviewAction's
+ * confirm): trimmed, at least 10 characters, otherwise rejected before
+ * the pipeline is called. Visual-only eligibility itself is enforced by
+ * `overrideEscalation` (gate failures can never be overridden) — this
+ * action awaits it so that rejection surfaces as `{ error }` instead of
+ * being lost. Override runs no model stages (restage + promote of the
+ * already-built candidate), so awaiting it is bounded like approve.
+ * No token-budget gate: override spends no model tokens.
+ */
+export async function overrideEscalationAction(
+  slug: string,
+  reason: string,
+  _formData?: FormData
+): Promise<OrgActionResult> {
+  try {
+    const reasonText = overrideReasonText(reason, _formData);
+    if (reasonText.length < 10) {
+      return {
+        error:
+          `override reason is required (at least 10 characters): record why this visual-only ` +
+          `escalation is being overridden (got ${reasonText.length})`,
+      };
+    }
+    const org = getOrganization(slug);
+    if (!org) return { error: `unknown org ${JSON.stringify(slug)}` };
+    const escalated = latestIterationByStatusFor(org.id, "escalated");
+    if (!escalated) {
+      return { error: `no escalated iteration for org ${JSON.stringify(slug)}: nothing to override` };
+    }
+    await overrideEscalation(escalated.id, OPERATOR_ACTOR, reasonText);
+    return { ok: true, iterationId: escalated.id };
+  } catch (e) {
+    return err(e);
+  }
+}
+
+/**
+ * Operator retry of the org's latest escalated iteration (fresh pipeline
+ * cycle, attempt reset by the pipeline). Resolved server-side from the
+ * slug like resume; the fresh run is a full model pipeline, so it
+ * launches in the background and returns fast.
+ */
+export async function retryEscalationAction(
+  slug: string,
+  _formData?: FormData
+): Promise<OrgActionResult> {
+  try {
+    const org = getOrganization(slug);
+    if (!org) return { error: `unknown org ${JSON.stringify(slug)}` };
+    const escalated = latestIterationByStatusFor(org.id, "escalated");
+    if (!escalated) {
+      return { error: `no escalated iteration for org ${JSON.stringify(slug)}: nothing to retry` };
+    }
+    if (isBudgetExhausted(slug)) {
+      return { error: `token budget exhausted for org ${JSON.stringify(slug)}: retry paused, preview keeps serving` };
+    }
+    const bg = retryEscalated(escalated.id);
+    bg.catch(() => {
+      // Failure bookkeeping lives on the iteration row (paused/escalated
+      // with the stage error); never an unhandled rejection.
+    });
+    return { ok: true, started: true, iterationId: escalated.id };
   } catch (e) {
     return err(e);
   }

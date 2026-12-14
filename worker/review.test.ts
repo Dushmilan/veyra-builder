@@ -133,6 +133,22 @@ describe("validateReviewReport", () => {
     expect(out.verdict).toBe("correction");
   });
 
+  test("pass carrying critical/high defects is a schema error (critical/high block)", () => {
+    expect(() => validateReviewReport(validReport([defect("D1", "high")], "pass"))).toThrow(/critical\/high|blocking/);
+    expect(() => validateReviewReport(validReport([defect("D1", "critical")], "pass"))).toThrow();
+    expect(() =>
+      validateReviewReport(validReport([defect("D1", "medium"), defect("D2", "high")], "pass"))
+    ).toThrow();
+  });
+
+  test("pass with only medium/low defects remains valid", () => {
+    const out = validateReviewReport(
+      validReport([defect("D1", "medium"), defect("D2", "low")], "pass")
+    );
+    expect(out.verdict).toBe("pass");
+    expect(out.defects.map((d) => d.id)).toEqual(["D1", "D2"]);
+  });
+
   test("malformed inputs throw", () => {
     expect(() => validateReviewReport(null)).toThrow();
     expect(() => validateReviewReport([validReport([])])).toThrow();
@@ -198,6 +214,17 @@ describe("runReview", () => {
     );
     expect(out).toEqual({ verdict: "pass", defects: [] });
     expect(run.calls).toHaveLength(1);
+  });
+
+  test("pass-with-blocking first reply triggers the schema retry, coherent second reply wins", async () => {
+    const bad = JSON.stringify(validReport([defect("D1", "high")], "pass"));
+    const good = JSON.stringify(validReport([]));
+    const run = fakeAgent([bad, good]);
+    const out = await runReview(
+      reviewArgs({ runAgentFn: run.fn, candidateShots: [writeShot("c4b.png", "cand")] })
+    );
+    expect(out).toEqual({ verdict: "pass", defects: [] });
+    expect(run.calls).toHaveLength(2);
   });
 
   test("copies shots into the bound review dir, references ahead of candidates, labeled in prompt", async () => {

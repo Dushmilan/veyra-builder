@@ -63,7 +63,8 @@ function stringField(value: unknown, field: string): string {
 /**
  * Validate a model-emitted review report. Throws on any schema error:
  * wrong/missing fields, unknown severity or verdict, blank defect id, or
- * verdict `"correction"` without at least one critical/high defect.
+ * an incoherent verdict: `"correction"` without at least one critical/high
+ * defect, or `"pass"` carrying critical/high (blocking) defects.
  * Unknown fields are stripped; the returned object carries only schema
  * fields.
  */
@@ -111,6 +112,9 @@ export function validateReviewReport(input: unknown): ReviewReport {
   const report: ReviewReport = { verdict: body.verdict, defects };
   if (report.verdict === "correction" && blockingDefects(report).length === 0) {
     throw new Error('reviewReport.verdict: "correction" requires at least one critical/high defect');
+  }
+  if (report.verdict === "pass" && blockingDefects(report).length > 0) {
+    throw new Error('reviewReport.verdict: "pass" must not carry critical/high (blocking) defects');
   }
   return report;
 }

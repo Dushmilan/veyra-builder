@@ -107,6 +107,8 @@ function greenGenerateDeps({ head }: { head: string }): GenerateDeps & {
       commitSha: head,
       sessionId: "ses_test",
       usage: { input: 1, output: 1, total: 2 },
+      finalText: "ok",
+      role: "implement",
     }),
     validateCommit,
     seedPreviewDb: async () => ({ orgId: "org", userId: "user", counts: EMPTY_COUNTS }),
@@ -126,6 +128,8 @@ function greenIterationDeps(sha: string): IterationDeps {
       commitSha: sha,
       sessionId: "ses_accept",
       usage: { input: 10, output: 5, total: 15 },
+      finalText: "ok",
+      role: "implement",
     })) as IterationDeps["runAgent"],
     validateCommit: (_s: string) => ({ ok: true, checks: [], buildLog: "" }),
     publishVersion: (async (versionId: number) => {
@@ -251,6 +255,8 @@ describe("front door: create org → generate → iterate → approve → releas
           commitSha: SHA_V1,
           sessionId: "ses_test",
           usage: { input: 1, output: 1, total: 2 },
+          finalText: "ok",
+          role: "implement",
         };
       }) as GenerateDeps["runAgent"],
     };

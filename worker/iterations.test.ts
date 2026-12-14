@@ -102,6 +102,8 @@ function greenDeps(overrides: Partial<IterationDeps> = {}): IterationDeps {
       commitSha: SHA_B,
       sessionId: "ses_green",
       usage: { input: 10, output: 5, total: 15 },
+      finalText: "ok",
+      role: "implement",
     })) as IterationDeps["runAgent"],
     validateCommit: (_sha: string) => ({ ok: true, checks: [], buildLog: "" }),
     publishVersion: (async (_versionId: number) => ({

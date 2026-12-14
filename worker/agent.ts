@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { getDb, runMigrations } from "../lib/db";
 import { assertValidSlug, dataDir, ensureWorktree } from "../lib/git";
+import { assertModelId, modelForRole, type AgentRole } from "../lib/models";
 import { appDatabaseUrl, dbNameFor, envPrefixFor } from "../lib/provision";
 import {
   credentialEnvAdditions,
@@ -33,8 +34,21 @@ export interface RunAgentArgs {
   budget: number;
   /** Wall-clock cap for the whole `opencode run` (default 10 minutes). */
   timeoutMs?: number;
-  /** Passed as `--model` when set; otherwise BUILDER_AGENT_MODEL, otherwise the sandbox default. */
+  /** Passed as `--model` when set; otherwise `modelForRole(role)` (per-role env or default). */
   model?: string;
+  /**
+   * Pipeline role (default `"implement"` — the only role with a writable
+   * worktree, a DATABASE_URL, and commit-on-behalf). `"plan"`/`"review"`
+   * run with the worktree ro-bound and no DATABASE_URL, and HEAD is
+   * asserted unchanged afterwards.
+   */
+  role?: AgentRole;
+  /** Attachment paths passed as repeated `--file` (must exist on the host). */
+  files?: string[];
+  iterationId?: number;
+  attempt?: number;
+  /** Recorded on the agent_runs row; defaults to the role. */
+  stage?: string;
 }
 
 export interface AgentResult {
@@ -43,6 +57,10 @@ export interface AgentResult {
   sessionId: string;
   /** Observed usage with subagent (child session) tokens rolled in. */
   usage: NormalizedUsage;
+  /** Last assistant text from the run's JSONL stream (stage artifact source). */
+  finalText: string;
+  /** Role the turn ran as (see RunAgentArgs.role). */
+  role: AgentRole;
 }
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
@@ -141,13 +159,14 @@ const SAFE_ENV_KEYS = new Set([
 /**
  * Build the agent's environment from an allowlist: only safe locale/path
  * vars plus the sandbox HOME/XDG dirs, the per-org **app-role**
- * DATABASE_URL, and the org env prefix. Owner PG credentials
+ * DATABASE_URL (omitted when `databaseUrl` is undefined — plan/review),
+ * and the org env prefix. Owner PG credentials
  * (BUILDER_PG*), MinIO/AWS secrets, and every other host secret are never
  * copied — the agent only ever sees bop_app-style app creds.
  */
 export function buildAgentEnv(
   slug: string,
-  databaseUrl: string,
+  databaseUrl: string | undefined,
   home?: string
 ): NodeJS.ProcessEnv {
   const sandboxHome = home ?? agentHomeDir(slug);
@@ -160,7 +179,8 @@ export function buildAgentEnv(
   env.XDG_DATA_HOME = join(sandboxHome, ".local", "share");
   env.XDG_CACHE_HOME = join(sandboxHome, ".cache");
   env.GIT_TERMINAL_PROMPT = "0";
-  env.DATABASE_URL = databaseUrl;
+  // Read-only roles (plan/review) pass undefined: no DATABASE_URL crosses.
+  if (databaseUrl !== undefined) env.DATABASE_URL = databaseUrl;
   env.VEYRA_ENV_PREFIX = envPrefixFor(slug);
   return env as NodeJS.ProcessEnv;
 }
@@ -193,6 +213,36 @@ export function parseRunOutput(stdout: string): string {
   }
   if (fallback) return fallback;
   throw new Error("opencode run output contained no session id");
+}
+
+/**
+ * Last assistant text from `run --format json` JSONL: the last `type:"text"`
+ * event's text (`part.text`, else top-level `text`), falling back to the
+ * last `part.text` on any other event. Throws when the stream carries no
+ * (non-empty) text at all — the stage artifact is unusable without it.
+ */
+export function parseRunOutputText(stdout: string): string {
+  let last: string | null = null;
+  for (const line of stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    let event: Record<string, unknown>;
+    try {
+      event = JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const part = event.part as { text?: unknown } | undefined;
+    let candidate: unknown;
+    if (event.type === "text") {
+      candidate = typeof part?.text === "string" ? part.text : event.text;
+    } else if (typeof part?.text === "string") {
+      candidate = part.text;
+    }
+    if (typeof candidate === "string" && candidate.length > 0) last = candidate;
+  }
+  if (last === null) throw new Error("opencode run output contained no assistant text");
+  return last;
 }
 
 function num(value: unknown): number {
@@ -409,6 +459,42 @@ export function ensureDbSession(slug: string, budget: number): number {
   return session.id;
 }
 
+/**
+ * Insert the agent_runs row for one turn, including the pipeline columns
+ * (stage/model/attempt/iteration_id) only when the schema has them.
+ * Task 5's migration adds stage/model/attempt *after* this task, so the
+ * insert must tolerate the pre-migration schema (PRAGMA check per run —
+ * agent turns are minutes long, and a cached check would go stale if the
+ * migration lands mid-process). Remove the guard when Task 5 lands.
+ */
+function insertAgentRun(args: {
+  sessionId: number;
+  stage: string;
+  model: string;
+  attempt?: number;
+  iterationId?: number;
+}): number {
+  const db = getDb();
+  const cols = new Set(
+    (db.prepare("PRAGMA table_info(agent_runs)").all() as { name: string }[]).map((r) => r.name)
+  );
+  const names = ["session_id"];
+  const values: unknown[] = [args.sessionId];
+  const add = (name: string, value: unknown): void => {
+    if (!cols.has(name)) return;
+    names.push(name);
+    values.push(value);
+  };
+  add("stage", args.stage);
+  add("model", args.model);
+  add("attempt", args.attempt ?? null);
+  add("iteration_id", args.iterationId ?? null);
+  const row = db
+    .prepare(`INSERT INTO agent_runs (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")}) RETURNING id`)
+    .get(...values) as { id: number };
+  return row.id;
+}
+
 function gitHead(cwd: string, env: NodeJS.ProcessEnv): string {
   return execFileSync("git", ["rev-parse", "HEAD"], { cwd, env, encoding: "utf8" }).trim();
 }
@@ -451,7 +537,15 @@ interface Spawned {
 
 function spawnRun(
   args: string[],
-  opts: { env: NodeJS.ProcessEnv; cwd: string; home: string }
+  opts: {
+    env: NodeJS.ProcessEnv;
+    cwd: string;
+    home: string;
+    /** Bind the worktree --ro-bind (plan/review). Default false. */
+    readOnly?: boolean;
+    /** Extra paths bound rw at the same path (review screenshot dir). */
+    extraRwBinds?: string[];
+  }
 ): Spawned {
   // Detached = own process group: wall-clock timeout and budget ticker
   // kill(-pgid) so grandchildren (npm, tool servers) die with the agent.
@@ -463,6 +557,8 @@ function spawnRun(
     command: opencodeBin(),
     cmdArgs: args,
     sandboxEnv: opts.env,
+    worktreeReadOnly: opts.readOnly ?? false,
+    extraRwBinds: opts.extraRwBinds,
   });
   const child = spawn(boxed.argv[0], boxed.argv.slice(1), {
     // Direct fallback (VEYRA_SANDBOX=off only): pass the allowlisted
@@ -505,6 +601,13 @@ function spawnRun(
  * Reserves a pre-run estimate (prompt bytes + rolling average), then
  * records actuals parsed from `session export` (subagents rolled in) and
  * returns the worktree HEAD plus the opencode session id.
+ *
+ * Roles: `implement` (default) is the only writer (rw worktree,
+ * DATABASE_URL, commit-on-behalf). `plan`/`review` run read-only —
+ * ro-bound worktree, no DATABASE_URL, HEAD asserted unchanged after the
+ * run, no commit-on-behalf — and review additionally gets a rw-bound
+ * per-run screenshot dir. The last assistant text is returned as
+ * `finalText` (plan/review stage artifacts are parsed from it).
  */
 export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   assertValidSlug(args.slug);
@@ -512,6 +615,14 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   if (!Number.isFinite(args.budget) || args.budget <= 0) {
     throw new Error(`budget must be a positive token count, got ${args.budget}`);
   }
+  for (const file of args.files ?? []) {
+    if (!existsSync(file)) throw new Error(`--file attachment not found: ${file}`);
+  }
+  const role: AgentRole = args.role ?? "implement";
+  const readOnly = role !== "implement";
+  // Explicit arg wins; otherwise the per-role env/default (lib/models).
+  const model = args.model ?? modelForRole(role);
+  assertModelId(model);
   // Fail before touching the worktree or ledger: without this file every
   // turn dies with a raw provider blob.
   assertAgentCredential();
@@ -521,7 +632,8 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   const dbName = dbNameFor(args.slug);
   const home = ensureAgentHome(args.slug);
   const env = {
-    ...buildAgentEnv(args.slug, appDatabaseUrl(dbName), home),
+    // Plan/review never see the app DB: no DATABASE_URL crosses.
+    ...buildAgentEnv(args.slug, readOnly ? undefined : appDatabaseUrl(dbName), home),
     // /tmp inside the namespace is a fresh tmpfs — never the host TMPDIR.
     TMPDIR: "/tmp",
     TEMP: "/tmp",
@@ -531,22 +643,39 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     ),
   };
 
+  // Read-only roles: capture HEAD before spawn and assert it afterwards
+  // (defense in depth behind the ro-bind — e.g. the direct sandbox-off
+  // fallback, where a committing agent would otherwise slip through).
+  const headBefore = readOnly ? gitHead(worktree, env) : null;
+  // Review additionally gets a rw-bound dir for its screenshots (copies).
+  let extraRwBinds: string[] | undefined;
+  if (role === "review") {
+    const reviewDir = join(
+      dataDir(),
+      "reviews",
+      String(args.iterationId ?? 0),
+      "attempt-" + (args.attempt ?? 0)
+    );
+    mkdirSync(reviewDir, { recursive: true });
+    extraRwBinds = [reviewDir];
+  }
+
   const dbSessionId = ensureDbSession(args.slug, args.budget);
   reserveTokens(dbSessionId, estimateTokens(args.prompt));
-  const runRow = getDb()
-    .prepare("INSERT INTO agent_runs (session_id) VALUES (?) RETURNING id")
-    .get(dbSessionId) as { id: number };
-  const runId = runRow.id;
+  const runId = insertAgentRun({
+    sessionId: dbSessionId,
+    stage: args.stage ?? role,
+    model,
+    attempt: args.attempt,
+    iterationId: args.iterationId,
+  });
 
-  const cli: string[] = ["run", "--auto", "--format", "json", "--standalone"];
-  // Explicit arg wins; BUILDER_AGENT_MODEL pins the sandbox model
-  // operator-wide (unset = provider default).
-  const model = args.model ?? process.env.BUILDER_AGENT_MODEL ?? undefined;
-  if (model) cli.push("--model", model);
+  const cli: string[] = ["run", "--auto", "--format", "json", "--standalone", "--model", model];
+  for (const file of args.files ?? []) cli.push("--file", file);
   cli.push(args.prompt);
 
   const tracker = { sessionId: null as string | null, lastTotal: 0 };
-  const spawned = spawnRun(cli, { env, cwd: worktree, home });
+  const spawned = spawnRun(cli, { env, cwd: worktree, home, readOnly, extraRwBinds });
   spawned.onStdout((chunk) => {
     if (tracker.sessionId) return;
     for (const line of chunk.split("\n")) {
@@ -591,6 +720,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   );
 
   let sessionId: string;
+  let finalText = "";
   let timedOut = false;
   try {
     const timer = setTimeout(() => {
@@ -606,6 +736,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       throw new Error(`opencode run exited ${code}${why}: ${stderr.slice(-2000) || stdout.slice(-2000)}`);
     }
     sessionId = parseRunOutput(stdout);
+    finalText = parseRunOutputText(stdout);
   } catch (err) {
     killProcessGroup(spawned.child.pid as number, "SIGKILL");
     throw err;
@@ -614,11 +745,20 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     stopRss();
   }
 
+  if (headBefore !== null) {
+    const headAfter = gitHead(worktree, env);
+    if (headAfter !== headBefore) {
+      throw new Error(`${role} stage mutated the worktree (HEAD ${headBefore} -> ${headAfter})`);
+    }
+  }
+
   const usage = exportSessionUsage(sessionId, env, worktree, home);
   recordActual(runId, usage);
-  // Commit-on-behalf fallback: never return a SHA that predates the
-  // agent's edits while the tree carries them uncommitted.
-  const commitSha = ensureCommitted(worktree, env);
+  // Read-only roles never commit on behalf: their SHA is the unchanged
+  // HEAD asserted above. Implement keeps the commit-on-behalf fallback:
+  // never return a SHA that predates the agent's edits while the tree
+  // carries them uncommitted.
+  const commitSha = readOnly ? (headBefore as string) : ensureCommitted(worktree, env);
   getDb().prepare("UPDATE agent_runs SET commit_sha = ? WHERE id = ?").run(commitSha, runId);
-  return { commitSha, sessionId, usage };
+  return { commitSha, sessionId, usage, finalText, role };
 }

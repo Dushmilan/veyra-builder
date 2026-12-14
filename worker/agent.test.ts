@@ -2,7 +2,7 @@ import { describe, expect, test, beforeAll, beforeEach } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import {
   agentHomeDir,
   assertAgentCredential,
@@ -10,13 +10,17 @@ import {
   collectChildUsage,
   ensureAgentHome,
   ensureCommitted,
+  ensureDbSession,
   exportSessionUsage,
   opencodeBin,
   parseRunOutput,
+  parseRunOutputText,
   parseSessionExport,
   runAgent,
 } from "./agent";
-import { closeDb, runMigrations } from "../lib/db";
+import { closeDb, getDb, runMigrations } from "../lib/db";
+import { dataDir, ensureWorktree } from "../lib/git";
+import { resetSandboxProbeCache } from "../lib/sandbox";
 
 // Same shared sandbox as lib/tokens.test.ts.
 process.env.BUILDER_DB_PATH ??= join(tmpdir(), `veyra-builder-task4-${process.pid}.db`);
@@ -66,13 +70,67 @@ function makeFakeOpencode(exportBody: string = DEFAULT_EXPORT_BODY): string {
     bin,
     `#!/bin/sh
 env > "$HOME/env.dump"
-echo "$@" > "$HOME/argv.dump"
+echo "$@" >> "$HOME/argv.dump"
 if [ "$1" = "session" ]; then
   cat <<'EOF'
 ${exportBody}
 EOF
   exit 0
 fi
+echo '{"type": "info", "timestamp": 1, "sessionID": "ses_fake123"}'
+echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}'
+`
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+/**
+ * Fake `bwrap` (VEYRA_SANDBOX_BWRAP): logs one line per invocation (the
+ * space-joined bwrap argv — the fake opencode never sees bwrap's argv) and
+ * then execs the real bwrap. `--version` probes pass straight through.
+ */
+function makeLoggingBwrap(logPath: string): string {
+  const real = execFileSync("sh", ["-c", "command -v bwrap"], { encoding: "utf8" }).trim();
+  const dir = join(tmpdir(), `veyra-fake-bwrap-${process.pid}`);
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, "bwrap");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then exec ${real} "$@"; fi
+echo "$@" >> ${JSON.stringify(logPath)}
+exec ${real} "$@"
+`
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+/**
+ * Fake `opencode` that commits a change to the worktree (cwd) on `run`.
+ * Under a real bwrap plan run the ro-bound worktree makes this commit
+ * impossible, so the HEAD-unchanged test runs it under the VEYRA_SANDBOX=off
+ * direct fallback to prove runAgent's defense-in-depth HEAD assertion fires.
+ */
+function makeMutatingOpencode(): string {
+  const dir = join(tmpdir(), `veyra-fake-opencode-mutant-${process.pid}`);
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, "opencode");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+env > "$HOME/env.dump"
+echo "$@" >> "$HOME/argv.dump"
+if [ "$1" = "session" ]; then
+  cat <<'EOF'
+${DEFAULT_EXPORT_BODY}
+EOF
+  exit 0
+fi
+echo mutated > mutated.txt
+git add mutated.txt
+git -c user.name=t -c user.email=t@t.t commit -qm mutated
 echo '{"type": "info", "timestamp": 1, "sessionID": "ses_fake123"}'
 echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}'
 `
@@ -315,6 +373,151 @@ describe("agent runner", () => {
       expect(dump).toContain("DATABASE_URL=");
       expect(dump).not.toContain("BUILDER_PGPASSWORD");
     } finally {
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
+    }
+  }, 60_000);
+
+  test("parseRunOutputText returns last text part", () => {
+    const out = '{"type":"text","part":{"text":"first"}}\n{"type":"text","part":{"text":"{\\"ok\\":true}"}}\n';
+    expect(parseRunOutputText(out)).toBe('{"ok":true}');
+  });
+
+  test("parseRunOutputText falls back to top-level text and part.text, throws when none", () => {
+    expect(parseRunOutputText('{"type":"text","text":"hello"}')).toBe("hello");
+    expect(parseRunOutputText('{"type":"message","part":{"text":"hi"}}')).toBe("hi");
+    expect(() => parseRunOutputText('{"type":"info","sessionID":"ses_x"}\n')).toThrow(/text/);
+    expect(() => parseRunOutputText("")).toThrow(/text/);
+  });
+
+  test("invalid model id is rejected before spawn", async () => {
+    await expect(
+      runAgent({ slug: "bad-model", prompt: "x", budget: 100_000, model: "nope" })
+    ).rejects.toThrow(/invalid model id/);
+  });
+
+  test("missing --file attachment fails fast", async () => {
+    await expect(
+      runAgent({
+        slug: "plan-missing",
+        prompt: "x",
+        budget: 100_000,
+        role: "plan",
+        files: [join(tmpdir(), "veyra-no-such-attachment-xyz.png")],
+      })
+    ).rejects.toThrow(/--file|not found/);
+  });
+
+  test("plan role binds worktree read-only and omits DATABASE_URL", async () => {
+    const { repo, head } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    const logPath = join(tmpdir(), `veyra-bwrap-log-${process.pid}-plan.log`);
+    rmSync(logPath, { force: true });
+    const prevBwrap = process.env.VEYRA_SANDBOX_BWRAP;
+    process.env.VEYRA_SANDBOX_BWRAP = makeLoggingBwrap(logPath);
+    resetSandboxProbeCache();
+    process.env.OPENCODE_BIN = makeFakeOpencode();
+    try {
+      const res = await runAgent({ slug: "plan-ro", prompt: "plan it", budget: 100_000, role: "plan" });
+      expect(res.role).toBe("plan");
+      expect(res.commitSha).toBe(head);
+      expect(res.finalText).toBe("ok");
+      const { path: worktree } = ensureWorktree("plan-ro");
+      const lines = readFileSync(logPath, "utf8").trim().split("\n");
+      // The --auto line is the agent `run` invocation (the later line is
+      // the session-export sandbox).
+      const runLine = lines.find((l) => l.includes("--auto"));
+      expect(runLine).toBeDefined();
+      expect(runLine).toContain(`--ro-bind ${worktree} ${worktree}`);
+      const dump = readFileSync(
+        join(process.env.BUILDER_DATA_DIR as string, "agent-home", "plan-ro", "env.dump"),
+        "utf8"
+      );
+      expect(dump).not.toContain("DATABASE_URL=");
+    } finally {
+      if (prevBwrap !== undefined) process.env.VEYRA_SANDBOX_BWRAP = prevBwrap;
+      else delete process.env.VEYRA_SANDBOX_BWRAP;
+      resetSandboxProbeCache();
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
+      rmSync(logPath, { force: true });
+    }
+  }, 60_000);
+
+  test("files are passed as --file before the prompt", async () => {
+    const { repo } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    const png = join(tmpdir(), `veyra-shot-${process.pid}.png`);
+    writeFileSync(png, "fake-png");
+    process.env.OPENCODE_BIN = makeFakeOpencode();
+    try {
+      // Create the iteration row first: agent_runs.iteration_id is an FK.
+      ensureDbSession("review-files", 100_000);
+      const orgId = (
+        getDb().prepare("SELECT id FROM organizations WHERE slug = ?").get("review-files") as {
+          id: number;
+        }
+      ).id;
+      const iterationId = (
+        getDb()
+          .prepare("INSERT INTO customization_iterations (organization_id) VALUES (?) RETURNING id")
+          .get(orgId) as { id: number }
+      ).id;
+      const res = await runAgent({
+        slug: "review-files",
+        prompt: "review it",
+        budget: 100_000,
+        role: "review",
+        files: [png],
+        iterationId,
+        attempt: 1,
+      });
+      expect(res.role).toBe("review");
+      expect(res.finalText).toBe("ok");
+      // First argv.dump line is the `run` invocation (append-mode dump).
+      const home = join(process.env.BUILDER_DATA_DIR as string, "agent-home", "review-files");
+      const runLine = readFileSync(join(home, "argv.dump"), "utf8").trim().split("\n")[0];
+      expect(runLine).toContain(`--file ${png}`);
+      expect(runLine.indexOf("--file")).toBeLessThan(runLine.lastIndexOf("review it"));
+      expect(runLine.endsWith("review it")).toBe(true);
+      // Review gets its rw screenshot dir, created before spawn.
+      expect(
+        existsSync(join(dataDir(), "reviews", String(iterationId), "attempt-1"))
+      ).toBe(true);
+      const row = getDb()
+        .prepare("SELECT iteration_id FROM agent_runs WHERE iteration_id = ? ORDER BY id DESC LIMIT 1")
+        .get(iterationId) as { iteration_id: number } | undefined;
+      expect(row?.iteration_id).toBe(iterationId);
+    } finally {
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
+      rmSync(png, { force: true });
+    }
+  }, 60_000);
+
+  test("plan role asserts HEAD unchanged", async () => {
+    // A real bwrap plan run cannot commit (ro-bind), so this exercises the
+    // HEAD assertion via the direct fallback (bwrap unavailable +
+    // VEYRA_SANDBOX=off is the only path that runs unsandboxed) with a
+    // committing fake binary.
+    const { repo } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    const prevSandbox = process.env.VEYRA_SANDBOX;
+    const prevBwrap = process.env.VEYRA_SANDBOX_BWRAP;
+    process.env.VEYRA_SANDBOX = "off";
+    process.env.VEYRA_SANDBOX_BWRAP = "/nonexistent-veyra/bwrap-nope";
+    resetSandboxProbeCache();
+    process.env.OPENCODE_BIN = makeMutatingOpencode();
+    try {
+      await expect(
+        runAgent({ slug: "plan-head", prompt: "x", budget: 100_000, role: "plan" })
+      ).rejects.toThrow(/HEAD|mutated/);
+    } finally {
+      if (prevSandbox !== undefined) process.env.VEYRA_SANDBOX = prevSandbox;
+      else delete process.env.VEYRA_SANDBOX;
+      if (prevBwrap !== undefined) process.env.VEYRA_SANDBOX_BWRAP = prevBwrap;
+      else delete process.env.VEYRA_SANDBOX_BWRAP;
+      resetSandboxProbeCache();
       delete process.env.VEYRA_PATH;
       delete process.env.OPENCODE_BIN;
     }

@@ -96,6 +96,8 @@ function greenIterationDeps(sha: string): IterationDeps {
       commitSha: sha,
       sessionId: "ses_accept",
       usage: { input: 10, output: 5, total: 15 },
+      finalText: "ok",
+      role: "implement",
     })) as IterationDeps["runAgent"],
     validateCommit: (_s: string) => ({ ok: true, checks: [], buildLog: "" }),
     publishVersion: (async (versionId: number) => ({

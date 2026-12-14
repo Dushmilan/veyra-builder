@@ -202,6 +202,7 @@ function greenDeps(overrides: Partial<IterationDeps> = {}): IterationDeps {
     stageCandidate: stage.stageCandidate,
     promoteCandidate: stage.promoteCandidate,
     discardCandidate: stage.discardCandidate,
+    candidateReady: async () => true,
     captureReviewSet: fakeCaptureReviewSet,
     runReview: async () => ({ verdict: "pass", defects: [] }),
     changedPaths: () => ["frontend/app/pricing/page.tsx"],

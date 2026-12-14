@@ -163,6 +163,7 @@ function pipelineFakes(sha: string): PipelineDeps {
     discardCandidate: async (versionId: number) => {
       getDb().prepare("UPDATE preview_versions SET state = 'discarded', review_token = NULL, is_active = 0 WHERE id = ?").run(versionId);
     },
+    candidateReady: async () => true,
     captureReviewSet: async (opts: { versionId: number; attempt: number }) => {
       const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
       mkdirSync(dir, { recursive: true });
@@ -577,6 +578,7 @@ function scriptedPipeline(slugA: string, slugB: string) {
       calls.discard.push(versionId);
       getDb().prepare("UPDATE preview_versions SET state = 'discarded', review_token = NULL, is_active = 0 WHERE id = ?").run(versionId);
     },
+    candidateReady: async () => true,
     captureReviewSet: async (opts) => {
       snapshot("capture");
       calls.capture.push({

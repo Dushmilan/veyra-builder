@@ -407,11 +407,16 @@ export function exportSessionUsage(
     cwd,
     encoding: "utf8",
     timeout: 30_000,
+    // --standalone exports embed file attachments (review screenshots are
+    // base64 inlined), so a vision session's export easily exceeds the
+    // 1MB default maxBuffer — spawnSync then kills with ENOBUFS and an
+    // empty stderr. Allow generous headroom for attachment-bearing exports.
+    maxBuffer: 64 * 1024 * 1024,
   });
   if (res.status !== 0 || !res.stdout) {
-    throw new Error(
-      `session export ${sessionId} failed: ${(res.stderr ?? "").toString().slice(0, 500)}`
-    );
+    const detail =
+      (res.stderr ?? "").toString().slice(0, 500) || res.error?.message || `exit ${res.status}`;
+    throw new Error(`session export ${sessionId} failed: ${detail}`);
   }
   const parts = parseExportParts(JSON.parse(res.stdout as string));
   const inlineIds = new Set(

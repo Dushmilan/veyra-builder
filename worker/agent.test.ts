@@ -384,6 +384,26 @@ describe("agent runner", () => {
     }
   });
 
+  test("exportSessionUsage handles >1MB exports (attachment-bearing vision sessions)", () => {
+    const home = join(tmpdir(), `veyra-bighome-${process.pid}`);
+    mkdirSync(home, { recursive: true });
+    const prev = process.env.OPENCODE_BIN;
+    // >1MB payload: review sessions inline screenshot attachments in the
+    // standalone export, which used to blow the default spawnSync maxBuffer.
+    const pad = "x".repeat(2 * 1024 * 1024);
+    process.env.OPENCODE_BIN = makeFakeOpencode(
+      `{"info": {"id": "ses_big", "tokens": {"input": 10, "output": 5}}, "children": [], "messages": [{"pad": "${pad}"}]}`
+    );
+    try {
+      const usage = exportSessionUsage("ses_big", { ...process.env, HOME: home }, tmpdir(), home);
+      expect(usage).toEqual({ input: 10, output: 5, total: 15 });
+    } finally {
+      if (prev !== undefined) process.env.OPENCODE_BIN = prev;
+      else delete process.env.OPENCODE_BIN;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("runAgent end-to-end with fake opencode", async () => {
     const { repo, head } = makeFixtureRepo();
     process.env.VEYRA_PATH = repo;

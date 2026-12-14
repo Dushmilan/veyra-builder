@@ -13,3 +13,12 @@ test("env overrides win", () => {
 test("malformed id rejected", () => {
   expect(() => assertModelId("glm5")).toThrow(/provider\/model/);
 });
+test("multi-segment and variant ids accepted", () => {
+  expect(() => assertModelId("openrouter/z-ai/glm-5.3")).not.toThrow();
+  expect(() => assertModelId("opencode-go/glm-5.3")).not.toThrow();
+  expect(() => assertModelId("opencode-go/glm-5.3#high")).not.toThrow();
+});
+test("degenerate ids rejected", () => {
+  expect(() => assertModelId("provider/model#")).toThrow(/provider\/model/);
+  expect(() => assertModelId("provider//model")).toThrow(/provider\/model/);
+});

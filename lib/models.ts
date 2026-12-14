@@ -21,7 +21,7 @@ export function modelForRole(
 }
 
 export function assertModelId(id: string): void {
-  if (!/^[^/\s]+\/[^/\s]+(#\S+)?$/.test(id)) {
+  if (!/^[^/\s#]+(?:\/[^/\s#]+)+(#[^/\s#]+)?$/.test(id)) {
     throw new Error(`invalid model id ${JSON.stringify(id)}: expected provider/model`);
   }
 }

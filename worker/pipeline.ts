@@ -1144,7 +1144,7 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
   // resume re-runs review) instead of leaving a bad candidate promotable.
   if (ctx.versionId !== null) {
     try {
-      await ctx.deps.discardCandidate(ctx.versionId);
+      await discardCandidateIfStaged(ctx, ctx.versionId);
     } catch (err) {
       return { type: "infra", stageId, error: `discard candidate failed: ${errMessage(err)}` };
     }
@@ -1157,7 +1157,63 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
   return { type: "correction", context: { defects: blocking }, summary };
 }
 
+/** Discard a version unless its row already says discarded (crash-window safe). */
+async function discardCandidateIfStaged(ctx: ExecContext, versionId: number): Promise<void> {
+  const row = getDb().prepare("SELECT state FROM preview_versions WHERE id = ?").get(versionId) as
+    | { state: string }
+    | undefined;
+  if (!row || row.state === "discarded") return;
+  await ctx.deps.discardCandidate(versionId);
+}
+
+/**
+ * Respawn-check for resumed attempts (fix round 1, I2): after a worker
+ * restart the staged candidate's procs are dead even though its row
+ * still says `candidate`. When resuming at review/promote, re-stage
+ * (stageCandidate rebuilds + respawns) before review/promote proceeds.
+ * Callers must apply the blocking-report check FIRST: a discarded
+ * candidate (blocking review) is never re-staged here — the
+ * correction/escalation path governs it.
+ */
+async function ensureCandidateRespawned(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
+  const versionId = ctx.versionId;
+  if (versionId === null) return { type: "passed" };
+  const row = getDb().prepare("SELECT state FROM preview_versions WHERE id = ?").get(versionId) as
+    | { state: string }
+    | undefined;
+  if (!row || row.state !== "candidate") return { type: "passed" };
+  const stageId = startStage(ctx.iterationId, attempt, "stage");
+  try {
+    const staged = await ctx.deps.stageCandidate(versionId);
+    ctx.token = staged.reviewToken;
+    passStage(stageId, {
+      versionId,
+      commitSha: ctx.commitSha,
+      reviewToken: staged.reviewToken,
+      apiPort: staged.apiPort,
+      webPort: staged.webPort,
+      respawned: true,
+    });
+    return { type: "passed" };
+  } catch (err) {
+    return { type: "infra", stageId, error: `re-stage candidate failed: ${errMessage(err)}` };
+  }
+}
+
 async function runPromoteStage(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
+  // Defense in depth (fix round 1, Critical): a blocking review report
+  // must never reach promote — e.g. a resume that loaded a persisted
+  // blocking report whose correction/escalation transition was lost in
+  // a crash. Convert to the same correction outcome the review stage
+  // produces; the caller loops or escalates exactly like the live path.
+  if (ctx.report && blockingDefects(ctx.report).length > 0) {
+    const blocking = blockingDefects(ctx.report);
+    return {
+      type: "correction",
+      context: { defects: blocking },
+      summary: `blocking visual defects: ${blocking.map(defectLine).join("; ")}`,
+    };
+  }
   const stageId = startStage(ctx.iterationId, attempt, "promote");
   const versionId = ctx.versionId ?? mustLoadIteration(ctx.iterationId).version_id;
   if (versionId === null) {
@@ -1230,6 +1286,29 @@ async function executePipeline(
     return order.indexOf(stage) >= order.indexOf(resumeFrom);
   };
 
+  const resetAttemptContext = (): void => {
+    ctx.commitSha = null;
+    ctx.validation = null;
+    ctx.diffText = null;
+    ctx.versionId = null;
+    ctx.token = null;
+    ctx.candidateShots = [];
+    ctx.report = null;
+  };
+
+  /** Returns true when execution should stop (escalated); false = next attempt. */
+  const applyCorrection = (out: Extract<StageOutcome, { type: "correction" }>): boolean => {
+    if (attempt < MAX_CORRECTIONS) {
+      correction = out.context;
+      attempt += 1;
+      firstAttempt = false;
+      resetAttemptContext();
+      return false;
+    }
+    escalateIteration(ctx, out.summary);
+    return true;
+  };
+
   while (attempt <= MAX_CORRECTIONS) {
     // ---- plan (attempt 0 only) ----
     if (attempt === 0 && shouldRun("plan")) {
@@ -1271,17 +1350,8 @@ async function executePipeline(
         return;
       }
       if (out.type === "correction") {
-        if (attempt < MAX_CORRECTIONS) {
-          correction = out.context;
-          attempt += 1;
-          firstAttempt = false;
-          ctx.commitSha = null;
-          ctx.validation = null;
-          ctx.diffText = null;
-          continue;
-        }
-        escalateIteration(ctx, out.summary);
-        return;
+        if (applyCorrection(out)) return;
+        continue;
       }
     } else {
       const gates = latestStageArtifact(ctx.iterationId, "gates", attempt);
@@ -1342,27 +1412,23 @@ async function executePipeline(
 
     // ---- review ----
     if (shouldRun("review")) {
+      // Resuming AT review after a restart: the candidate's procs may be
+      // dead — respawn before reviewing/promoting (fix round 1, I2).
+      if (firstAttempt && resumeFrom === "review") {
+        const respawn = await ensureCandidateRespawned(ctx, attempt);
+        if (respawn.type === "infra") {
+          pauseAt(ctx, respawn.stageId, respawn.error);
+          return;
+        }
+      }
       const out = await runReviewStage(ctx, attempt);
       if (out.type === "infra") {
         pauseAt(ctx, out.stageId, out.error);
         return;
       }
       if (out.type === "correction") {
-        if (attempt < MAX_CORRECTIONS) {
-          correction = out.context;
-          attempt += 1;
-          firstAttempt = false;
-          ctx.commitSha = null;
-          ctx.validation = null;
-          ctx.diffText = null;
-          ctx.versionId = null;
-          ctx.token = null;
-          ctx.candidateShots = [];
-          ctx.report = null;
-          continue;
-        }
-        escalateIteration(ctx, out.summary);
-        return;
+        if (applyCorrection(out)) return;
+        continue;
       }
     } else {
       const artifact = latestStageArtifact(ctx.iterationId, "review", attempt);
@@ -1377,6 +1443,43 @@ async function executePipeline(
           }
         }
       }
+      // Fix round 1, Critical: a persisted BLOCKING report loaded on
+      // resume (crash after the review stage passed + candidate was
+      // discarded, before the correction/escalation transition landed)
+      // must take the exact live correction/escalation path — never
+      // fall through to promote. runPromoteStage guards this too.
+      if (ctx.report && blockingDefects(ctx.report).length > 0) {
+        const blocking = blockingDefects(ctx.report);
+        if (ctx.versionId !== null) {
+          try {
+            await discardCandidateIfStaged(ctx, ctx.versionId);
+          } catch (err) {
+            const sid = startStage(ctx.iterationId, attempt, "review");
+            pauseAt(ctx, sid, `discard candidate failed: ${errMessage(err)}`);
+            return;
+          }
+          ctx.versionId = null;
+          ctx.token = null;
+        }
+        const correctionOut: Extract<StageOutcome, { type: "correction" }> = {
+          type: "correction",
+          context: { defects: blocking },
+          summary: `blocking visual defects: ${blocking.map(defectLine).join("; ")}`,
+        };
+        if (applyCorrection(correctionOut)) return;
+        continue;
+      }
+      // Resuming at promote (or at review with no persisted report):
+      // respawn the possibly-dead candidate before review/promote (I2).
+      // Blocking reports were handled above and never reach here, so a
+      // discarded candidate is never re-staged for promotion.
+      if (firstAttempt && resumeFrom === "promote") {
+        const respawn = await ensureCandidateRespawned(ctx, attempt);
+        if (respawn.type === "infra") {
+          pauseAt(ctx, respawn.stageId, respawn.error);
+          return;
+        }
+      }
       if (!ctx.report) {
         const out = await runReviewStage(ctx, attempt);
         if (out.type === "infra") {
@@ -1384,21 +1487,8 @@ async function executePipeline(
           return;
         }
         if (out.type === "correction") {
-          if (attempt < MAX_CORRECTIONS) {
-            correction = out.context;
-            attempt += 1;
-            firstAttempt = false;
-            ctx.commitSha = null;
-            ctx.validation = null;
-            ctx.diffText = null;
-            ctx.versionId = null;
-            ctx.token = null;
-            ctx.candidateShots = [];
-            ctx.report = null;
-            continue;
-          }
-          escalateIteration(ctx, out.summary);
-          return;
+          if (applyCorrection(out)) return;
+          continue;
         }
       }
     }
@@ -1408,6 +1498,10 @@ async function executePipeline(
     if (out.type === "infra") {
       pauseAt(ctx, out.stageId, out.error);
       return;
+    }
+    if (out.type === "correction") {
+      if (applyCorrection(out)) return;
+      continue;
     }
     completeIteration(ctx);
     return;
@@ -1510,7 +1604,9 @@ export async function retryEscalated(iterationId: number, deps?: PipelineDeps): 
   }
   const slug = slugForIteration(row);
   const feedbackIds = feedbackIdsFor(iterationId);
-  for (const fid of feedbackIds) walkFeedback(fid, "accepted");
+  // Claim the single-flight `running` slot FIRST (fix round 1, I1): if
+  // another iteration is running, the partial unique index throws here
+  // and feedback is left untouched. Only then reopen the items.
   transitionIteration(iterationId, "running", {
     attempt: 0,
     phase: null,
@@ -1519,6 +1615,7 @@ export async function retryEscalated(iterationId: number, deps?: PipelineDeps): 
     error: null,
     versionId: null,
   });
+  for (const fid of feedbackIds) walkFeedback(fid, "accepted");
   const kind: PipelineKind = feedbackIds.length > 0 ? "iteration" : "generate";
   const profile = kind === "generate" ? getOrganization(slug)?.project?.profile : undefined;
   await runPipeline({ iterationId, slug, kind, feedbackIds, profile, deps });
@@ -1586,8 +1683,23 @@ export async function overrideEscalation(
   if (!version) throw new Error(`cannot override: escalated version ${versionId} no longer exists`);
 
   const resolved = resolveDeps(deps);
-  await resolved.stageCandidate(versionId);
-  await resolved.promoteCandidate(versionId);
+  // Claim the single-flight `running` slot FIRST (fix round 1, I1): if
+  // another iteration is running, the partial unique index throws here
+  // before anything is staged/promoted. On stage/promote failure the
+  // iteration is restored to `escalated` (operator may retry override).
+  const originalError = row.error;
+  transitionIteration(iterationId, "running", { versionId, error: null });
+  try {
+    await resolved.stageCandidate(versionId);
+    await resolved.promoteCandidate(versionId);
+  } catch (err) {
+    try {
+      transitionIteration(iterationId, "escalated", { versionId, error: originalError });
+    } catch {
+      // Restore is best-effort; the original failure is what matters.
+    }
+    throw err;
+  }
   let relabeled = 0;
   try {
     relabeled = markCapturesReference(versionId, row.attempt);
@@ -1614,7 +1726,6 @@ export async function overrideEscalation(
       })
     );
 
-  transitionIteration(iterationId, "running", { versionId, error: null });
   transitionIteration(iterationId, "completed", { versionId, error: null });
   const note = `shipped in preview version ${versionId} (escalation overridden by ${actorTrimmed}: ${reasonTrimmed})`;
   for (const fid of feedbackIdsFor(iterationId)) settleFeedback(iterationId, fid, "completed", note);

@@ -1,8 +1,10 @@
 import { describe, expect, test, beforeAll, beforeEach } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
+import { dataDir } from "../lib/git";
+import type { PipelineDeps } from "./pipeline";
 import { recordVersion } from "./validate";
 import { publishVersion, __resetPublishForTests, type PublishDeps } from "./publish";
 import { resetRoutesForTests } from "./proxy";
@@ -78,44 +80,141 @@ async function seedOrgWithFeedback(
   return { versionId, feedbackIds };
 }
 
+const PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+function planContractJson(): string {
+  return JSON.stringify({
+    objective: "Address the feedback batch",
+    requirements: ["Implement the requested changes"],
+    affectedPages: ["dashboard"],
+    reuseComponents: [],
+    allowedPaths: ["frontend/**"],
+    protectedPaths: [],
+    exclusions: [],
+    acceptanceCriteria: ["Changes are visible"],
+    testRequirements: [],
+  });
+}
+
+/**
+ * Honest stage/promote/discard fakes (fix round 1, I3): mutate the real
+ * preview_versions rows like worker/publish.ts's split does — stage
+ * marks candidate+token without flipping, promote flips active, discard
+ * marks discarded. No publishVersion inversion.
+ */
+function fakeStagePromote() {
+  const tracker = { staged: [] as number[], promoted: [] as number[], discarded: [] as number[] };
+  return {
+    tracker,
+    stageCandidate: async (versionId: number) => {
+      tracker.staged.push(versionId);
+      const token = `tok-${versionId}`;
+      getDb().prepare("UPDATE preview_versions SET state = 'candidate', review_token = ?, is_active = 0 WHERE id = ?").run(token, versionId);
+      return { versionId, reviewToken: token, apiPort: 4901, webPort: 5901 };
+    },
+    promoteCandidate: async (versionId: number) => {
+      tracker.promoted.push(versionId);
+      const db = getDb();
+      const env = db.prepare("SELECT environment_id FROM preview_versions WHERE id = ?").get(versionId) as { environment_id: number };
+      db.prepare("UPDATE preview_versions SET is_active = 0, state = 'superseded' WHERE environment_id = ? AND is_active = 1 AND id <> ?").run(env.environment_id, versionId);
+      db.prepare("UPDATE preview_versions SET is_active = 1, state = 'active', review_token = NULL WHERE id = ?").run(versionId);
+    },
+    discardCandidate: async (versionId: number) => {
+      tracker.discarded.push(versionId);
+      getDb().prepare("UPDATE preview_versions SET state = 'discarded', review_token = NULL, is_active = 0 WHERE id = ?").run(versionId);
+    },
+  };
+}
+
+async function fakeCaptureReviewSet(opts: { versionId: number; attempt: number }): Promise<string[]> {
+  const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, "dashboard-1440x900.png");
+  writeFileSync(path, PNG_BYTES);
+  return [path];
+}
+
+/** Per-role pipeline agent: plan emits a contract, implement lands SHA_B. */
+function greenAgent() {
+  return (async (args: { role?: string }) => {
+    if (args.role === "plan") {
+      return {
+        commitSha: "0".repeat(40),
+        sessionId: "ses_plan",
+        usage: { input: 10, output: 5, total: 15 },
+        finalText: planContractJson(),
+        role: "plan",
+      };
+    }
+    if (args.role === "review") {
+      return {
+        commitSha: "0".repeat(40),
+        sessionId: "ses_review",
+        usage: { input: 10, output: 5, total: 15 },
+        finalText: JSON.stringify({ verdict: "pass", defects: [] }),
+        role: "review",
+      };
+    }
+    return {
+      commitSha: SHA_B,
+      sessionId: "ses_green",
+      usage: { input: 10, output: 5, total: 15 },
+      finalText: "ok",
+      role: "implement",
+    };
+  }) as PipelineDeps["runAgent"];
+}
+
 /** Deferred gate so tests control exactly when the stub agent finishes. */
 function gatedRunAgent() {
   let release!: (sha: string) => void;
   const gate = new Promise<string>((resolve) => {
     release = resolve;
   });
-  const calls: { prompt: string }[] = [];
+  const calls: { prompt: string; role?: string }[] = [];
   return {
     calls,
     release: (sha: string) => release(sha),
-    runAgent: async (args: { prompt: string }) => {
-      calls.push({ prompt: args.prompt });
+    runAgent: (async (args: { prompt: string; role?: string }) => {
+      calls.push({ prompt: args.prompt, role: args.role });
       const commitSha = await gate;
-      return { commitSha, sessionId: "ses_test", usage: { input: 10, output: 5, total: 15 } };
-    },
+      if (args.role === "plan") {
+        return {
+          commitSha: "0".repeat(40),
+          sessionId: "ses_plan",
+          usage: { input: 10, output: 5, total: 15 },
+          finalText: planContractJson(),
+          role: "plan",
+        };
+      }
+      return { commitSha, sessionId: "ses_test", usage: { input: 10, output: 5, total: 15 }, finalText: "ok", role: "implement" };
+    }) as PipelineDeps["runAgent"],
   };
 }
 
 function greenDeps(overrides: Partial<IterationDeps> = {}): IterationDeps {
+  const stage = fakeStagePromote();
+  const basePipeline: PipelineDeps = {
+    runAgent: greenAgent(),
+    stageCandidate: stage.stageCandidate,
+    promoteCandidate: stage.promoteCandidate,
+    discardCandidate: stage.discardCandidate,
+    captureReviewSet: fakeCaptureReviewSet,
+    runReview: async () => ({ verdict: "pass", defects: [] }),
+    changedPaths: () => ["frontend/app/pricing/page.tsx"],
+  };
+  const { pipeline: pipelineOverrides, ...rest } = overrides;
   return {
-    runAgent: (async (args: { prompt: string }) => ({
-      commitSha: SHA_B,
-      sessionId: "ses_green",
-      usage: { input: 10, output: 5, total: 15 },
-      finalText: "ok",
-      role: "implement",
-    })) as IterationDeps["runAgent"],
     validateCommit: (_sha: string) => ({ ok: true, checks: [], buildLog: "" }),
-    publishVersion: (async (_versionId: number) => ({
-      releaseDir: join("releases", String(_versionId)),
-      apiPort: 4901,
-      webPort: 5901,
-    })) as IterationDeps["publishVersion"],
     captureScreenshot: async (_feedbackId: number) => join(tmpdir(), "shot.png"),
     // Frontend-only: the pipeline scope gate (Task 10) rejects paths
     // outside the planner contract's frontend-only allowedPaths.
     diffStat: (_slug: string, _sha: string) => "10\t2\tfrontend/app/pricing/page.tsx\n",
-    ...overrides,
+    ...rest,
+    pipeline: { ...basePipeline, ...(pipelineOverrides ?? {}) },
   };
 }
 
@@ -135,7 +234,7 @@ describe("iteration queueing + batching", () => {
     const { feedbackIds } = await seedOrgWithFeedback("queue-org", ["first", "second", "third"]);
     const [f1, f2, f3] = feedbackIds;
     const gate = gatedRunAgent();
-    const it = await startIteration("queue-org", [f1, f2], greenDeps({ runAgent: gate.runAgent as never }));
+    const it = await startIteration("queue-org", [f1, f2], greenDeps({ pipeline: { runAgent: gate.runAgent } }));
     expect(typeof it).toBe("number");
     await expect(startIteration("queue-org", [f3])).rejects.toThrow(/queued/i);
     expect((await queuedFor("queue-org")).map(String)).toContain(String(f3));
@@ -148,7 +247,7 @@ describe("iteration queueing + batching", () => {
     const { feedbackIds } = await seedOrgWithFeedback("queue-status", ["a", "b", "c"]);
     const [f1, f2, f3] = feedbackIds;
     const gate = gatedRunAgent();
-    await startIteration("queue-status", [f1, f2], greenDeps({ runAgent: gate.runAgent as never }));
+    await startIteration("queue-status", [f1, f2], greenDeps({ pipeline: { runAgent: gate.runAgent } }));
     await expect(startIteration("queue-status", [f3])).rejects.toThrow(/queued/i);
     const row = getDb().prepare("SELECT status FROM feedback_items WHERE id = ?").get(f3) as {
       status: string;
@@ -177,7 +276,7 @@ describe("iteration queueing + batching", () => {
     const { feedbackIds } = await seedOrgWithFeedback("ledger-queue-org", ["one", "two"]);
     const [f1, f2] = feedbackIds;
     const gate = gatedRunAgent();
-    await startIteration("ledger-queue-org", [f1], greenDeps({ runAgent: gate.runAgent as never }));
+    await startIteration("ledger-queue-org", [f1], greenDeps({ pipeline: { runAgent: gate.runAgent } }));
     const before = ledgerCount();
     await expect(startIteration("ledger-queue-org", [f2])).rejects.toThrow(/queued/i);
     expect(ledgerCount()).toBe(before);
@@ -190,7 +289,7 @@ describe("claim guards against double-processing", () => {
     const { feedbackIds } = await seedOrgWithFeedback("dblqueue-org", ["one", "two"]);
     const [f1, f2] = feedbackIds;
     const gate = gatedRunAgent();
-    await startIteration("dblqueue-org", [f1], greenDeps({ runAgent: gate.runAgent as never }));
+    await startIteration("dblqueue-org", [f1], greenDeps({ pipeline: { runAgent: gate.runAgent } }));
     await expect(startIteration("dblqueue-org", [f2])).rejects.toThrow(/queued/i);
     expect(linkCount(f2)).toBe(1);
     // Overlapping second queue of the same id merges instead of re-linking.
@@ -266,19 +365,19 @@ describe("iteration prompt", () => {
 describe("iteration happy path", () => {
   test("batch flows agent -> validate -> publish -> completed with changes + version link", async () => {
     const { feedbackIds } = await seedOrgWithFeedback("happy-org", ["bigger headline", "dark button"]);
-    const deps = greenDeps();
-    const published: number[] = [];
-    deps.publishVersion = (async (versionId: number) => {
-      published.push(versionId);
-      return { releaseDir: join("releases", String(versionId)), apiPort: 4901, webPort: 5901 };
-    }) as IterationDeps["publishVersion"];
+    const stage = fakeStagePromote();
+    const deps = greenDeps({
+      pipeline: {
+        stageCandidate: stage.stageCandidate,
+        promoteCandidate: stage.promoteCandidate,
+        discardCandidate: stage.discardCandidate,
+      },
+    });
     const it = await startIteration("happy-org", feedbackIds, deps);
     const done = await waitForIteration(it);
     expect(done.status).toBe("completed");
     expect(done.versionId).not.toBeNull();
-
-    // Agent saw every batched item.
-    expect(deps.runAgent).toBeDefined();
+    expect(deps.pipeline?.runAgent).toBeDefined();
 
     // Version row carries SHA, digest, validation result, timestamp.
     const version = getDb()
@@ -300,14 +399,15 @@ describe("iteration happy path", () => {
       .all(it) as { path: string; additions: number; deletions: number }[];
     expect(changes).toEqual([{ path: "frontend/app/pricing/page.tsx", additions: 10, deletions: 2 }]);
 
-    // Items completed, publish called for the new version, queue drained.
+    // Items completed, staged+promoted exactly once, queue drained.
     for (const fid of feedbackIds) {
       const row = getDb().prepare("SELECT status FROM feedback_items WHERE id = ?").get(fid) as {
         status: string;
       };
       expect(row.status).toBe("completed");
     }
-    expect(published).toHaveLength(1);
+    expect(stage.tracker.staged).toHaveLength(1);
+    expect(stage.tracker.promoted).toEqual([done.versionId]);
     expect(await queuedFor("happy-org")).toEqual([]);
   });
 
@@ -356,7 +456,7 @@ describe("iteration failure paths", () => {
          WHERE o.slug = 'invalid-org' AND v.is_active = 1`
       )
       .get() as { id: number };
-    let published = 0;
+    let staged = 0;
     const it = await startIteration(
       "invalid-org",
       feedbackIds,
@@ -366,10 +466,12 @@ describe("iteration failure paths", () => {
           checks: [{ name: "diff-guard", ok: false, output: "protected path" }],
           buildLog: "protected path",
         }),
-        publishVersion: (async () => {
-          published += 1;
-          return { releaseDir: "x", apiPort: 1, webPort: 2 };
-        }) as IterationDeps["publishVersion"],
+        pipeline: {
+          stageCandidate: async (versionId: number) => {
+            staged += 1;
+            return { versionId, reviewToken: "tok", apiPort: 1, webPort: 2 };
+          },
+        },
       })
     );
     const done = await waitForIteration(it);
@@ -377,7 +479,7 @@ describe("iteration failure paths", () => {
     // (was: immediate `failed`) — items still settle needs-clarification.
     expect(done.status).toBe("escalated");
     expect(done.error).toMatch(/validat/i);
-    expect(published).toBe(0);
+    expect(staged).toBe(0);
     // Route still serves the seed version: the stubbed publish never ran.
     const { route } = await import("./proxy");
     expect(route("org-invalid-org.localhost")?.version).toBe(v1.id);
@@ -399,9 +501,11 @@ describe("iteration failure paths", () => {
       "pubfail-org",
       feedbackIds,
       greenDeps({
-        publishVersion: (async () => {
-          throw new Error("readyz timed out");
-        }) as IterationDeps["publishVersion"],
+        pipeline: {
+          stageCandidate: async () => {
+            throw new Error("readyz timed out");
+          },
+        },
       })
     );
     const done = await waitForIteration(it);
@@ -425,9 +529,20 @@ describe("iteration failure paths", () => {
       "crash-org",
       feedbackIds,
       greenDeps({
-        runAgent: (async () => {
-          throw new Error("opencode run exited 1");
-        }) as IterationDeps["runAgent"],
+        pipeline: {
+          runAgent: (async (args: { role?: string }) => {
+            if (args.role === "plan") {
+              return {
+                commitSha: "0".repeat(40),
+                sessionId: "ses_plan",
+                usage: { input: 1, output: 1, total: 2 },
+                finalText: planContractJson(),
+                role: "plan",
+              };
+            }
+            throw new Error("opencode run exited 1");
+          }) as PipelineDeps["runAgent"],
+        },
       })
     );
     const done = await waitForIteration(it);

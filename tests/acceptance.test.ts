@@ -1,9 +1,11 @@
 import { describe, expect, test, beforeAll, beforeEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeDb, getDb, runMigrations } from "../lib/db";
+import { dataDir } from "../lib/git";
+import type { PipelineDeps } from "../worker/pipeline";
 import { dbNameFor } from "../lib/provision";
 import { buildSeedPlan, type SeedCounts } from "../lib/seed";
 import type { BusinessProfile } from "../lib/seed-templates/types";
@@ -90,23 +92,75 @@ function okPublishDeps(tag: string): PublishDeps {
   };
 }
 
+const PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+function planContractJson(): string {
+  return JSON.stringify({
+    objective: "Address the feedback batch",
+    requirements: ["Implement the requested changes"],
+    affectedPages: ["dashboard"],
+    reuseComponents: [],
+    allowedPaths: ["frontend/**"],
+    protectedPaths: [],
+    exclusions: [],
+    acceptanceCriteria: [],
+    testRequirements: [],
+  });
+}
+
+/** Honest pipeline fakes (fix round 1, I3): real stage/promote/discard row mutation. */
+function pipelineFakes(sha: string): PipelineDeps {
+  return {
+    runAgent: (async (args: { role?: string }) => {
+      if (args.role === "plan") {
+        return { commitSha: "0".repeat(40), sessionId: "ses_plan", usage: { input: 10, output: 5, total: 15 }, finalText: planContractJson(), role: "plan" };
+      }
+      if (args.role === "review") {
+        return { commitSha: sha, sessionId: "ses_review", usage: { input: 10, output: 5, total: 15 }, finalText: JSON.stringify({ verdict: "pass", defects: [] }), role: "review" };
+      }
+      return {
+        commitSha: sha,
+        sessionId: "ses_accept",
+        usage: { input: 10, output: 5, total: 15 },
+        finalText: "ok",
+        role: "implement",
+      };
+    }) as PipelineDeps["runAgent"],
+    stageCandidate: async (versionId: number) => {
+      const token = `tok-${versionId}`;
+      getDb().prepare("UPDATE preview_versions SET state = 'candidate', review_token = ?, is_active = 0 WHERE id = ?").run(token, versionId);
+      return { versionId, reviewToken: token, apiPort: 6901, webPort: 7901 };
+    },
+    promoteCandidate: async (versionId: number) => {
+      const db = getDb();
+      const env = db.prepare("SELECT environment_id FROM preview_versions WHERE id = ?").get(versionId) as { environment_id: number };
+      db.prepare("UPDATE preview_versions SET is_active = 0, state = 'superseded' WHERE environment_id = ? AND is_active = 1 AND id <> ?").run(env.environment_id, versionId);
+      db.prepare("UPDATE preview_versions SET is_active = 1, state = 'active', review_token = NULL, api_port = 6901, web_port = 7901 WHERE id = ?").run(versionId);
+    },
+    discardCandidate: async (versionId: number) => {
+      getDb().prepare("UPDATE preview_versions SET state = 'discarded', review_token = NULL, is_active = 0 WHERE id = ?").run(versionId);
+    },
+    captureReviewSet: async (opts: { versionId: number; attempt: number }) => {
+      const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, "dashboard-1440x900.png");
+      writeFileSync(path, PNG_BYTES);
+      return [path];
+    },
+    runReview: async () => ({ verdict: "pass", defects: [] }) as { verdict: "pass"; defects: [] },
+    changedPaths: () => ["frontend/app/pricing/page.tsx"],
+  };
+}
+
 function greenIterationDeps(sha: string): IterationDeps {
   return {
-    runAgent: (async () => ({
-      commitSha: sha,
-      sessionId: "ses_accept",
-      usage: { input: 10, output: 5, total: 15 },
-      finalText: "ok",
-      role: "implement",
-    })) as IterationDeps["runAgent"],
     validateCommit: (_s: string) => ({ ok: true, checks: [], buildLog: "" }),
-    publishVersion: (async (versionId: number) => ({
-      releaseDir: join("releases", String(versionId)),
-      apiPort: 6901,
-      webPort: 7901,
-    })) as IterationDeps["publishVersion"],
     captureScreenshot: async () => join(tmpdir(), "shot.png"),
     diffStat: () => "10\t2\tfrontend/app/pricing/page.tsx\n",
+    pipeline: pipelineFakes(sha),
   };
 }
 

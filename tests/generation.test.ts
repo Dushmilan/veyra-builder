@@ -1,8 +1,10 @@
 import { describe, expect, test, beforeAll, beforeEach, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
+import { dataDir } from "../lib/git";
+import type { PipelineDeps } from "../worker/pipeline";
 import { createOrganization } from "../lib/orgs";
 import { submitFeedback } from "../lib/feedback";
 import { generateInitialVersion, type GenerateDeps } from "../worker/generate";
@@ -79,21 +81,75 @@ const EMPTY_COUNTS = {
   invoices: 0,
 };
 
-/** Flip is_active to versionId in the temp DB (stands in for the real publish flip). */
+/** Flip is_active to versionId in the temp DB (the promote fake's flip). */
 function flipActiveInDb(versionId: number, ports: { apiPort: number; webPort: number }): void {
   const db = getDb();
   const env = db
     .prepare("SELECT environment_id FROM preview_versions WHERE id = ?")
     .get(versionId) as { environment_id: number } | undefined;
   if (!env) throw new Error(`no such version ${versionId}`);
-  db.prepare("UPDATE preview_versions SET is_active = 0 WHERE environment_id = ?").run(env.environment_id);
+  db.prepare("UPDATE preview_versions SET is_active = 0, state = 'superseded' WHERE environment_id = ? AND id <> ?").run(env.environment_id, versionId);
   // The real publish persists the flip-time ports on the version row, which
   // is what route()'s DB fallback reads — mirror that here.
-  db.prepare("UPDATE preview_versions SET is_active = 1, api_port = ?, web_port = ? WHERE id = ?").run(
+  db.prepare("UPDATE preview_versions SET is_active = 1, state = 'active', review_token = NULL, api_port = ?, web_port = ? WHERE id = ?").run(
     ports.apiPort,
     ports.webPort,
     versionId
   );
+}
+
+const PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+function planContractJson(): string {
+  return JSON.stringify({
+    objective: "Address the batch",
+    requirements: ["Implement the requested changes"],
+    affectedPages: ["dashboard"],
+    reuseComponents: [],
+    allowedPaths: ["frontend/**"],
+    protectedPaths: [],
+    exclusions: [],
+    acceptanceCriteria: [],
+    testRequirements: [],
+  });
+}
+
+/** Honest pipeline fakes (fix round 1, I3): real stage/promote/discard row mutation. */
+function pipelineFakes(head: string, ports: { apiPort: number; webPort: number }): PipelineDeps {
+  return {
+    runAgent: (async (args: { role?: string }) => {
+      if (args.role === "plan") {
+        return { commitSha: "0".repeat(40), sessionId: "ses_plan", usage: { input: 1, output: 1, total: 2 }, finalText: planContractJson(), role: "plan" };
+      }
+      if (args.role === "review") {
+        return { commitSha: head, sessionId: "ses_review", usage: { input: 1, output: 1, total: 2 }, finalText: JSON.stringify({ verdict: "pass", defects: [] }), role: "review" };
+      }
+      return { commitSha: head, sessionId: "ses_test", usage: { input: 1, output: 1, total: 2 }, finalText: "ok", role: "implement" };
+    }) as PipelineDeps["runAgent"],
+    stageCandidate: async (versionId: number) => {
+      const token = `tok-${versionId}`;
+      getDb().prepare("UPDATE preview_versions SET state = 'candidate', review_token = ?, is_active = 0 WHERE id = ?").run(token, versionId);
+      return { versionId, reviewToken: token, apiPort: ports.apiPort, webPort: ports.webPort };
+    },
+    promoteCandidate: async (versionId: number) => {
+      flipActiveInDb(versionId, ports);
+    },
+    discardCandidate: async (versionId: number) => {
+      getDb().prepare("UPDATE preview_versions SET state = 'discarded', review_token = NULL, is_active = 0 WHERE id = ?").run(versionId);
+    },
+    captureReviewSet: async (opts: { versionId: number; attempt: number }) => {
+      const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, "dashboard-1440x900.png");
+      writeFileSync(path, PNG_BYTES);
+      return [path];
+    },
+    runReview: async () => ({ verdict: "pass", defects: [] }) as { verdict: "pass"; defects: [] },
+    changedPaths: () => ["frontend/app/pricing/page.tsx"],
+  };
 }
 
 function greenGenerateDeps({ head }: { head: string }): GenerateDeps & {
@@ -103,45 +159,21 @@ function greenGenerateDeps({ head }: { head: string }): GenerateDeps & {
   return {
     assertAgentCredential: () => join(tmpdir(), "test-auth.json"),
     provisionOrg: async (slug: string) => ({ worktree: join(tmpdir(), `wt-gen-${slug}`) }),
-    runAgent: async () => ({
-      commitSha: head,
-      sessionId: "ses_test",
-      usage: { input: 1, output: 1, total: 2 },
-      finalText: "ok",
-      role: "implement",
-    }),
     validateCommit,
     seedPreviewDb: async () => ({ orgId: "org", userId: "user", counts: EMPTY_COUNTS }),
-    publishVersion: async (versionId: number) => {
-      flipActiveInDb(versionId, { apiPort: 4901, webPort: 5901 });
-      return { releaseDir: join("releases", String(versionId)), apiPort: 4901, webPort: 5901 };
-    },
     isBudgetExhausted: (_slug: string) => false,
     reserveTokens: (_sessionId: number, _n: number) => 1,
     estimateTokens: (_prompt: string) => 100,
+    pipeline: pipelineFakes(head, { apiPort: 4901, webPort: 5901 }),
   };
 }
 
 function greenIterationDeps(sha: string): IterationDeps {
   return {
-    runAgent: (async () => ({
-      commitSha: sha,
-      sessionId: "ses_accept",
-      usage: { input: 10, output: 5, total: 15 },
-      finalText: "ok",
-      role: "implement",
-    })) as IterationDeps["runAgent"],
     validateCommit: (_s: string) => ({ ok: true, checks: [], buildLog: "" }),
-    publishVersion: (async (versionId: number) => {
-      flipActiveInDb(versionId, { apiPort: 6901, webPort: 7901 });
-      return {
-        releaseDir: join("releases", String(versionId)),
-        apiPort: 6901,
-        webPort: 7901,
-      };
-    }) as IterationDeps["publishVersion"],
     captureScreenshot: async () => join(tmpdir(), "shot.png"),
     diffStat: () => "10\t2\tfrontend/app/pricing/page.tsx\n",
+    pipeline: pipelineFakes(sha, { apiPort: 6901, webPort: 7901 }),
   };
 }
 
@@ -246,25 +278,37 @@ describe("front door: create org → generate → iterate → approve → releas
       businessType: "consulting",
       tokenBudget: 500000,
     });
-    const seen: { timeoutMs?: number }[] = [];
+    const seen: { role?: string; timeoutMs?: number }[] = [];
+    const base = greenGenerateDeps({ head: SHA_V1 });
     const capturing = {
-      ...greenGenerateDeps({ head: SHA_V1 }),
-      runAgent: (async (args: { timeoutMs?: number }) => {
-        seen.push({ timeoutMs: args.timeoutMs });
-        return {
-          commitSha: SHA_V1,
-          sessionId: "ses_test",
-          usage: { input: 1, output: 1, total: 2 },
-          finalText: "ok",
-          role: "implement",
-        };
-      }) as GenerateDeps["runAgent"],
+      ...base,
+      pipeline: {
+        ...(base.pipeline ?? {}),
+        runAgent: (async (args: { role?: string; timeoutMs?: number }) => {
+          seen.push({ role: args.role, timeoutMs: args.timeoutMs });
+          if (args.role === "plan") {
+            return { commitSha: "0".repeat(40), sessionId: "ses_plan", usage: { input: 1, output: 1, total: 2 }, finalText: planContractJson(), role: "plan" };
+          }
+          if (args.role === "review") {
+            return { commitSha: SHA_V1, sessionId: "ses_review", usage: { input: 1, output: 1, total: 2 }, finalText: JSON.stringify({ verdict: "pass", defects: [] }), role: "review" };
+          }
+          return {
+            commitSha: SHA_V1,
+            sessionId: "ses_test",
+            usage: { input: 1, output: 1, total: 2 },
+            finalText: "ok",
+            role: "implement",
+          };
+        }) as PipelineDeps["runAgent"],
+      },
     };
     await generateInitialVersion("timeout", capturing);
-    expect(seen).toHaveLength(1);
-    expect(seen[0].timeoutMs).toBe(30 * 60_000);
+    // Pipeline semantics (fix round 1, I3): plan+implement turns run (the
+    // review is faked at runReview level), so assert on implement turns.
+    const implementTimeouts = () => seen.filter((s) => s.role === "implement").map((s) => s.timeoutMs);
+    expect(implementTimeouts()).toEqual([30 * 60_000]);
     await generateInitialVersion("timeout", { ...capturing, timeoutMs: 12345 });
-    expect(seen[1].timeoutMs).toBe(12345);
+    expect(implementTimeouts()).toEqual([30 * 60_000, 12345]);
   });
 
   test("credential preflight fails the job before provisioning anything", async () => {    createOrganization({

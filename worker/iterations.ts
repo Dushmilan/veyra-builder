@@ -1,8 +1,6 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { getDb, runMigrations } from "../lib/db";
-import { assertValidSlug, dataDir } from "../lib/git";
-import type { TaskContract } from "../lib/contracts";
+import { assertValidSlug } from "../lib/git";
 import { transitionIteration } from "../lib/pipeline-state";
 import { estimateTokens, reserveTokens } from "../lib/tokens";
 import {
@@ -12,11 +10,7 @@ import {
   type FeedbackRow,
   type FeedbackStatus,
 } from "../lib/feedback";
-import {
-  ensureDbSession,
-  type AgentResult,
-  type RunAgentArgs,
-} from "./agent";
+import { ensureDbSession } from "./agent";
 import {
   buildIterationPrompt,
   diffStatFor,
@@ -66,24 +60,20 @@ export type OrgRef = string | number;
 export type IterationStatus = "queued" | "running" | "paused" | "escalated" | "completed" | "failed";
 
 export interface IterationDeps {
-  /** Agent turn (default: the real sandboxed runAgent). */
-  runAgent?: (args: RunAgentArgs) => Promise<AgentResult>;
-  /** Validation gates (default: the real clean-checkout validateCommit). */
+  /** Validation gates, passed through to the pipeline (default: real validateCommit). */
   validateCommit?: (sha: string) => ValidationResult;
-  /** Atomic publish (default: the real publishVersion). */
-  publishVersion?: (versionId: number) => Promise<PublishResult>;
   /** Screenshot capture for batched items (default: real captureScreenshot). */
   captureScreenshot?: (feedbackId: number) => Promise<string>;
-  /** Diff text for the agent commit (default: git show in the org worktree). */
+  /** Diff text for the agent commit, passed through (default: git show in the org worktree). */
   diffStat?: (slug: string, sha: string) => string;
   /** Token budget reserved at iteration start (default 500k, see resolveIterationBudget). */
   tokenBudget?: number;
-  /** Model override forwarded to the agent. */
+  /** Model override forwarded to pipeline agent turns. */
   model?: string;
   /**
-   * Shared-pipeline stage fakes (Task 10). Explicit fields win over the
-   * legacy fields above; legacy `runAgent`/`publishVersion` fakes keep
-   * working through the compat mapping in buildPipelineDeps.
+   * Shared-pipeline stage seams (Task 10). Agent/publish fakes belong
+   * here, scripted per role with the real stage/promote/discard split —
+   * there is no legacy single-turn compat shim (fix round 1, I3).
    */
   pipeline?: PipelineDeps;
 }
@@ -237,88 +227,21 @@ async function claimItemScreenshots(iterationId: number, deps: IterationDeps): P
   }
 }
 
-const LEGACY_PNG_BYTES = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  "base64"
-);
-
-function syntheticLegacyContract(items: FeedbackRow[]): TaskContract {
-  return {
-    objective: items.length > 0 ? `Address feedback batch: ${items.map((i) => i.message).join("; ").slice(0, 500)}` : "Customize the preview",
-    requirements: items.map((i) => `Feedback #${i.id}: ${i.message}`),
-    affectedPages: [],
-    reuseComponents: [],
-    allowedPaths: ["frontend/**"],
-    protectedPaths: [],
-    exclusions: [],
-    acceptanceCriteria: [],
-    testRequirements: [],
-  };
-}
-
 /**
- * Map the legacy IterationDeps fakes onto PipelineDeps. Explicit
- * `deps.pipeline` fields always win. When a caller injects the OLD
- * single-turn shapes (`runAgent` = the one implement turn,
- * `publishVersion` = the atomic publish), compat mapping keeps those
- * suites working unchanged:
- * - plan/review agent calls are answered synthetically WITHOUT calling
- *   the legacy agent (synthesized contract / pass report) — the legacy
- *   fake is the implement turn only, exactly as it was pre-pipeline;
- * - `publishVersion` becomes stageCandidate (promote is a no-op: the
- *   legacy fake already flipped/recorded at its single call);
- * - review capture is an inert placeholder file + pass report (legacy
- *   callers never exercised capture/review).
- * Production callers inject nothing here and get the real pipeline.
+ * Assemble PipelineDeps from IterationDeps: explicit `deps.pipeline`
+ * fields win; the top-level fields below are honest pass-throughs with
+ * identical signatures in PipelineDeps (validateCommit, diffStat,
+ * tokenBudget, model). There is deliberately NO legacy single-turn
+ * compat shim (fix round 1, I3): agent/publish fakes must be
+ * pipeline-shaped fakes/scripts per role. Production callers inject
+ * nothing here and get the real pipeline.
  */
-function buildPipelineDeps(deps: IterationDeps, items: FeedbackRow[]): PipelineDeps {
+function buildPipelineDeps(deps: IterationDeps): PipelineDeps {
   const out: PipelineDeps = { ...(deps.pipeline ?? {}) };
   out.tokenBudget ??= deps.tokenBudget;
   out.validateCommit ??= deps.validateCommit;
   out.diffStat ??= deps.diffStat;
-
-  const legacyAgent = deps.runAgent;
-  if (!out.runAgent && legacyAgent) {
-    out.runAgent = async (args) => {
-      if (args.role === "plan") {
-        return {
-          commitSha: "0".repeat(40),
-          sessionId: "ses_legacy_plan",
-          usage: { input: 0, output: 0, total: 0 },
-          finalText: JSON.stringify(syntheticLegacyContract(items)),
-          role: "plan",
-        };
-      }
-      if (args.role === "review") {
-        return {
-          commitSha: "0".repeat(40),
-          sessionId: "ses_legacy_review",
-          usage: { input: 0, output: 0, total: 0 },
-          finalText: JSON.stringify({ verdict: "pass", defects: [] }),
-          role: "review",
-        };
-      }
-      const result = await legacyAgent({ ...args, model: deps.model ?? args.model });
-      return { ...result, finalText: result.finalText ?? "", role: result.role ?? "implement" };
-    };
-    out.captureReviewSet ??= async (opts) => {
-      const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
-      mkdirSync(dir, { recursive: true });
-      const path = join(dir, "legacy-candidate.png");
-      writeFileSync(path, LEGACY_PNG_BYTES);
-      return [path];
-    };
-    out.runReview ??= async () => ({ verdict: "pass", defects: [] });
-  }
-
-  if (!out.stageCandidate && deps.publishVersion) {
-    const publish = deps.publishVersion;
-    out.stageCandidate = async (versionId) => {
-      const result = await publish(versionId);
-      return { versionId, reviewToken: "legacy-publish-token", apiPort: result.apiPort, webPort: result.webPort };
-    };
-    out.promoteCandidate ??= async () => {};
-  }
+  out.model ??= deps.model;
   return out;
 }
 
@@ -337,7 +260,7 @@ async function runIterationAsync(iterationId: number, slug: string, deps: Iterat
       slug,
       kind: "iteration",
       feedbackIds: items.map((i) => i.id),
-      deps: buildPipelineDeps(deps, items),
+      deps: buildPipelineDeps(deps),
     });
   } catch (err) {
     try {

@@ -1,22 +1,13 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { getDb, runMigrations, enqueueJob } from "../lib/db";
-import { dataDir } from "../lib/git";
-import type { TaskContract } from "../lib/contracts";
 import { getOrganization } from "../lib/orgs";
 import { runPipeline, type PipelineDeps } from "./pipeline";
 import { appUrlFor, provisionOrg as defaultProvisionOrg } from "../lib/provision";
-import {
-  assertAgentCredential as defaultAssertAgentCredential,
-  type AgentResult,
-  type RunAgentArgs,
-} from "./agent";
+import { assertAgentCredential as defaultAssertAgentCredential } from "./agent";
 import {
   validateCommit as defaultValidateCommit,
   type RecordVersionInput,
   type ValidationResult,
 } from "./validate";
-import type { PublishResult } from "./publish";
 import {
   seedPreviewDb as defaultSeedPreviewDb,
   type SeedResult,
@@ -48,27 +39,24 @@ import {
  * with the log excerpt and rethrows.
  *
  * All external effects go through GenerateDeps with real defaults —
- * mirrors the IterationDeps pattern in worker/iterations.ts. Legacy
- * single-turn fakes (runAgent/publishVersion) keep working through the
- * compat mapping in buildPipelineDeps; `deps.pipeline` wins per-field.
+ * mirrors the IterationDeps pattern in worker/iterations.ts. Agent and
+ * publish seams are pipeline-shaped (`deps.pipeline`, scripted per
+ * role with the real stage/promote/discard split); there is no legacy
+ * single-turn compat shim (fix round 1, I3).
  */
 
 export interface GenerateDeps {
   /** Per-org provision (default: real provisionOrg — idempotent). */
   provisionOrg?: (slug: string) => Promise<{ worktree: string }>;
-  /** Sandboxed agent turn (default: real runAgent). */
-  runAgent?: (args: RunAgentArgs) => Promise<AgentResult>;
   /** Validation gates (default: real validateCommit without its own row — generate.ts owns the row). */
   validateCommit?: (sha: string) => ValidationResult;
   /** Version record (default: real recordVersion, inactive until publish). */
   recordVersion?: (input: RecordVersionInput) => number;
   /** Preview DB seed (default: real seedPreviewDb). */
   seedPreviewDb?: (slug: string, profile: BusinessProfile) => Promise<SeedResult>;
-  /** Atomic publish (default: real publishVersion). */
-  publishVersion?: (versionId: number) => Promise<PublishResult>;
   /** Token budget gate (default: real isBudgetExhausted). */
   isBudgetExhausted?: (slug: string) => boolean;
-  /** Wall-clock cap for the agent turn (default: 30 min — first builds are long). */
+  /** Wall-clock cap for pipeline agent turns (default: 30 min — first builds are long). */
   timeoutMs?: number;
   /** Ledger reserve (default: real reserveTokens). */
   reserveTokens?: (sessionId: number, n: number) => number;
@@ -78,7 +66,7 @@ export interface GenerateDeps {
   appUrlFor?: (slug: string) => string;
   /** Credential preflight (default: real assertAgentCredential — fails the job before any spend). */
   assertAgentCredential?: () => string;
-  /** Shared-pipeline stage fakes (Task 10); explicit fields win over legacy fields. */
+  /** Shared-pipeline stage seams (Task 10); explicit fields win. */
   pipeline?: PipelineDeps;
 }
 
@@ -161,91 +149,22 @@ function summarizeValidation(result: ValidationResult): string {
   return bad.length > 0 ? `failing checks: ${bad.join(", ")}` : "validation failed";
 }
 
-const LEGACY_PNG_BYTES = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  "base64"
-);
-
-function syntheticLegacyContract(slug: string, profile: BusinessProfile): TaskContract {
-  return {
-    objective: `Initial build for ${profile.businessName} (${profile.businessType}) for organization ${slug}`,
-    requirements: [`Scaffold the customized preview for ${profile.businessName}`],
-    affectedPages: [],
-    reuseComponents: [],
-    allowedPaths: ["frontend/**"],
-    protectedPaths: [],
-    exclusions: [],
-    acceptanceCriteria: [],
-    testRequirements: [],
-  };
-}
-
 /**
- * Map GenerateDeps onto PipelineDeps (see worker/iterations.ts for the
- * same compat rationale): explicit `deps.pipeline` wins per-field;
- * legacy single-turn `runAgent` is the implement turn only (plan/review
- * answered synthetically without calling it), legacy `publishVersion`
- * becomes stageCandidate with a no-op promote, and legacy callers get
- * inert capture/review fakes plumbed through. The preview seed runs as
- * prepareCandidate so a gate failure still never seeds.
+ * Assemble PipelineDeps from GenerateDeps: explicit `deps.pipeline`
+ * fields win; validateCommit/recordVersion pass through honestly, the
+ * 30-minute first-build timeout applies to pipeline agent turns, and
+ * the preview seed runs as prepareCandidate so a gate failure still
+ * never seeds. No legacy single-turn compat shim (fix round 1, I3).
  */
 function buildPipelineDeps(deps: GenerateDeps, slug: string, profile: BusinessProfile): PipelineDeps {
   const out: PipelineDeps = { ...(deps.pipeline ?? {}) };
   out.validateCommit ??= deps.validateCommit ?? ((sha: string) => defaultValidateCommit(sha, { recordRun: false }));
   out.recordVersion ??= deps.recordVersion;
+  out.timeoutMs ??= deps.timeoutMs ?? 30 * 60_000;
   out.prepareCandidate ??= async () => {
     const seed = deps.seedPreviewDb ?? defaultSeedPreviewDb;
     await seed(slug, profile);
   };
-
-  const legacyAgent = deps.runAgent;
-  if (!out.runAgent && legacyAgent) {
-    out.runAgent = async (args) => {
-      if (args.role === "plan") {
-        return {
-          commitSha: "0".repeat(40),
-          sessionId: "ses_legacy_plan",
-          usage: { input: 0, output: 0, total: 0 },
-          finalText: JSON.stringify(syntheticLegacyContract(slug, profile)),
-          role: "plan",
-        };
-      }
-      if (args.role === "review") {
-        return {
-          commitSha: "0".repeat(40),
-          sessionId: "ses_legacy_review",
-          usage: { input: 0, output: 0, total: 0 },
-          finalText: JSON.stringify({ verdict: "pass", defects: [] }),
-          role: "review",
-        };
-      }
-      const result = await legacyAgent({
-        ...args,
-        timeoutMs: args.timeoutMs ?? deps.timeoutMs ?? 30 * 60_000,
-      });
-      return { ...result, finalText: result.finalText ?? "", role: result.role ?? "implement" };
-    };
-    out.captureReviewSet ??= async (opts) => {
-      const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
-      mkdirSync(dir, { recursive: true });
-      const path = join(dir, "legacy-candidate.png");
-      writeFileSync(path, LEGACY_PNG_BYTES);
-      return [path];
-    };
-    out.runReview ??= async () => ({ verdict: "pass", defects: [] });
-    // Legacy fakes carry no diff plumbing; scope sees no paths (the
-    // validateCommit fake/real gates still run in full).
-    out.changedPaths ??= () => [];
-  }
-
-  if (!out.stageCandidate && deps.publishVersion) {
-    const publish = deps.publishVersion;
-    out.stageCandidate = async (versionId) => {
-      const result = await publish(versionId);
-      return { versionId, reviewToken: "legacy-publish-token", apiPort: result.apiPort, webPort: result.webPort };
-    };
-    out.promoteCandidate ??= async () => {};
-  }
   return out;
 }
 

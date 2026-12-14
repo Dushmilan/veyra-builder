@@ -5,10 +5,10 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { closeDb, getDb, runMigrations } from "../lib/db";
 import { dataDir } from "../lib/git";
-import { submitFeedback, getFeedback } from "../lib/feedback";
+import { submitFeedback, getFeedback, transitionFeedback } from "../lib/feedback";
 import type { TaskContract } from "../lib/contracts";
 import { capturesForVersion, markCapturesReference, recordCapture, referenceCapturesFor } from "../lib/review-captures";
-import { transitionIteration } from "../lib/pipeline-state";
+import { passStage, resumePoint, startStage, transitionIteration } from "../lib/pipeline-state";
 import { recordVersion, type ValidationResult } from "./validate";
 import { publishVersion, __resetPublishForTests, type PublishDeps } from "./publish";
 import { resetRoutesForTests } from "./proxy";
@@ -43,6 +43,7 @@ const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 const SHA_C = "c".repeat(40);
 const SHA_D = "d".repeat(40);
+const SHA_E = "e".repeat(40);
 const PNG_BYTES = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
   "base64"
@@ -177,6 +178,101 @@ function writeShot(path: string): string {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, PNG_BYTES);
   return path;
+}
+
+const SHA_SEED_COMMIT = SHA_E;
+
+/**
+ * Seed a crashed iteration through the review stage (attempt 0): plan/
+ * implement/gates/stage/capture passed with real stage rows, candidate
+ * version recorded + staged via the harness fake, capture rows written,
+ * and (when `report` is given) the review stage passed with that report
+ * persisted to review_json. Ends `paused` (boot-reconciled crash), so
+ * resumePoint is {attempt:0, stage:"promote"} when review passed, or
+ * {attempt:0, stage:"review"} when only stages through capture passed.
+ */
+async function seedCrashedAtReview(args: {
+  slug: string;
+  h: ReturnType<typeof harness>;
+  report?: ReviewReport;
+  discardCandidate?: boolean;
+}): Promise<{ iterationId: number; feedbackIds: number[]; versionId: number }> {
+  const { versionId: seedVersionId, feedbackIds } = await seedOrg(args.slug);
+  void seedVersionId;
+  const iterationId = createIteration(args.slug, feedbackIds);
+  for (const fid of feedbackIds) {
+    transitionFeedback(fid, "analyzing");
+    transitionFeedback(fid, "accepted");
+    transitionFeedback(fid, "implementing");
+  }
+  const contract = args.h.contract;
+  passStage(startStage(iterationId, 0, "plan"), contract);
+  getDb().prepare("UPDATE customization_iterations SET planner_spec_json = ? WHERE id = ?").run(JSON.stringify(contract), iterationId);
+  passStage(startStage(iterationId, 0, "implement"), { commitSha: SHA_SEED_COMMIT, sessionId: "ses_seed" });
+  passStage(startStage(iterationId, 0, "gates"), {
+    commitSha: SHA_SEED_COMMIT,
+    ok: true,
+    failures: [],
+    changedPaths: ["frontend/app/pricing/page.tsx"],
+    validation: { ok: true, checks: [{ name: "go test", ok: true, output: "pass" }], buildLog: "pass" },
+    scope: { ok: true, violations: [] },
+  });
+  const versionId = recordVersion({ slug: args.slug, commitSha: SHA_SEED_COMMIT, result: okValidation() });
+  const staged = await args.h.deps.stageCandidate!(versionId);
+  passStage(startStage(iterationId, 0, "stage"), {
+    versionId,
+    commitSha: SHA_SEED_COMMIT,
+    reviewToken: staged.reviewToken,
+    apiPort: staged.apiPort,
+    webPort: staged.webPort,
+  });
+  getDb().prepare("UPDATE customization_iterations SET version_id = ? WHERE id = ?").run(versionId, iterationId);
+  const dir = join(dataDir(), "reviews", String(versionId), "attempt-0");
+  mkdirSync(dir, { recursive: true });
+  const paths: string[] = [];
+  for (const vp of DEFAULT_VIEWPORTS) {
+    const path = join(dir, `dashboard-${vp.width}x${vp.height}.png`);
+    writeFileSync(path, PNG_BYTES);
+    recordCapture({
+      versionId,
+      attempt: 0,
+      kind: "candidate",
+      pageKey: "dashboard",
+      viewport: { ...vp },
+      path,
+      sha256: createHash("sha256").update(PNG_BYTES).digest("hex"),
+    });
+    paths.push(path);
+  }
+  passStage(startStage(iterationId, 0, "capture"), { versionId, attempt: 0, paths, targets: ["dashboard"], capturedKeys: ["dashboard"], skippedKeys: [], count: paths.length });
+  if (args.report) {
+    if (args.discardCandidate) await args.h.deps.discardCandidate!(versionId);
+    passStage(startStage(iterationId, 0, "review"), {
+      report: args.report,
+      verdict: args.report.verdict,
+      blockingDefectIds: args.report.defects.filter((d) => d.severity === "critical" || d.severity === "high").map((d) => d.id),
+      alignment: { rule: "index", unmatchedCandidates: [], unmatchedReferences: [], candidateCount: paths.length, referenceCount: 0 },
+      verdictMismatch: false,
+    });
+    getDb().prepare("UPDATE customization_iterations SET review_json = ? WHERE id = ?").run(JSON.stringify(args.report), iterationId);
+  }
+  transitionIteration(iterationId, "paused", { error: "worker crashed (seeded)" });
+  return { iterationId, feedbackIds, versionId };
+}
+
+function versionState(versionId: number): string {
+  return (getDb().prepare("SELECT state FROM preview_versions WHERE id = ?").get(versionId) as { state: string }).state;
+}
+
+function insertRunningIteration(slug: string): number {
+  const db = getDb();
+  return (
+    db.prepare("INSERT INTO customization_iterations (organization_id, status) VALUES (?, 'running') RETURNING id").get(orgIdFor(slug)) as { id: number }
+  ).id;
+}
+
+function settleRunningRow(id: number): void {
+  getDb().prepare("UPDATE customization_iterations SET status = 'failed', error = 'test cleanup' WHERE id = ?").run(id);
 }
 
 /**
@@ -594,6 +690,131 @@ describe("pipeline capture/review wiring", () => {
     expect(iterationRow(iterationId).status).toBe("completed");
     const artifact = stageArtifact(iterationId, "capture")!;
     expect(artifact.skippedKeys).toEqual(["bogus-page"]);
+  });
+});
+
+describe("resume regressions (fix round 1)", () => {
+  test("CRITICAL: resume at promote with blocking report does not promote discarded candidate", async () => {
+    const h = harness({ implementShas: [SHA_C] });
+    h.state.reports = [{ verdict: "pass", defects: [] }];
+    const { iterationId, versionId } = await seedCrashedAtReview({
+      slug: "crit-org",
+      h,
+      report: { verdict: "correction", defects: [defect("D7", "high")] },
+      discardCandidate: true,
+    });
+    expect(versionState(versionId)).toBe("discarded");
+    expect(resumePoint(iterationId)).toEqual({ attempt: 0, stage: "promote" });
+    const before = {
+      stage: h.calls.stage.length,
+      promote: h.calls.promote.length,
+      implement: h.calls.implement.length,
+    };
+
+    await resumeIteration(iterationId, h.deps);
+
+    // Correction path (attempt 1), never a promote of the discarded v2.
+    expect(h.calls.promote.slice(before.promote)).not.toContain(versionId);
+    expect(h.calls.stage.slice(before.stage)).not.toContain(versionId); // no respawn of discarded
+    expect(h.calls.implement.length).toBe(before.implement + 1);
+    expect(h.calls.implementPrompts[h.calls.implementPrompts.length - 1]).toContain("D7");
+    expect(h.calls.implementPrompts[h.calls.implementPrompts.length - 1]).toContain("attempt 1");
+    const row = iterationRow(iterationId);
+    expect(row.status).toBe("completed");
+    expect(row.version_id).not.toBe(versionId);
+    expect(h.calls.promote.slice(before.promote)).toEqual([row.version_id]);
+  });
+
+  test("I2: resume at promote with dead candidate procs re-stages before promote", async () => {
+    const h = harness();
+    h.state.reports = [{ verdict: "pass", defects: [] }];
+    const { iterationId, versionId } = await seedCrashedAtReview({
+      slug: "respawn-org",
+      h,
+      report: { verdict: "pass", defects: [] },
+    });
+    expect(versionState(versionId)).toBe("candidate");
+    expect(resumePoint(iterationId)).toEqual({ attempt: 0, stage: "promote" });
+    const before = {
+      stage: h.calls.stage.length,
+      promote: h.calls.promote.length,
+      implement: h.calls.implement.length,
+      review: h.calls.review.length,
+    };
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    // Candidate procs respawned exactly once, before promote.
+    expect(h.calls.stage.slice(before.stage)).toEqual([versionId]);
+    expect(h.calls.promote.slice(before.promote)).toEqual([versionId]);
+    expect(h.calls.implement.length).toBe(before.implement);
+    expect(h.calls.review.length).toBe(before.review);
+    expect(versionState(versionId)).toBe("active");
+  });
+
+  test("I2: resume at review re-stages dead candidate before review runs", async () => {
+    const h = harness();
+    h.state.reports = [{ verdict: "pass", defects: [] }];
+    const { iterationId, versionId } = await seedCrashedAtReview({ slug: "respawn-review-org", h });
+    expect(versionState(versionId)).toBe("candidate");
+    expect(resumePoint(iterationId)).toEqual({ attempt: 0, stage: "review" });
+    const before = { stage: h.calls.stage.length, promote: h.calls.promote.length, review: h.calls.review.length };
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.stage.slice(before.stage)).toEqual([versionId]);
+    expect(h.calls.review.length).toBe(before.review + 1);
+    expect(h.calls.promote.slice(before.promote)).toEqual([versionId]);
+  });
+});
+
+describe("claim ordering regressions (fix round 1)", () => {
+  test("I1: override while another iteration runs throws before mutating anything", async () => {
+    const { feedbackIds } = await seedOrg("claim-override-org");
+    const h = harness({ implementShas: [SHA_B, SHA_C, SHA_D] });
+    h.state.reports = [{ verdict: "correction", defects: [defect("D7", "high")] }];
+    const iterationId = createIteration("claim-override-org", feedbackIds);
+    await runPipeline({ iterationId, slug: "claim-override-org", kind: "iteration", feedbackIds, deps: h.deps });
+    expect(iterationRow(iterationId).status).toBe("escalated");
+    const escalatedVersionId = iterationRow(iterationId).version_id!;
+    const activeBefore = activeVersionId("claim-override-org");
+    const before = { stage: h.calls.stage.length, promote: h.calls.promote.length };
+
+    const blocker = insertRunningIteration("claim-override-org");
+    try {
+      await expect(overrideEscalation(iterationId, "op", "customer accepted layout", h.deps)).rejects.toThrow();
+      expect(iterationRow(iterationId).status).toBe("escalated");
+      expect(versionState(escalatedVersionId)).toBe("discarded");
+      expect(activeVersionId("claim-override-org")).toBe(activeBefore);
+      expect(h.calls.stage.length).toBe(before.stage);
+      expect(h.calls.promote.length).toBe(before.promote);
+      expect(getFeedback(feedbackIds[0])!.status).toBe("needs-clarification");
+    } finally {
+      settleRunningRow(blocker);
+    }
+  });
+
+  test("I1: retry while another iteration runs leaves feedback untouched", async () => {
+    const { feedbackIds } = await seedOrg("claim-retry-org");
+    const h = harness({ implementShas: [SHA_B, SHA_C, SHA_D] });
+    h.state.validateOk = false;
+    const iterationId = createIteration("claim-retry-org", feedbackIds);
+    await runPipeline({ iterationId, slug: "claim-retry-org", kind: "iteration", feedbackIds, deps: h.deps });
+    expect(iterationRow(iterationId).status).toBe("escalated");
+    expect(getFeedback(feedbackIds[0])!.status).toBe("needs-clarification");
+    const planBefore = h.calls.plan.length;
+
+    const blocker = insertRunningIteration("claim-retry-org");
+    try {
+      await expect(retryEscalated(iterationId, h.deps)).rejects.toThrow();
+      expect(iterationRow(iterationId).status).toBe("escalated");
+      expect(getFeedback(feedbackIds[0])!.status).toBe("needs-clarification");
+      expect(h.calls.plan.length).toBe(planBefore);
+    } finally {
+      settleRunningRow(blocker);
+    }
   });
 });
 

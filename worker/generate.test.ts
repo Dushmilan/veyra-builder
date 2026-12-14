@@ -1,8 +1,9 @@
 import { expect, test, beforeAll, beforeEach, vi, type Mock } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
+import { dataDir } from "../lib/git";
 import { createOrganization } from "../lib/orgs";
 import { listVersions } from "./iterations";
 import {
@@ -60,47 +61,96 @@ const EMPTY_COUNTS = {
 
 export interface FakeGenerateDeps extends GenerateDeps {
   provisionOrg: Mock;
-  runAgent: Mock;
   validateCommit: Mock;
   seedPreviewDb: Mock;
-  publishVersion: Mock;
   isBudgetExhausted: Mock;
   reserveTokens: Mock;
   estimateTokens: Mock;
+  agentCalls: { plan: number; implement: number; review: number };
+  staged: number[];
+  promoted: number[];
 }
 
-/** Flip is_active to versionId in the temp DB (stands in for the real publish flip). */
+/** Flip is_active to versionId in the temp DB (the promote fake's flip). */
 function flipActiveInDb(versionId: number): void {
   const db = getDb();
   const env = db
     .prepare("SELECT environment_id FROM preview_versions WHERE id = ?")
     .get(versionId) as { environment_id: number } | undefined;
   if (!env) throw new Error(`no such version ${versionId}`);
-  db.prepare("UPDATE preview_versions SET is_active = 0 WHERE environment_id = ?").run(env.environment_id);
-  db.prepare("UPDATE preview_versions SET is_active = 1 WHERE id = ?").run(versionId);
+  db.prepare("UPDATE preview_versions SET is_active = 0, state = 'superseded' WHERE environment_id = ? AND is_active = 1 AND id <> ?").run(env.environment_id, versionId);
+  db.prepare("UPDATE preview_versions SET is_active = 1, state = 'active', review_token = NULL WHERE id = ?").run(versionId);
+}
+
+const PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+function planContractJson(): string {
+  return JSON.stringify({
+    objective: "Initial build",
+    requirements: ["Scaffold the preview"],
+    affectedPages: ["dashboard"],
+    reuseComponents: [],
+    allowedPaths: ["frontend/**"],
+    protectedPaths: [],
+    exclusions: [],
+    acceptanceCriteria: [],
+    testRequirements: [],
+  });
 }
 
 function fakeDeps({ head }: { head: string }): FakeGenerateDeps {
+  const agentCalls = { plan: 0, implement: 0, review: 0 };
+  const staged: number[] = [];
+  const promoted: number[] = [];
   return {
     provisionOrg: vi.fn(async (slug: string) => ({ worktree: join(tmpdir(), `wt-${slug}`) })),
-    runAgent: vi.fn(async () => ({
-      commitSha: head,
-      sessionId: "ses_test",
-      usage: { input: 1, output: 1, total: 2 },
-    })),
     validateCommit: vi.fn((_sha: string) => ({ ok: true, checks: [], buildLog: "all checks passed" })),
     seedPreviewDb: vi.fn(async () => ({ orgId: "org", userId: "user", counts: EMPTY_COUNTS })),
-    publishVersion: vi.fn(async (versionId: number) => {
-      flipActiveInDb(versionId);
-      return {
-        releaseDir: join("releases", String(versionId)),
-        apiPort: 4901,
-        webPort: 5901,
-      };
-    }),
     isBudgetExhausted: vi.fn((_slug: string) => false),
     reserveTokens: vi.fn((_sessionId: number, _n: number) => 1),
     estimateTokens: vi.fn((_prompt: string) => 100),
+    agentCalls,
+    staged,
+    promoted,
+    pipeline: {
+      runAgent: (async (args: { role?: string }) => {
+        if (args.role === "plan") {
+          agentCalls.plan += 1;
+          return { commitSha: "0".repeat(40), sessionId: "ses_plan", usage: { input: 1, output: 1, total: 2 }, finalText: planContractJson(), role: "plan" };
+        }
+        if (args.role === "review") {
+          agentCalls.review += 1;
+          return { commitSha: head, sessionId: "ses_review", usage: { input: 1, output: 1, total: 2 }, finalText: JSON.stringify({ verdict: "pass", defects: [] }), role: "review" };
+        }
+        agentCalls.implement += 1;
+        return { commitSha: head, sessionId: "ses_test", usage: { input: 1, output: 1, total: 2 }, finalText: "ok", role: "implement" };
+      }) as GenerateDeps["pipeline"] extends { runAgent?: infer R } ? R : never,
+      stageCandidate: async (versionId: number) => {
+        staged.push(versionId);
+        const token = `tok-${versionId}`;
+        getDb().prepare("UPDATE preview_versions SET state = 'candidate', review_token = ?, is_active = 0 WHERE id = ?").run(token, versionId);
+        return { versionId, reviewToken: token, apiPort: 4901, webPort: 5901 };
+      },
+      promoteCandidate: async (versionId: number) => {
+        promoted.push(versionId);
+        flipActiveInDb(versionId);
+      },
+      discardCandidate: async (versionId: number) => {
+        getDb().prepare("UPDATE preview_versions SET state = 'discarded', review_token = NULL, is_active = 0 WHERE id = ?").run(versionId);
+      },
+      captureReviewSet: async (opts: { versionId: number; attempt: number }) => {
+        const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
+        mkdirSync(dir, { recursive: true });
+        const path = join(dir, "dashboard-1440x900.png");
+        writeFileSync(path, PNG_BYTES);
+        return [path];
+      },
+      runReview: async () => ({ verdict: "pass", defects: [] }) as { verdict: "pass"; defects: [] },
+      changedPaths: () => ["frontend/app/page.tsx"],
+    },
   };
 }
 
@@ -108,9 +158,6 @@ function brokeDeps(): FakeGenerateDeps {
   const deps = fakeDeps({ head: HEAD_V1 });
   return {
     ...deps,
-    runAgent: vi.fn(async () => {
-      throw new Error("agent must not run when the budget is exhausted");
-    }),
     isBudgetExhausted: vi.fn((_slug: string) => true),
   };
 }
@@ -141,7 +188,7 @@ test("budget exhausted blocks generation before the agent turn", async () => {
   createOrganization({ name: "Broke", slug: "broke", businessType: "agency", tokenBudget: 10 });
   const deps = brokeDeps();
   await expect(generateInitialVersion("broke", deps)).rejects.toThrow(/budget/i);
-  expect(deps.runAgent).not.toHaveBeenCalled();
+  expect(deps.agentCalls).toEqual({ plan: 0, implement: 0, review: 0 });
   expect(deps.provisionOrg).not.toHaveBeenCalled();
   expect(getGenerationStatus("broke").status).toBe("failed");
 });
@@ -153,7 +200,8 @@ test("validation failure leaves no active version and marks the job failed with 
   expect(listVersions("bad").filter((v) => v.isActive)).toHaveLength(0);
   expect(listVersions("bad")).toHaveLength(0);
   expect(deps.seedPreviewDb).not.toHaveBeenCalled();
-  expect(deps.publishVersion).not.toHaveBeenCalled();
+  expect(deps.staged).toEqual([]);
+  expect(deps.promoted).toEqual([]);
   const status = getGenerationStatus("bad");
   expect(status.status).toBe("failed");
   expect(status.error).toMatch(/valid/i);

@@ -23,6 +23,7 @@ import {
   runPipeline,
   type PipelineDeps,
 } from "./pipeline";
+import { cancelIteration, OPERATOR_CANCELLED_ERROR, OPERATOR_CANCELLED_PHASE } from "./cancel";
 
 // Isolated sqlite + data root (same pattern as worker/iterations.test.ts).
 process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-pipeline-${process.pid}.db`);
@@ -1542,6 +1543,58 @@ describe("correction evidence package and implement prompt", () => {
     expect(prompt).toContain("find /");
     expect(prompt).toMatch(/unrelated files/i);
     expect(prompt).toMatch(/first edit early/i);
+  });
+});
+
+describe("project context and operator cancellation wiring", () => {
+  test("plan and implement prompts include the project context section when the worktree exists", async () => {
+    const slug = "context-org";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    writeFileSync(join(wt, "README.md"), "# Context Org\n\nFrontend app.\n");
+    mkdirSync(join(wt, "frontend", "app"), { recursive: true });
+    writeFileSync(join(wt, "frontend", "package.json"), JSON.stringify({ dependencies: { next: "16.0.0" } }));
+    writeFileSync(join(wt, "frontend", "app", "page.tsx"), "export default function Page() { return null; }\n");
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const h = harness();
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(h.calls.plan[0].prompt).toContain("=== PROJECT CONTEXT (read-only summary) ===");
+    expect(h.calls.plan[0].prompt).toContain("=== END PROJECT CONTEXT ===");
+    expect(h.calls.implementPrompts[0]).toContain("=== PROJECT CONTEXT (read-only summary) ===");
+    expect(h.calls.implementPrompts[0]).toContain("=== END PROJECT CONTEXT ===");
+    // Context must precede the task contract.
+    expect(h.calls.implementPrompts[0].indexOf("=== END PROJECT CONTEXT ===")).toBeLessThan(
+      h.calls.implementPrompts[0].indexOf("TASK CONTRACT")
+    );
+  });
+
+  test("operator cancellation during plan stops the pipeline without running implement or settling completion", async () => {
+    const slug = "cancel-plan-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness();
+    const iterationId = createIteration(slug, feedbackIds);
+    const baseRunAgent = h.deps.runAgent!;
+    h.deps.runAgent = async (args: RunAgentArgs) => {
+      const result = await baseRunAgent(args);
+      if (args.role === "plan") await cancelIteration(slug, iterationId);
+      return result;
+    };
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(h.calls.plan).toHaveLength(1);
+    expect(h.calls.implement).toHaveLength(0);
+    expect(h.calls.validate).toHaveLength(0);
+    expect(h.calls.promote).toHaveLength(0);
+    const row = iterationRow(iterationId);
+    expect(row.status).toBe("failed");
+    expect(row.phase).toBe(OPERATOR_CANCELLED_PHASE);
+    expect(row.error).toBe(OPERATOR_CANCELLED_ERROR);
+    // Cancellation never settles linked feedback as completed; pending
+    // feedback is left untouched (non-terminal stages settle via cancel).
+    expect(getFeedback(feedbackIds[0])!.status).not.toBe("completed");
+    expect(getFeedback(feedbackIds[0])!.status).toBe("pending");
   });
 });
 

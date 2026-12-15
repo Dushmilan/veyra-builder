@@ -18,20 +18,31 @@ function freshDbPath(label: string): string {
   return join(TMP_ROOT, `${label}-${seq}.db`);
 }
 
+const TELEMETRY_COLUMNS: Array<[string, string]> = [
+  ["finished_at", "TEXT"],
+  ["duration_ms", "INTEGER"],
+  ["status", "TEXT"],
+  ["tool_calls", "INTEGER"],
+  ["edit_calls", "INTEGER"],
+  ["first_edit_ms", "INTEGER"],
+  ["error", "TEXT"],
+];
+
 function openMigrated(dbPath: string, addTelemetry: boolean): Database.Database {
   const db = new Database(dbPath);
   db.pragma("foreign_keys = ON");
   runMigrations(db);
-  if (addTelemetry) {
-    db.exec(`
-      ALTER TABLE agent_runs ADD COLUMN finished_at TEXT;
-      ALTER TABLE agent_runs ADD COLUMN duration_ms INTEGER;
-      ALTER TABLE agent_runs ADD COLUMN status TEXT;
-      ALTER TABLE agent_runs ADD COLUMN tool_calls INTEGER;
-      ALTER TABLE agent_runs ADD COLUMN edit_calls INTEGER;
-      ALTER TABLE agent_runs ADD COLUMN first_edit_ms INTEGER;
-      ALTER TABLE agent_runs ADD COLUMN error TEXT;
-    `);
+  // The runtime migrations may already include 000010 (telemetry columns).
+  // Adjust only as needed so both schema shapes are exercised deterministically.
+  const existing = new Set(
+    (db.prepare("PRAGMA table_info(agent_runs)").all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  for (const [col, type] of TELEMETRY_COLUMNS) {
+    if (addTelemetry && !existing.has(col)) {
+      db.exec(`ALTER TABLE agent_runs ADD COLUMN ${col} ${type}`);
+    } else if (!addTelemetry && existing.has(col)) {
+      db.exec(`ALTER TABLE agent_runs DROP COLUMN ${col}`);
+    }
   }
   return db;
 }

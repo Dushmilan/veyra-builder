@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join, delimiter } from "node:path";
+import { performance } from "node:perf_hooks";
 import { getDb, runMigrations } from "../lib/db";
 import { ensureSharedDeps } from "../lib/deps";
 import {
@@ -26,6 +27,20 @@ export interface CheckResult {
   ok: boolean;
   output: string;
   /**
+   * Wall-clock duration of this check in milliseconds. Optional for
+   * backward compatibility with historical `validation_result` /
+   * `validation_runs` rows that predate timing telemetry.
+   */
+  durationMs?: number;
+  /**
+   * True when the check was deterministically not applicable to the
+   * diff (e.g. backend Go checks on a frontend-only change). A skipped
+   * check is recorded explicitly and never silently omitted.
+   */
+  skipped?: boolean;
+  /** Machine-readable outcome; optional for legacy rows. */
+  status?: "passed" | "failed" | "skipped";
+  /**
    * Set by the migration-safety gate when it passed via an explicit
    * `-- veyra-allow-destructive: <reason>` override. Machine-readable
    * enforcement hook: publish refuses auto-publish while this is set
@@ -41,12 +56,17 @@ export interface ValidationResult {
   buildLog: string;
 }
 
+export interface RunCheckResult {
+  ok: boolean;
+  output: string;
+}
+
 /** Runs one toolchain command in `cwd`; injectable so tests skip the toolchain. */
 export type RunCheck = (
   cmd: string[],
   cwd: string,
   env?: NodeJS.ProcessEnv
-) => { ok: boolean; output: string };
+) => RunCheckResult | Promise<RunCheckResult>;
 
 export interface ValidateOptions {
   /**
@@ -85,28 +105,118 @@ function builderEnv(): NodeJS.ProcessEnv {
   return { ...process.env, NODE_ENV: "production", GIT_TERMINAL_PROMPT: "0" };
 }
 
-/** Default toolchain runner: spawn `cmd` in `cwd`, fail closed on any error. */
+function formatFailure(err: unknown, stdout?: unknown, stderr?: unknown): string {
+  const e = err as { stdout?: unknown; stderr?: unknown; message?: string };
+  const out = [stdout?.toString() ?? e.stdout?.toString() ?? "", stderr?.toString() ?? e.stderr?.toString() ?? ""]
+    .join("\n")
+    .trim();
+  return truncate(out || e?.message || "command failed", PER_CHECK_OUTPUT_LIMIT);
+}
+
+/**
+ * Default toolchain runner: async `execFile` (never blocks the event loop),
+ * fail closed on any error. Injectable tests may supply a sync or async
+ * `RunCheck`; production validation uses this async runner via the bounded
+ * parallel scheduler.
+ */
 export function defaultRunCheck(
   cmd: string[],
   cwd: string,
   env?: NodeJS.ProcessEnv
-): { ok: boolean; output: string } {
-  try {
-    const out = execFileSync(cmd[0], cmd.slice(1), {
-      cwd,
-      encoding: "utf8",
-      timeout: 10 * 60_000,
-      env: { ...builderEnv(), ...env },
-    });
-    return { ok: true, output: truncate(out.trim(), PER_CHECK_OUTPUT_LIMIT) };
-  } catch (err) {
-    const e = err as { stdout?: unknown; stderr?: unknown; message?: string };
-    const out = [e.stdout?.toString() ?? "", e.stderr?.toString() ?? ""]
-      .join("\n")
-      .trim();
-    return { ok: false, output: truncate(out || e.message || "command failed", PER_CHECK_OUTPUT_LIMIT) };
-  }
+): Promise<RunCheckResult> {
+  return new Promise((resolve) => {
+    try {
+      execFile(
+        cmd[0] as string,
+        cmd.slice(1),
+        {
+          cwd,
+          encoding: "utf8",
+          timeout: 10 * 60_000,
+          env: { ...builderEnv(), ...env },
+          maxBuffer: 16 * 1024 * 1024,
+        },
+        (err, stdout, stderr) => {
+          if (!err) {
+            resolve({ ok: true, output: truncate(String(stdout ?? "").trim(), PER_CHECK_OUTPUT_LIMIT) });
+          } else {
+            resolve({ ok: false, output: formatFailure(err, stdout, stderr) });
+          }
+        }
+      );
+    } catch (err) {
+      resolve({ ok: false, output: formatFailure(err) });
+    }
+  });
 }
+
+/**
+ * Async bounded-parallelism runner used by the synchronous `validateCommit`
+ * API. `validateCommit` must stay synchronous for existing pipeline
+ * callers, so it runs this helper in a short-lived Node child process
+ * (spawnSync waits for the helper while the helper's own event loop runs
+ * independent `execFile` checks concurrently). Keeping the scheduler here
+ * avoids blocking Node's event loop inside the helper on one check.
+ */
+const ASYNC_CHECK_RUNNER = [
+  'const { execFile } = require("node:child_process");',
+  'let raw = "";',
+  'process.stdin.setEncoding("utf8");',
+  'process.stdin.on("data", (chunk) => { raw += chunk; });',
+  'process.stdin.on("end", async () => {',
+  "  try {",
+  "    const payload = JSON.parse(raw || '{}');",
+  "    const phases = [];",
+  "    for (const phase of payload.phases || []) {",
+  "      phases.push(await runPool(phase.jobs || [], phase.maxConcurrency || 1));",
+  "    }",
+  "    process.stdout.write(JSON.stringify({ ok: true, phases }));",
+  "  } catch (err) {",
+  "    process.stdout.write(JSON.stringify({ ok: false, error: err && err.message ? err.message : String(err) }));",
+  "  }",
+  "});",
+  "function runOne(job) {",
+  "  return new Promise((resolve) => {",
+  "    const started = process.hrtime.bigint();",
+  "    const finish = (ok, output) => {",
+  "      const ms = Number(process.hrtime.bigint() - started) / 1e6;",
+  "      resolve({ ok, output, durationMs: Math.max(0, Math.round(ms)) });",
+  "    };",
+  "    try {",
+  "      execFile(",
+  "        job.cmd[0],",
+  "        job.cmd.slice(1),",
+  "        { cwd: job.cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: job.timeoutMs || 600000, env: job.env },",
+  "        (err, stdout, stderr) => {",
+  "          if (!err) {",
+  "            finish(true, String(stdout || '').trim());",
+  "          } else {",
+  "            const out = [String(stdout || ''), String(stderr || '')].join('\\n').trim();",
+  "            finish(false, out || (err && err.message) || 'command failed');",
+  "          }",
+  "        }",
+  "      );",
+  "    } catch (err) {",
+  "      finish(false, (err && err.message) || 'command failed');",
+  "    }",
+  "  });",
+  "}",
+  "async function runPool(jobs, maxConcurrency) {",
+  "  const results = new Array(jobs.length);",
+  "  let next = 0;",
+  "  const width = Math.max(1, Math.min(maxConcurrency || 1, jobs.length || 1));",
+  "  async function worker() {",
+  "    while (next < jobs.length) {",
+  "      const i = next++;",
+  "      results[i] = await runOne(jobs[i]);",
+  "    }",
+  "  }",
+  "  const workers = [];",
+  "  for (let i = 0; i < width; i++) workers.push(worker());",
+  "  await Promise.all(workers);",
+  "  return results;",
+  "}",
+].join("\n");
 
 interface ToolchainCheck {
   name: string;
@@ -127,6 +237,16 @@ interface ToolchainCheck {
   env?: NodeJS.ProcessEnv;
   /** Extra pass rule beyond exit 0 (e.g. gofumpt lists files but exits 0). */
   pass?: (output: string) => boolean;
+  /**
+   * Scheduling phase. All "checks" run concurrently (bounded) because
+   * they are read-only/unit checks with independent caches (Go build
+   * cache is concurrency-safe; tsc/vitest do not share mutating output).
+   * "build" runs alone after every other selected check has finished:
+   * `next build` writes `.next/` and generated files that must not race
+   * with tsc/vitest. Within a phase, results are still reported in the
+   * canonical TOOLCHAIN_CHECKS order below.
+   */
+  phase: "checks" | "build";
 }
 
 const TOOLCHAIN_CHECKS: ToolchainCheck[] = [
@@ -135,15 +255,36 @@ const TOOLCHAIN_CHECKS: ToolchainCheck[] = [
     cmd: ["gofumpt", "-l", "."],
     dir: "root",
     pass: (output) => output.trim() === "",
+    phase: "checks",
   },
-  { name: "golangci-lint", cmd: ["golangci-lint", "run", "./..."], dir: "backend" },
-  { name: "go test", cmd: ["go", "test", "./..."], dir: "backend" },
-  { name: "tsc --noEmit", cmd: ["tsc", "--noEmit"], dir: "frontend" },
+  { name: "golangci-lint", cmd: ["golangci-lint", "run", "./..."], dir: "backend", phase: "checks" },
+  { name: "go test", cmd: ["go", "test", "./..."], dir: "backend", phase: "checks" },
+  { name: "tsc --noEmit", cmd: ["tsc", "--noEmit"], dir: "frontend", phase: "checks" },
   // Unit suite only: frontend/e2e holds Playwright specs (no browsers in
   // the clean checkout), so collect them would fail the gate spuriously.
-  { name: "vitest run", cmd: ["vitest", "run", "--exclude", "**/e2e/**"], dir: "frontend", env: { NODE_ENV: "test" } },
-  { name: "next build", cmd: ["next", "build"], dir: "frontend" },
+  {
+    name: "vitest run",
+    cmd: ["vitest", "run", "--exclude", "**/e2e/**"],
+    dir: "frontend",
+    env: { NODE_ENV: "test" },
+    phase: "checks",
+  },
+  { name: "next build", cmd: ["next", "build"], dir: "frontend", phase: "build" },
 ];
+
+/** Bounded global concurrency for the independent "checks" phase. */
+const CHECKS_PHASE_CONCURRENCY = 3;
+
+const TOOLCHAIN_PHASES: { id: ToolchainCheck["phase"]; maxConcurrency: number }[] = [
+  { id: "checks", maxConcurrency: CHECKS_PHASE_CONCURRENCY },
+  { id: "build", maxConcurrency: 1 },
+];
+
+const BACKEND_GO_CHECK_NAMES: ReadonlySet<string> = new Set([
+  "gofumpt",
+  "golangci-lint",
+  "go test",
+]);
 
 /**
  * Gate 2 (pure): secret leakage over the commit's added lines. The caller
@@ -396,6 +537,60 @@ export function readNewMigrationFiles(
   return files;
 }
 
+function normalizeRepoPath(raw: string): string {
+  return raw.trim().replace(/^\.\//, "").replace(/^\/+/, "");
+}
+
+/** True when a changed path can affect the backend Go module/toolchain. */
+function isBackendGoRelevantPath(raw: string): boolean {
+  const p = normalizeRepoPath(raw);
+  if (p.length === 0) return false;
+  if (p.endsWith(".go")) return true;
+  if (p === "backend" || p.startsWith("backend/")) return true;
+  if (p === "cmd" || p.startsWith("cmd/")) return true;
+  // Root or nested Go module/workspace metadata (e.g. backend/go.mod).
+  const base = p.slice(p.lastIndexOf("/") + 1);
+  return base === "go.mod" || base === "go.sum" || base === "go.work" || base === "go.work.sum";
+}
+
+/**
+ * Pure check-selection predicate: backend Go checks are required when the
+ * diff touches any Go file, Go module/workspace metadata, `backend/`, or
+ * `cmd/`. A frontend-only diff (or docs/config-only diff) is provably
+ * backend-unaffected, so those three checks are recorded as skipped.
+ */
+export function needsBackendGoChecks(changedPaths: string[]): boolean {
+  return changedPaths.some(isBackendGoRelevantPath);
+}
+
+/**
+ * Paths changed by one commit (or `baseRef...sha`), matching the diff
+ * range used by `checkDiff`, `readCommitPatch`, and
+ * `readNewMigrationFiles`.
+ */
+function readChangedPaths(sha: string, repoDir: string, baseRef?: string): string[] {
+  assertValidSha(sha);
+  // --no-renames lists both sides of a rename/move, so moving or deleting
+  // a backend Go file can never be mistaken for a frontend-only diff.
+  const args = baseRef
+    ? ["diff", "--name-only", "--no-renames", `${baseRef}...${sha}`, "--", "."]
+    : ["diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "--root", sha];
+  try {
+    const raw = execFileSync("git", args, {
+      cwd: repoDir,
+      encoding: "utf8",
+      env: builderEnv(),
+    }).trim();
+    if (raw.length === 0) return [];
+    return raw
+      .split("\n")
+      .map(normalizeRepoPath)
+      .filter((p) => p.length > 0);
+  } catch (err) {
+    throw new Error(`cannot list changed paths for ${sha}: ${(err as Error).message}`);
+  }
+}
+
 /** Append a static gate result; fail fast (persist + return) when it fails. */
 function failFastGate(
   sha: string,
@@ -414,10 +609,256 @@ function failFastGate(
 function toBuildLog(checks: CheckResult[], cmds: Map<string, string>): string {
   const sections = checks.map((c) => {
     const cmd = cmds.get(c.name);
-    const header = cmd ? `## ${c.name} [${c.ok ? "PASS" : "FAIL"}]\n$ ${cmd}\n` : `## ${c.name} [${c.ok ? "PASS" : "FAIL"}]\n`;
+    const skipped = c.skipped === true || c.status === "skipped";
+    const label = skipped ? "SKIP" : c.ok ? "PASS" : "FAIL";
+    const duration =
+      typeof c.durationMs === "number" && Number.isFinite(c.durationMs) && !skipped
+        ? ` (${Math.max(0, Math.round(c.durationMs))}ms)`
+        : "";
+    const header = cmd
+      ? `## ${c.name} [${label}]${duration}\n$ ${cmd}\n`
+      : `## ${c.name} [${label}]${duration}\n`;
     return `${header}${c.output}`;
   });
   return truncate(sections.join("\n\n"), BUILD_LOG_LIMIT);
+}
+
+interface PreparedToolCheck {
+  tool: ToolchainCheck;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+}
+
+function prepareToolCheck(tool: ToolchainCheck, root: string): PreparedToolCheck {
+  const checkCwd = tool.dir === "root" ? root : join(root, tool.dir);
+  // Prefer the checkout's own toolchain (frontend/node_modules/.bin)
+  // over whatever the Builder's PATH resolves — versions must match the
+  // code under validation, not the Builder repo.
+  const ownBin = join(checkCwd, "node_modules", ".bin");
+  const checkEnv: NodeJS.ProcessEnv = {
+    ...builderEnv(),
+    PATH: `${ownBin}${delimiter}${builderEnv().PATH ?? ""}`,
+    ...tool.env,
+  };
+  return { tool, cwd: checkCwd, env: checkEnv };
+}
+
+function elapsedMs(start: number): number {
+  return Math.max(0, Math.round(performance.now() - start));
+}
+
+function buildCheckResult(
+  tool: ToolchainCheck,
+  res: RunCheckResult,
+  durationMs: number
+): CheckResult {
+  const output = tool.pass && res.ok ? failWhenPassRuleMisses(tool, res.output) : res.output;
+  const ok = res.ok && (!tool.pass || tool.pass(res.output));
+  return {
+    name: tool.name,
+    ok,
+    output,
+    durationMs: Math.max(0, Math.round(durationMs)),
+    status: ok ? "passed" : "failed",
+  };
+}
+
+function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+function settleAsyncPhase(
+  jobs: PreparedToolCheck[],
+  firstIndex: number,
+  firstPromise: Promise<RunCheckResult>,
+  firstStarted: number,
+  results: CheckResult[],
+  maxConcurrency: number,
+  runCheck: RunCheck
+): Promise<CheckResult[]> {
+  return new Promise((resolve, reject) => {
+    let remaining = jobs.length - firstIndex;
+    let active = 1;
+    let next = firstIndex + 1;
+    let done = false;
+
+    const fail = (err: unknown): void => {
+      if (done) return;
+      done = true;
+      reject(err);
+    };
+
+    const complete = (index: number, res: RunCheckResult, started: number): void => {
+      if (done) return;
+      const job = jobs[index] as PreparedToolCheck;
+      results[index] = buildCheckResult(job.tool, res, performance.now() - started);
+      remaining -= 1;
+      pump();
+      if (!done && remaining === 0 && active === 0) {
+        done = true;
+        resolve(results);
+      }
+    };
+
+    const launch = (index: number): void => {
+      const job = jobs[index] as PreparedToolCheck;
+      const started = performance.now();
+      let ret: RunCheckResult | Promise<RunCheckResult>;
+      try {
+        ret = runCheck(job.tool.cmd, job.cwd, job.env);
+      } catch (err) {
+        fail(err);
+        return;
+      }
+      if (isPromiseLike(ret)) {
+        active += 1;
+        ret.then(
+          (res) => {
+            active -= 1;
+            complete(index, res, started);
+          },
+          (err) => fail(err)
+        );
+      } else {
+        results[index] = buildCheckResult(job.tool, ret, performance.now() - started);
+        remaining -= 1;
+      }
+    };
+
+    function pump(): void {
+      while (!done && active < maxConcurrency && next < jobs.length) {
+        const index = next;
+        next += 1;
+        launch(index);
+      }
+    }
+
+    firstPromise.then(
+      (res) => {
+        active -= 1;
+        complete(firstIndex, res, firstStarted);
+      },
+      (err) => fail(err)
+    );
+    pump();
+    if (!done && remaining === 0 && active === 0) {
+      done = true;
+      resolve(results);
+    }
+  });
+}
+
+function runPhaseInjected(
+  jobs: PreparedToolCheck[],
+  maxConcurrency: number,
+  runCheck: RunCheck
+): CheckResult[] | Promise<CheckResult[]> {
+  const results: CheckResult[] = new Array(jobs.length);
+  let pos = 0;
+  while (pos < jobs.length) {
+    const job = jobs[pos] as PreparedToolCheck;
+    const started = performance.now();
+    const ret = runCheck(job.tool.cmd, job.cwd, job.env);
+    if (isPromiseLike(ret)) {
+      return settleAsyncPhase(jobs, pos, ret, started, results, maxConcurrency, runCheck);
+    }
+    results[pos] = buildCheckResult(job.tool, ret, performance.now() - started);
+    pos += 1;
+  }
+  return results;
+}
+
+function runPhasesInjected(
+  phases: { maxConcurrency: number; jobs: PreparedToolCheck[] }[],
+  runCheck: RunCheck
+): CheckResult[][] | Promise<CheckResult[][]> {
+  const allPhases: CheckResult[][] = [];
+  let index = 0;
+  function runNext(): CheckResult[][] | Promise<CheckResult[][]> {
+    while (index < phases.length) {
+      const phase = phases[index] as { maxConcurrency: number; jobs: PreparedToolCheck[] };
+      index += 1;
+      const outcome = runPhaseInjected(phase.jobs, phase.maxConcurrency, runCheck);
+      if (isPromiseLike(outcome)) {
+        return outcome.then((phaseResults) => {
+          allPhases.push(phaseResults);
+          return runNext();
+        });
+      }
+      allPhases.push(outcome);
+    }
+    return allPhases;
+  }
+  return runNext();
+}
+
+interface WorkerCheckResult {
+  ok?: unknown;
+  output?: unknown;
+  durationMs?: unknown;
+}
+
+function runDefaultPhasesSync(
+  phases: { maxConcurrency: number; jobs: PreparedToolCheck[] }[]
+): CheckResult[][] {
+  const payload = {
+    phases: phases.map((phase) => ({
+      maxConcurrency: phase.maxConcurrency,
+      jobs: phase.jobs.map((job) => ({
+        cmd: job.tool.cmd,
+        cwd: job.cwd,
+        env: job.env,
+        timeoutMs: 10 * 60_000,
+      })),
+    })),
+  };
+  const child = spawnSync(process.execPath, ["-e", ASYNC_CHECK_RUNNER], {
+    input: JSON.stringify(payload),
+    encoding: "utf8",
+    env: builderEnv(),
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: 30 * 60_000,
+  });
+  if (child.error) {
+    throw new Error(`validation toolchain runner failed: ${child.error.message}`);
+  }
+  if (child.status !== 0) {
+    throw new Error(
+      `validation toolchain runner exited ${String(child.status)}: ${String(child.stderr ?? "").trim() || "no stderr"}`
+    );
+  }
+  let parsed: { ok?: unknown; error?: unknown; phases?: unknown };
+  try {
+    parsed = JSON.parse(child.stdout || "{}") as typeof parsed;
+  } catch (err) {
+    throw new Error(`validation toolchain runner returned invalid JSON: ${(err as Error).message}`);
+  }
+  if (!parsed.ok) {
+    throw new Error(`validation toolchain runner error: ${String(parsed.error ?? "unknown")}`);
+  }
+  const phaseRows = Array.isArray(parsed.phases) ? (parsed.phases as unknown[]) : [];
+  return phases.map((phase, phaseIndex) => {
+    const rows = Array.isArray(phaseRows[phaseIndex])
+      ? (phaseRows[phaseIndex] as WorkerCheckResult[])
+      : [];
+    return phase.jobs.map((job, jobIndex) => {
+      const row = rows[jobIndex];
+      if (!row || typeof row.ok !== "boolean") {
+        return buildCheckResult(job.tool, { ok: false, output: "check did not report a result" }, 0);
+      }
+      const res: RunCheckResult = {
+        ok: row.ok,
+        output: truncate(String(row.output ?? "").trim(), PER_CHECK_OUTPUT_LIMIT),
+      };
+      const duration =
+        typeof row.durationMs === "number" && Number.isFinite(row.durationMs) ? row.durationMs : 0;
+      return buildCheckResult(job.tool, res, duration);
+    });
+  });
 }
 
 function persistValidationRun(commitSha: string, result: ValidationResult): void {
@@ -432,84 +873,219 @@ function persistValidationRun(commitSha: string, result: ValidationResult): void
 /**
  * Validate one agent commit: protected paths first (fail fast — a rejected
  * diff never burns toolchain minutes), then secret-scan over added lines,
- * then migration-safety over new migration files, then the full
- * build/test toolchain in the clean checkout. Persists a
- * validation_runs row unless `recordRun: false`.
+ * then migration-safety over new migration files, then the affected
+ * build/test toolchain in the clean checkout. Persists a validation_runs
+ * row unless `recordRun: false`.
+ *
+ * Backend Go checks are skipped with an explicit recorded `skipped`
+ * result only when the commit diff (or `baseRef...sha` range) provably
+ * touches no Go-relevant path; protected-path, secret, migration, and
+ * frontend/build gates always still run.
  */
-export function validateCommit(sha: string, opts: ValidateOptions = {}): ValidationResult {
+export function validateCommit(
+  sha: string,
+  opts: ValidateOptions & {
+    runCheck: (
+      cmd: string[],
+      cwd: string,
+      env?: NodeJS.ProcessEnv
+    ) => Promise<RunCheckResult>;
+  }
+): Promise<ValidationResult>;
+export function validateCommit(sha: string, opts?: ValidateOptions): ValidationResult;
+export function validateCommit(
+  sha: string,
+  opts: ValidateOptions = {}
+): ValidationResult | Promise<ValidationResult> {
   assertValidSha(sha);
   runMigrations();
-  const runCheck = opts.runCheck ?? defaultRunCheck;
+  const runCheck = opts.runCheck;
   const recordRun = opts.recordRun !== false;
   const cmds = new Map<string, string>();
   const cwd = opts.repoDir ?? ensureValidateWorktree(sha);
   const checks: CheckResult[] = [];
 
   // Gate 1: protected paths + destructive-SQL scan. Fail fast.
+  const diffStarted = performance.now();
   const diff = checkDiff(sha, { repoDir: cwd, baseRef: opts.baseRef });
   const diffOutput =
     diff.violations.length === 0
       ? "no protected paths or unsafe SQL"
       : diff.violations.map((v) => `- [${v.rule}] ${v.path ?? ""} ${v.message}`.trim()).join("\n");
-  const early = failFastGate(sha, checks, cmds, { name: "diff-guard", ok: diff.ok, output: diffOutput }, recordRun);
+  const early = failFastGate(
+    sha,
+    checks,
+    cmds,
+    {
+      name: "diff-guard",
+      ok: diff.ok,
+      output: diffOutput,
+      durationMs: elapsedMs(diffStarted),
+      status: diff.ok ? "passed" : "failed",
+    },
+    recordRun
+  );
   if (early) return early;
 
   // Gate 2: secret leakage in added lines (patch read from the checkout).
+  const secretStarted = performance.now();
   let patch: string;
   try {
     patch = readCommitPatch(sha, cwd, opts.baseRef);
   } catch (err) {
     const failed = failFastGate(
       sha, checks, cmds,
-      { name: "secret-scan", ok: false, output: (err as Error).message },
+      {
+        name: "secret-scan",
+        ok: false,
+        output: (err as Error).message,
+        durationMs: elapsedMs(secretStarted),
+        status: "failed",
+      },
       recordRun
     );
     if (failed) return failed;
     throw new Error("unreachable");
   }
-  const secretGate = failFastGate(sha, checks, cmds, checkSecrets(patch), recordRun);
+  const secretResult = checkSecrets(patch);
+  const secretGate = failFastGate(
+    sha,
+    checks,
+    cmds,
+    {
+      ...secretResult,
+      durationMs: elapsedMs(secretStarted),
+      status: secretResult.ok ? "passed" : "failed",
+    },
+    recordRun
+  );
   if (secretGate) return secretGate;
 
   // Gate 3: new migrations must be additive-only (explicit override excepted).
+  const migrationStarted = performance.now();
   let migrations: NewMigrationFile[];
   try {
     migrations = readNewMigrationFiles(sha, cwd, opts.baseRef);
   } catch (err) {
     const failed = failFastGate(
       sha, checks, cmds,
-      { name: "migration-safety", ok: false, output: (err as Error).message },
+      {
+        name: "migration-safety",
+        ok: false,
+        output: (err as Error).message,
+        durationMs: elapsedMs(migrationStarted),
+        status: "failed",
+      },
       recordRun
     );
     if (failed) return failed;
     throw new Error("unreachable");
   }
-  const migrationGate = failFastGate(sha, checks, cmds, checkMigrations(migrations), recordRun);
+  const migrationResult = checkMigrations(migrations);
+  const migrationGate = failFastGate(
+    sha,
+    checks,
+    cmds,
+    {
+      ...migrationResult,
+      durationMs: elapsedMs(migrationStarted),
+      status: migrationResult.ok ? "passed" : "failed",
+    },
+    recordRun
+  );
   if (migrationGate) return migrationGate;
 
-  // Gate 4: full toolchain in the clean checkout.
+  // Gate 4: affected toolchain checks in the clean checkout.
+  let changedPaths: string[] | null;
+  try {
+    changedPaths = readChangedPaths(sha, cwd, opts.baseRef);
+  } catch {
+    // Fail conservatively: if changed paths cannot be resolved, run every
+    // check rather than skipping any affected gate.
+    changedPaths = null;
+  }
+  const skipBackendGo =
+    changedPaths !== null && !needsBackendGoChecks(changedPaths);
+  const skippedByName = new Map<string, CheckResult>();
+  const selectedJobs: PreparedToolCheck[] = [];
   for (const tool of TOOLCHAIN_CHECKS) {
     cmds.set(tool.name, tool.cmd.join(" "));
-    const checkCwd = tool.dir === "root" ? cwd : join(cwd, tool.dir);
-    // Prefer the checkout's own toolchain (frontend/node_modules/.bin)
-    // over whatever the Builder's PATH resolves — versions must match the
-    // code under validation, not the Builder repo.
-    const ownBin = join(checkCwd, "node_modules", ".bin");
-    const checkEnv: NodeJS.ProcessEnv = {
-      ...builderEnv(),
-      PATH: `${ownBin}${delimiter}${builderEnv().PATH ?? ""}`,
-      ...tool.env,
-    };
-    const res = runCheck(tool.cmd, checkCwd, checkEnv);
-    const output = tool.pass && res.ok ? failWhenPassRuleMisses(tool, res.output) : res.output;
-    checks.push({ name: tool.name, ok: res.ok && (!tool.pass || tool.pass(res.output)), output });
+    if (skipBackendGo && BACKEND_GO_CHECK_NAMES.has(tool.name)) {
+      skippedByName.set(tool.name, {
+        name: tool.name,
+        ok: true,
+        output: "skipped: no backend or Go paths changed in this diff",
+        durationMs: 0,
+        skipped: true,
+        status: "skipped",
+      });
+      continue;
+    }
+    selectedJobs.push(prepareToolCheck(tool, cwd));
   }
-  const result: ValidationResult = {
-    ok: checks.every((c) => c.ok),
-    checks,
-    buildLog: toBuildLog(checks, cmds),
+
+  const preparedPhases = TOOLCHAIN_PHASES.map((phase) => ({
+    maxConcurrency: phase.maxConcurrency,
+    jobs: selectedJobs.filter((job) => job.tool.phase === phase.id),
+  })).filter((phase) => phase.jobs.length > 0);
+
+  const finish = (phaseResults: CheckResult[][]): ValidationResult => {
+    const resultByName = new Map<string, CheckResult>();
+    for (const phase of phaseResults) {
+      for (const check of phase) resultByName.set(check.name, check);
+    }
+    for (const tool of TOOLCHAIN_CHECKS) {
+      const skipped = skippedByName.get(tool.name);
+      if (skipped) {
+        checks.push(skipped);
+        continue;
+      }
+      const ran = resultByName.get(tool.name);
+      if (ran) {
+        checks.push(ran);
+        continue;
+      }
+      checks.push({
+        name: tool.name,
+        ok: false,
+        output: "check did not run",
+        durationMs: 0,
+        status: "failed",
+      });
+    }
+    const result: ValidationResult = {
+      ok: checks.every((c) => c.ok),
+      checks,
+      buildLog: toBuildLog(checks, cmds),
+    };
+    if (recordRun) persistValidationRun(sha, result);
+    return result;
   };
-  if (recordRun) persistValidationRun(sha, result);
-  return result;
+
+  if (!runCheck) {
+    let phaseResults: CheckResult[][];
+    try {
+      phaseResults = runDefaultPhasesSync(preparedPhases);
+    } catch (err) {
+      const message = (err as Error).message;
+      phaseResults = preparedPhases.map((phase) =>
+        phase.jobs.map((job) => ({
+          name: job.tool.name,
+          ok: false,
+          output: `validation toolchain runner failed: ${message}`,
+          durationMs: 0,
+          status: "failed" as const,
+        }))
+      );
+    }
+    return finish(phaseResults);
+  }
+
+  const outcome = runPhasesInjected(preparedPhases, runCheck);
+  if (isPromiseLike(outcome)) {
+    return outcome.then((phaseResults) => finish(phaseResults));
+  }
+  return finish(outcome);
 }
 
 function failWhenPassRuleMisses(tool: ToolchainCheck, output: string): string {

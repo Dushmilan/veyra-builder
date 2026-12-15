@@ -1,11 +1,12 @@
 import { describe, expect, test, beforeAll, beforeEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeDb, getDb, runMigrations } from "../lib/db";
 import { mirrorPath } from "../lib/git";
 import {
+  defaultRunCheck,
   ensureValidateWorktree,
   installFrontendDeps,
   recordVersion,
@@ -236,5 +237,192 @@ describe("validation gates", () => {
     mkdirSync(empty, { recursive: true });
     expect(() => installFrontendDeps(empty)).not.toThrow();
     rmSync(empty, { recursive: true, force: true });
+  });
+
+  test("frontend-only diff skips backend Go checks with recorded skipped status", () => {
+    const { dir, sha } = makeFixtureRepo([
+      { "frontend/app/page.tsx": "export default function Page() { return null; }\n" },
+    ]);
+    const called: string[] = [];
+    const res = validateCommit(sha, {
+      repoDir: dir,
+      recordRun: false,
+      runCheck: (cmd) => {
+        called.push(cmd[0] ?? "");
+        return { ok: true, output: "" };
+      },
+    });
+    expect(res.ok).toBe(true);
+    expect(res.checks.map((c) => c.name)).toEqual([
+      "diff-guard",
+      "secret-scan",
+      "migration-safety",
+      "gofumpt",
+      "golangci-lint",
+      "go test",
+      "tsc --noEmit",
+      "vitest run",
+      "next build",
+    ]);
+    for (const name of ["gofumpt", "golangci-lint", "go test"]) {
+      const check = res.checks.find((c) => c.name === name);
+      expect(check).toMatchObject({ name, ok: true, skipped: true, status: "skipped" });
+      expect(check?.output).toMatch(/skipped/i);
+      expect(typeof check?.durationMs).toBe("number");
+    }
+    expect(called).not.toContain("gofumpt");
+    expect(called).not.toContain("golangci-lint");
+    expect(called).not.toContain("go");
+    expect(called).toEqual(expect.arrayContaining(["tsc", "vitest", "next"]));
+  });
+
+  test("mixed frontend+backend diff still runs every toolchain check", () => {
+    const { dir, sha } = makeFixtureRepo([
+      {
+        "backend/worker.go": "package main\n",
+        "frontend/app/page.tsx": "export default function Page() { return null; }\n",
+      },
+    ]);
+    const called: string[] = [];
+    const res = validateCommit(sha, {
+      repoDir: dir,
+      recordRun: false,
+      runCheck: (cmd) => {
+        called.push(cmd[0] ?? "");
+        return { ok: true, output: "" };
+      },
+    });
+    expect(res.ok).toBe(true);
+    expect(res.checks.every((c) => !c.skipped)).toBe(true);
+    expect(called).toEqual(expect.arrayContaining(["gofumpt", "golangci-lint", "go", "tsc", "vitest", "next"]));
+  });
+
+  test("changed-path selection honors baseRef when the range includes backend changes", () => {
+    const { dir, sha } = makeFixtureRepo([
+      { "backend/worker.go": "package main\n" },
+      { "frontend/app/page.tsx": "export default function Page() { return null; }\n" },
+    ]);
+    const baseRef = execFileSync("git", ["rev-parse", "HEAD~2"], { cwd: dir, encoding: "utf8" }).trim();
+    const runCheck: RunCheck = () => ({ ok: true, output: "" });
+    const single = validateCommit(sha, { repoDir: dir, recordRun: false, runCheck });
+    expect(single.checks.find((c) => c.name === "go test")).toMatchObject({ skipped: true });
+    const ranged = validateCommit(sha, { repoDir: dir, recordRun: false, runCheck, baseRef });
+    expect(ranged.checks.find((c) => c.name === "go test")).toMatchObject({ ok: true });
+    expect(ranged.checks.find((c) => c.name === "go test")?.skipped).toBeFalsy();
+  });
+
+  test("async injected checks run concurrently within bounds, build last, order deterministic", async () => {
+    const { dir, sha } = makeFixtureRepo();
+    const events: { name: string; start: number; end: number }[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const delays: Record<string, number> = {
+      gofumpt: 5,
+      "golangci-lint": 35,
+      go: 25,
+      tsc: 40,
+      vitest: 30,
+      next: 10,
+    };
+    const runCheck: RunCheck = async (cmd) => {
+      const name = cmd[0] ?? "";
+      const start = Date.now();
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, delays[name] ?? 5));
+      active -= 1;
+      events.push({ name, start, end: Date.now() });
+      return name === "tsc" ? { ok: false, output: "error TS2322" } : { ok: true, output: "ok" };
+    };
+    const res = await validateCommit(sha, { repoDir: dir, recordRun: false, runCheck });
+    expect(res.ok).toBe(false);
+    expect(res.checks.map((c) => c.name)).toEqual([
+      "diff-guard",
+      "secret-scan",
+      "migration-safety",
+      "gofumpt",
+      "golangci-lint",
+      "go test",
+      "tsc --noEmit",
+      "vitest run",
+      "next build",
+    ]);
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(3);
+    const build = events.find((e) => e.name === "next");
+    expect(build).toBeDefined();
+    const others = events.filter((e) => e.name !== "next");
+    expect(others.length).toBe(5);
+    expect(build?.start).toBeGreaterThanOrEqual(Math.max(...others.map((e) => e.end)));
+    for (const check of res.checks) {
+      expect(typeof check.durationMs).toBe("number");
+      expect(check.durationMs).toBeGreaterThanOrEqual(0);
+    }
+    const tsc = res.checks.find((c) => c.name === "tsc --noEmit");
+    expect(tsc).toMatchObject({ ok: false, status: "failed" });
+    expect(tsc?.durationMs).toBeGreaterThanOrEqual(25);
+    expect(res.buildLog).toContain("[FAIL]");
+    expect(res.buildLog).toMatch(/\(\d+ms\)/);
+  });
+
+  test("durations and skipped statuses persist in checks_json and build_log", () => {
+    const { dir, sha } = makeFixtureRepo([
+      { "frontend/app/page.tsx": "export default function Page() { return null; }\n" },
+    ]);
+    const res = validateCommit(sha, {
+      repoDir: dir,
+      runCheck: () => ({ ok: true, output: "ok" }),
+    });
+    expect(res.ok).toBe(true);
+    const row = getDb()
+      .prepare("SELECT checks_json, build_log FROM validation_runs WHERE commit_sha = ? ORDER BY id DESC LIMIT 1")
+      .get(sha) as { checks_json: string; build_log: string };
+    const persisted = JSON.parse(row.checks_json) as {
+      name: string;
+      ok: boolean;
+      skipped?: boolean;
+      status?: string;
+      durationMs?: number;
+    }[];
+    for (const check of persisted) {
+      expect(typeof check.durationMs).toBe("number");
+      expect(check.durationMs).toBeGreaterThanOrEqual(0);
+    }
+    expect(persisted.find((c) => c.name === "go test")).toMatchObject({
+      ok: true,
+      skipped: true,
+      status: "skipped",
+    });
+    expect(row.build_log).toContain("## go test [SKIP]");
+    expect(row.build_log).toMatch(/\(\d+ms\)/);
+  });
+
+  test("defaultRunCheck is async and reports success and failure", async () => {
+    const { dir } = makeFixtureRepo();
+    const ok = await defaultRunCheck(["node", "-e", "process.stdout.write('  hello  ')"], dir);
+    expect(ok).toEqual({ ok: true, output: "hello" });
+    const bad = await defaultRunCheck(["node", "-e", "process.stderr.write('nope'); process.exit(2)"], dir);
+    expect(bad.ok).toBe(false);
+    expect(bad.output).toContain("nope");
+    const missing = await defaultRunCheck(["definitely-not-a-real-binary-veyra"], dir);
+    expect(missing.ok).toBe(false);
+  });
+
+  test("default toolchain path runs selected checks via the parallel sync bridge", () => {
+    const { dir, sha } = makeFixtureRepo([
+      { "frontend/app/page.tsx": "export default function Page() { return null; }\n" },
+    ]);
+    const bin = join(dir, "frontend", "node_modules", ".bin");
+    mkdirSync(bin, { recursive: true });
+    for (const name of ["tsc", "vitest", "next"]) {
+      const script = join(bin, name);
+      writeFileSync(script, `#!/bin/sh\necho ${name} ok\n`, "utf8");
+      chmodSync(script, 0o755);
+    }
+    const res = validateCommit(sha, { repoDir: dir, recordRun: false });
+    expect(res.ok).toBe(true);
+    expect(res.checks.find((c) => c.name === "tsc --noEmit")).toMatchObject({ ok: true, status: "passed" });
+    expect(res.checks.find((c) => c.name === "tsc --noEmit")?.output).toContain("tsc ok");
+    expect(res.checks.find((c) => c.name === "go test")).toMatchObject({ skipped: true });
   });
 });

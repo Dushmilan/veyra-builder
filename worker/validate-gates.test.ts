@@ -212,6 +212,25 @@ describe("gates run inside validateCommit", () => {
     expect(calls).toBe(0);
   });
 
+  test("frontend-only diff with a secret still fails secret-scan before the toolchain", () => {
+    const { dir, sha } = makeFixtureRepo([
+      { "frontend/config.ts": 'export const KEY = "sk-ant-xyzABC1234567890";\n' },
+    ]);
+    let calls = 0;
+    const res = validateCommit(sha, {
+      repoDir: dir,
+      recordRun: false,
+      runCheck: () => {
+        calls += 1;
+        return greenCheck([], "");
+      },
+    });
+    expect(res.ok).toBe(false);
+    expect(res.checks.map((c) => c.name)).toEqual(["diff-guard", "secret-scan"]);
+    expect(res.checks[1]).toMatchObject({ name: "secret-scan", ok: false });
+    expect(calls).toBe(0);
+  });
+
   test("clean commit passes all static gates then the toolchain", () => {
     const { dir, sha } = makeFixtureRepo([
       {

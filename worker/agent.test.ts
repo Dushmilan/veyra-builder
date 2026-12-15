@@ -12,11 +12,16 @@ import {
   ensureCommitted,
   ensureDbSession,
   exportSessionUsage,
+  isEditToolName,
+  maxToolCallsBeforeEdit,
   opencodeBin,
   parseRunOutput,
   parseRunOutputText,
   parseSessionExport,
+  parseToolCallEvent,
   runAgent,
+  stagnationMs,
+  usagePollIntervalMs,
 } from "./agent";
 import { closeDb, getDb, runMigrations } from "../lib/db";
 import { dataDir, ensureWorktree } from "../lib/git";
@@ -137,6 +142,123 @@ echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}
   );
   chmodSync(bin, 0o755);
   return bin;
+}
+
+/**
+ * Fake `opencode` that prints a fixed JSONL stream on `run` (then runs an
+ * optional shell tail, e.g. `sleep 30` to simulate a hung agent) and serves
+ * the default `session export` response.
+ */
+function makeScriptedOpencode(opts: {
+  lines: Record<string, unknown>[];
+  after?: string;
+  ignoreTerm?: boolean;
+}): string {
+  const dir = join(
+    tmpdir(),
+    `veyra-fake-opencode-script-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
+  );
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, "opencode");
+  const body = opts.lines.map((l) => JSON.stringify(l)).join("\n");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+env > "$HOME/env.dump"
+echo "$@" >> "$HOME/argv.dump"
+if [ "$1" = "session" ]; then
+  cat <<'EOF'
+${DEFAULT_EXPORT_BODY}
+EOF
+  exit 0
+fi
+${opts.ignoreTerm ? "trap '' TERM" : ""}
+echo $$ > "$HOME/opencode.pid"
+cat <<'EOF'
+${body}
+EOF
+${opts.after ?? ""}
+`
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+function scriptedInfo(sessionID = "ses_scripted"): Record<string, unknown> {
+  return { type: "info", timestamp: 1, sessionID };
+}
+
+function scriptedTool(
+  id: string,
+  tool: string,
+  sessionID = "ses_scripted"
+): Record<string, unknown> {
+  return {
+    type: "tool_use",
+    timestamp: 2,
+    sessionID,
+    part: {
+      id,
+      sessionID,
+      messageID: "msg_1",
+      type: "tool",
+      tool,
+      state: { status: "completed", input: {}, output: "" },
+    },
+  };
+}
+
+function scriptedText(text = "done", sessionID = "ses_scripted"): Record<string, unknown> {
+  return {
+    type: "text",
+    timestamp: 3,
+    sessionID,
+    part: { type: "text", text },
+  };
+}
+
+function withEnv<T>(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<T>
+): Promise<T> {
+  const prev: Record<string, string | undefined> = {};
+  for (const key of Object.keys(vars)) {
+    prev[key] = process.env[key];
+    if (vars[key] === undefined) delete process.env[key];
+    else process.env[key] = vars[key];
+  }
+  return fn().finally(() => {
+    for (const key of Object.keys(vars)) {
+      if (prev[key] === undefined) delete process.env[key];
+      else process.env[key] = prev[key];
+    }
+  });
+}
+
+interface RunTelemetryRow {
+  status: string | null;
+  finished_at: string | null;
+  duration_ms: number | null;
+  tool_calls: number | null;
+  edit_calls: number | null;
+  first_edit_ms: number | null;
+  error: string | null;
+  commit_sha: string | null;
+}
+
+function readRunTelemetry(slug: string): RunTelemetryRow | undefined {
+  return getDb()
+    .prepare(
+      `SELECT ar.status, ar.finished_at, ar.duration_ms, ar.tool_calls,
+              ar.edit_calls, ar.first_edit_ms, ar.error, ar.commit_sha
+         FROM agent_runs ar
+         JOIN customization_sessions cs ON cs.id = ar.session_id
+         JOIN customization_projects cp ON cp.id = cs.project_id
+         JOIN organizations o ON o.id = cp.organization_id
+        WHERE o.slug = ?
+        ORDER BY ar.id DESC LIMIT 1`
+    )
+    .get(slug) as RunTelemetryRow | undefined;
 }
 
 /**
@@ -675,6 +797,382 @@ describe("agent runner", () => {
       delete process.env.VEYRA_PATH;
       delete process.env.OPENCODE_BIN;
     }
+  }, 60_000);
+});
+
+describe("agent stream parser and guard config", () => {
+  test("parseToolCallEvent reads the real opencode tool_use JSONL shape", () => {
+    const out = [
+      '{"type":"step_start","timestamp":1,"sessionID":"ses_x","part":{"id":"msg1","sessionID":"ses_x","messageID":"m1","type":"step-start"}}',
+      '{"type":"tool_use","timestamp":2,"sessionID":"ses_x","part":{"id":"call_bash","sessionID":"ses_x","messageID":"m1","type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"ls"},"output":"ok"}}}',
+      '{"type":"tool_use","timestamp":3,"sessionID":"ses_x","part":{"id":"call_write","sessionID":"ses_x","messageID":"m1","type":"tool","tool":"write","state":{"status":"completed","input":{"filePath":"a.ts"},"output":""}}}',
+      '{"type":"text","timestamp":4,"sessionID":"ses_x","part":{"type":"text","text":"I used edit, write, patch and apply_patch"}}',
+      '{"type":"step_finish","timestamp":5,"sessionID":"ses_x","part":{"type":"step-finish","reason":"stop"}}',
+    ];
+    const tools = out
+      .map((line) => parseToolCallEvent(JSON.parse(line)))
+      .filter((t): t is NonNullable<typeof t> => t !== null);
+    expect(tools).toEqual([
+      { id: "call_bash", name: "bash", isEdit: false },
+      { id: "call_write", name: "write", isEdit: true },
+    ]);
+    // Assistant text mentioning tool names is never a tool call.
+    expect(
+      parseToolCallEvent({
+        type: "text",
+        text: "apply_patch write edit",
+        part: { type: "text", text: "apply_patch" },
+      })
+    ).toBeNull();
+    expect(parseToolCallEvent({ type: "text", tool: "edit" })).toBeNull();
+    expect(parseToolCallEvent({ type: "step_start", part: { type: "step-start" } })).toBeNull();
+  });
+
+  test("parseToolCallEvent accepts alternate spellings and namespaced edit tools", () => {
+    expect(parseToolCallEvent({ type: "tool_use", id: "c1", name: "apply_patch" })).toEqual({
+      id: "c1",
+      name: "apply_patch",
+      isEdit: true,
+    });
+    expect(parseToolCallEvent({ type: "tool_call", part: { toolName: "read" } })).toEqual({
+      name: "read",
+      isEdit: false,
+    });
+    expect(parseToolCallEvent({ part: { type: "tool", tool: "mcp__fs__write_file" } })).toEqual({
+      name: "mcp__fs__write_file",
+      isEdit: true,
+    });
+    expect(isEditToolName("Patch")).toBe(true);
+    expect(isEditToolName("str_replace_editor")).toBe(true);
+    expect(isEditToolName("bash")).toBe(false);
+    expect(isEditToolName("read")).toBe(false);
+    expect(isEditToolName("editor")).toBe(false);
+  });
+
+  test("guard config env resolvers use defaults, allow 0 to disable, ignore invalid", () => {
+    expect(maxToolCallsBeforeEdit({})).toBe(25);
+    expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "7" })).toBe(7);
+    expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0" })).toBe(0);
+    expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "-1" })).toBe(25);
+    expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "nope" })).toBe(25);
+    expect(stagnationMs({})).toBe(180_000);
+    expect(stagnationMs({ BUILDER_STAGNATION_MS: "1234" })).toBe(1234);
+    expect(stagnationMs({ BUILDER_STAGNATION_MS: "0" })).toBe(0);
+    expect(stagnationMs({ BUILDER_STAGNATION_MS: "-5" })).toBe(180_000);
+    expect(usagePollIntervalMs({})).toBe(15_000);
+    expect(usagePollIntervalMs({ BUILDER_USAGE_POLL_MS: "2500" })).toBe(2500);
+    expect(usagePollIntervalMs({ BUILDER_USAGE_POLL_MS: "0" })).toBe(15_000);
+    expect(usagePollIntervalMs({ BUILDER_USAGE_POLL_MS: "-1" })).toBe(15_000);
+    expect(usagePollIntervalMs({ BUILDER_USAGE_POLL_MS: "abc" })).toBe(15_000);
+  });
+});
+
+describe("agent guardrails and telemetry", () => {
+  test("records success telemetry and counts tools/edits from streamed JSONL", async () => {
+    const { repo, head } = makeFixtureRepo();
+    const before = Date.now();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [
+            scriptedInfo("ses_tel_ok"),
+            {
+              type: "text",
+              timestamp: 1,
+              sessionID: "ses_tel_ok",
+              part: { type: "text", text: "I will edit/write/patch the files" },
+            },
+            scriptedTool("call_bash", "bash", "ses_tel_ok"),
+            scriptedTool("call_write", "write", "ses_tel_ok"),
+            scriptedText("ok", "ses_tel_ok"),
+          ],
+        }),
+      },
+      async () => {
+        const res = await runAgent({
+          slug: "telemetry-success",
+          prompt: "edit it",
+          budget: 100_000,
+        });
+        expect(res.sessionId).toBe("ses_tel_ok");
+        expect(res.commitSha).toBe(head);
+        const row = readRunTelemetry("telemetry-success");
+        expect(row).toBeDefined();
+        expect(row?.status).toBe("success");
+        expect(row?.tool_calls).toBe(2);
+        expect(row?.edit_calls).toBe(1);
+        expect(row?.first_edit_ms).not.toBeNull();
+        expect(row?.first_edit_ms as number).toBeGreaterThanOrEqual(0);
+        expect(row?.first_edit_ms as number).toBeLessThanOrEqual(row?.duration_ms as number);
+        expect(row?.duration_ms as number).toBeGreaterThanOrEqual(0);
+        expect(row?.finished_at).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/);
+        expect(Date.parse(row?.finished_at as string)).toBeGreaterThanOrEqual(before);
+        expect(row?.error).toBeNull();
+        expect(row?.commit_sha).toBe(head);
+      }
+    );
+  }, 60_000);
+
+  test("implement stagnation count guard kills early and records stagnation telemetry", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [
+            scriptedInfo("ses_stag_count"),
+            scriptedTool("c1", "bash", "ses_stag_count"),
+            scriptedTool("c2", "read", "ses_stag_count"),
+            scriptedTool("c3", "grep", "ses_stag_count"),
+          ],
+          after: "sleep 30",
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "2",
+        BUILDER_STAGNATION_MS: "0",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({
+            slug: "stagnation-count",
+            prompt: "edit it",
+            budget: 100_000,
+            timeoutMs: 10_000,
+          })
+        ).rejects.toThrow(/^agent stagnation:.*3 tool calls without an edit.*tool_calls=3.*elapsed_ms=\d+/);
+        expect(Date.now() - started).toBeLessThan(5_000);
+        const row = readRunTelemetry("stagnation-count");
+        expect(row?.status).toBe("stagnation");
+        expect(row?.tool_calls).toBe(3);
+        expect(row?.edit_calls).toBe(0);
+        expect(row?.first_edit_ms).toBeNull();
+        expect(row?.error).toMatch(/^agent stagnation:/);
+        expect(row?.finished_at).toMatch(/Z$/);
+        expect(row?.duration_ms as number).toBeGreaterThanOrEqual(0);
+      }
+    );
+  }, 60_000);
+
+  test("implement no-edit time guard fails fast without waiting for wall timeout", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [scriptedInfo("ses_stag_time"), scriptedTool("c1", "bash", "ses_stag_time")],
+          after: "sleep 30",
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "250",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({
+            slug: "stagnation-time",
+            prompt: "edit it",
+            budget: 100_000,
+            timeoutMs: 10_000,
+          })
+        ).rejects.toThrow(
+          /^agent stagnation: no edit within 250ms.*tool_calls=\d+.*edit_calls=0.*elapsed_ms=\d+/
+        );
+        expect(Date.now() - started).toBeLessThan(5_000);
+        const row = readRunTelemetry("stagnation-time");
+        expect(row?.status).toBe("stagnation");
+        expect(row?.tool_calls).not.toBeNull();
+        expect(row?.edit_calls).toBe(0);
+        expect(row?.first_edit_ms).toBeNull();
+        expect(row?.error).toMatch(/^agent stagnation: no edit within 250ms/);
+      }
+    );
+  }, 60_000);
+
+  test("stagnation kill escalates SIGTERM to SIGKILL and reaps the process group", async () => {
+    const { repo } = makeFixtureRepo();
+    const slug = "stagnation-escalate";
+    const pidPath = join(agentHomeDir(slug), "opencode.pid");
+    rmSync(pidPath, { force: true });
+    try {
+      await withEnv(
+        {
+          VEYRA_PATH: repo,
+          OPENCODE_BIN: makeScriptedOpencode({
+            lines: [
+              scriptedInfo("ses_stag_esc"),
+              scriptedTool("c1", "bash", "ses_stag_esc"),
+            ],
+            after: "sleep 30",
+            ignoreTerm: true,
+          }),
+          VEYRA_SANDBOX: "off",
+          VEYRA_SANDBOX_BWRAP: "/nonexistent-veyra/bwrap-nope",
+          BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+          BUILDER_STAGNATION_MS: "100",
+        },
+        async () => {
+          resetSandboxProbeCache();
+          const started = Date.now();
+          await expect(
+            runAgent({
+              slug,
+              prompt: "edit it",
+              budget: 100_000,
+              timeoutMs: 10_000,
+            })
+          ).rejects.toThrow(/^agent stagnation:/);
+          const elapsed = Date.now() - started;
+          // TERM is ignored, so the SIGKILL escalation (1s grace) must land.
+          expect(elapsed).toBeGreaterThanOrEqual(800);
+          expect(elapsed).toBeLessThan(6_000);
+          const pid = Number(readFileSync(pidPath, "utf8").trim());
+          expect(pid).toBeGreaterThan(0);
+          let alive = true;
+          try {
+            process.kill(pid, 0);
+          } catch {
+            alive = false;
+          }
+          expect(alive).toBe(false);
+          const row = readRunTelemetry(slug);
+          expect(row?.status).toBe("stagnation");
+          expect(row?.error).toMatch(/^agent stagnation:/);
+        }
+      );
+    } finally {
+      resetSandboxProbeCache();
+      rmSync(pidPath, { force: true });
+    }
+  }, 60_000);
+
+  test("plan role is read-only and never stagnation-killed", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [
+            scriptedInfo("ses_plan_ok"),
+            scriptedTool("c1", "bash", "ses_plan_ok"),
+            scriptedTool("c2", "read", "ses_plan_ok"),
+            scriptedTool("c3", "grep", "ses_plan_ok"),
+            scriptedText("plan done", "ses_plan_ok"),
+          ],
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "1",
+        BUILDER_STAGNATION_MS: "100",
+      },
+      async () => {
+        const res = await runAgent({
+          slug: "plan-guard-off",
+          prompt: "plan it",
+          budget: 100_000,
+          role: "plan",
+        });
+        expect(res.finalText).toBe("plan done");
+        const row = readRunTelemetry("plan-guard-off");
+        expect(row?.status).toBe("success");
+        expect(row?.tool_calls).toBe(3);
+        expect(row?.edit_calls).toBe(0);
+        expect(row?.first_edit_ms).toBeNull();
+        expect(row?.error).toBeNull();
+      }
+    );
+  }, 60_000);
+
+  test("env 0 disables both implement stagnation guards", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [
+            scriptedInfo("ses_guard_off"),
+            scriptedTool("c1", "bash", "ses_guard_off"),
+            scriptedTool("c2", "read", "ses_guard_off"),
+            scriptedTool("c3", "grep", "ses_guard_off"),
+            scriptedTool("c4", "edit", "ses_guard_off"),
+            scriptedText("ok", "ses_guard_off"),
+          ],
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "0",
+      },
+      async () => {
+        const res = await runAgent({
+          slug: "guards-disabled",
+          prompt: "edit it",
+          budget: 100_000,
+        });
+        expect(res.sessionId).toBe("ses_guard_off");
+        const row = readRunTelemetry("guards-disabled");
+        expect(row?.status).toBe("success");
+        expect(row?.tool_calls).toBe(4);
+        expect(row?.edit_calls).toBe(1);
+        expect(row?.first_edit_ms).not.toBeNull();
+      }
+    );
+  }, 60_000);
+
+  test("role timeout env controls wall timeout and records timeout telemetry", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [scriptedInfo("ses_timeout"), scriptedTool("c1", "bash", "ses_timeout")],
+          after: "sleep 30",
+        }),
+        BUILDER_IMPLEMENT_TIMEOUT_MS: "250",
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "0",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({ slug: "telemetry-timeout", prompt: "edit it", budget: 100_000 })
+        ).rejects.toThrow(/wall-clock timeout/);
+        expect(Date.now() - started).toBeLessThan(5_000);
+        const row = readRunTelemetry("telemetry-timeout");
+        expect(row?.status).toBe("timeout");
+        expect(row?.error).toMatch(/wall-clock timeout/);
+        expect(row?.finished_at).toMatch(/Z$/);
+        expect(row?.duration_ms as number).toBeGreaterThanOrEqual(0);
+        expect(row?.tool_calls).not.toBeNull();
+        expect(row?.edit_calls).toBe(0);
+      }
+    );
+  }, 60_000);
+
+  test("explicit timeoutMs wins over role timeout env", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [scriptedInfo("ses_explicit_timeout")],
+          after: "sleep 30",
+        }),
+        BUILDER_IMPLEMENT_TIMEOUT_MS: "60000",
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "0",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({
+            slug: "explicit-timeout",
+            prompt: "edit it",
+            budget: 100_000,
+            timeoutMs: 150,
+          })
+        ).rejects.toThrow(/wall-clock timeout/);
+        expect(Date.now() - started).toBeLessThan(4_000);
+        const row = readRunTelemetry("explicit-timeout");
+        expect(row?.status).toBe("timeout");
+      }
+    );
   }, 60_000);
 });
 

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { getDb, runMigrations } from "../lib/db";
 import { assertValidSlug, dataDir, ensureWorktree } from "../lib/git";
-import { assertModelId, modelForRole, type AgentRole } from "../lib/models";
+import { agentTimeoutMs, assertModelId, modelForRole, type AgentRole } from "../lib/models";
 import { appDatabaseUrl, dbNameFor, envPrefixFor } from "../lib/provision";
 import {
   credentialEnvAdditions,
@@ -32,7 +32,11 @@ export interface RunAgentArgs {
   prompt: string;
   /** Hard cap: the 15s usage poll SIGKILLs the agent once sampled usage reaches this. */
   budget: number;
-  /** Wall-clock cap for the whole `opencode run` (default 10 minutes). */
+  /**
+   * Wall-clock cap for the whole `opencode run`. When omitted, resolved per
+   * role by `agentTimeoutMs(role)` (implement 20m; plan/review 5m; env
+   * overrides BUILDER_*_TIMEOUT_MS).
+   */
   timeoutMs?: number;
   /** Passed as `--model` when set; otherwise `modelForRole(role)` (per-role env or default). */
   model?: string;
@@ -63,7 +67,160 @@ export interface AgentResult {
   role: AgentRole;
 }
 
-const DEFAULT_TIMEOUT_MS = 10 * 60_000;
+/** Default guardrail limits for implement-role turns. Env 0 disables a guard. */
+export const DEFAULT_MAX_TOOL_CALLS_BEFORE_EDIT = 25;
+export const DEFAULT_STAGNATION_MS = 3 * 60_000;
+/** Grace between SIGTERM and SIGKILL when a stagnation guard fires. */
+export const STAGNATION_TERM_GRACE_MS = 1_000;
+export const DEFAULT_USAGE_POLL_MS = 15_000;
+
+function parseNonNegativeEnvInt(
+  env: Partial<NodeJS.ProcessEnv>,
+  key: string
+): number | null {
+  const raw = env[key];
+  if (raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (trimmed.length === 0) return null;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return Math.floor(value);
+}
+
+/**
+ * Max tool calls allowed before the first edit in an implement turn
+ * (`BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT`, default 25). 0 disables the guard;
+ * invalid values fall back to the default.
+ */
+export function maxToolCallsBeforeEdit(env: Partial<NodeJS.ProcessEnv> = process.env): number {
+  return (
+    parseNonNegativeEnvInt(env, "BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT") ??
+    DEFAULT_MAX_TOOL_CALLS_BEFORE_EDIT
+  );
+}
+
+/**
+ * Time budget for the first edit in an implement turn (`BUILDER_STAGNATION_MS`,
+ * default 3 minutes = 180_000 ms). 0 disables the guard; invalid values fall
+ * back to the default.
+ */
+export function stagnationMs(env: Partial<NodeJS.ProcessEnv> = process.env): number {
+  return parseNonNegativeEnvInt(env, "BUILDER_STAGNATION_MS") ?? DEFAULT_STAGNATION_MS;
+}
+
+/** Usage-poll cadence (`BUILDER_USAGE_POLL_MS`, default 15s). */
+export function usagePollIntervalMs(env: Partial<NodeJS.ProcessEnv> = process.env): number {
+  const value = parseNonNegativeEnvInt(env, "BUILDER_USAGE_POLL_MS");
+  return value !== null && value > 0 ? value : DEFAULT_USAGE_POLL_MS;
+}
+
+const EDIT_TOOL_NAMES = new Set([
+  "edit",
+  "write",
+  "patch",
+  "apply_patch",
+  "multi_edit",
+  "multiedit",
+  "write_file",
+  "edit_file",
+  "patch_file",
+  "create_file",
+  "str_replace",
+  "str_replace_editor",
+  "replace",
+  "replace_in_file",
+  "delete_file",
+  "notebook_edit",
+]);
+
+/**
+ * Normalize an opencode tool name and decide whether it mutates files.
+ * Handles namespaced MCP-style names too (`mcp__fs__write_file`).
+ */
+export function isEditToolName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  if (!lower) return false;
+  if (EDIT_TOOL_NAMES.has(lower)) return true;
+  const withoutNamespace = lower.includes("__")
+    ? lower.slice(lower.lastIndexOf("__") + 2)
+    : lower;
+  const leaf = withoutNamespace.split(/[.:/]/).pop() ?? withoutNamespace;
+  return EDIT_TOOL_NAMES.has(leaf);
+}
+
+export interface ToolCallEvent {
+  id?: string;
+  name: string;
+  isEdit: boolean;
+}
+
+/**
+ * Extract one tool invocation from an `opencode run --format json` event.
+ * Real opencode emits `{"type":"tool_use","part":{"type":"tool","id":...,
+ * "tool":"bash",...}}`; alternate spellings (`tool_call`, `part.name`,
+ * `part.toolName`, top-level `name`/`tool`) are accepted for forward/backward
+ * compatibility. Non-tool events (assistant text, info, step delimiters) never
+ * count as tool calls even when their text mentions a tool name.
+ */
+export function parseToolCallEvent(event: unknown): ToolCallEvent | null {
+  if (!event || typeof event !== "object") return null;
+  const e = event as Record<string, unknown>;
+  const part =
+    e.part && typeof e.part === "object"
+      ? (e.part as Record<string, unknown>)
+      : undefined;
+  const type = typeof e.type === "string" ? e.type : "";
+  const partType = typeof part?.type === "string" ? part.type : "";
+  // Tool events carry type tool_use/tool_call/tool and/or part.type "tool";
+  // assistant text/reasoning/info/step events match neither and are ignored.
+  const isToolEvent =
+    partType === "tool" ||
+    type === "tool_use" ||
+    type === "tool_call" ||
+    type === "tool";
+  if (!isToolEvent) return null;
+  const rawName =
+    part?.tool ??
+    part?.toolName ??
+    part?.name ??
+    (type === "tool_use" || type === "tool_call"
+      ? e.name ?? e.tool ?? e.toolName
+      : e.tool ?? e.toolName);
+  if (typeof rawName !== "string") return null;
+  const name = rawName.trim();
+  if (!name) return null;
+  const rawId =
+    part?.id ?? part?.callID ?? part?.callId ?? e.id ?? e.callID ?? e.callId;
+  const id =
+    typeof rawId === "string" && rawId.length > 0
+      ? rawId
+      : typeof rawId === "number"
+        ? String(rawId)
+        : undefined;
+  const call: ToolCallEvent = { name, isEdit: isEditToolName(name) };
+  if (id !== undefined) call.id = id;
+  return call;
+}
+
+export interface AgentStreamStats {
+  sessionId: string | null;
+  toolCalls: number;
+  editCalls: number;
+  firstEditMs: number | null;
+}
+
+function eventSessionId(event: Record<string, unknown>): string | null {
+  const top =
+    (event.sessionID as string | undefined) ??
+    (event.sessionId as string | undefined) ??
+    (event.session_id as string | undefined);
+  if (typeof top === "string" && top.length > 0) return top;
+  const info = event.info as { id?: unknown } | undefined;
+  if (typeof info?.id === "string" && info.id.length > 0) return info.id;
+  const session = event.session as { id?: unknown } | undefined;
+  if (typeof session?.id === "string" && session.id.length > 0) return session.id;
+  return null;
+}
 
 /**
  * Opencode binary: the OPENCODE_BIN override wins, otherwise plain PATH
@@ -487,12 +644,43 @@ function insertAgentRun(args: {
 }): number {
   const row = getDb()
     .prepare(
-      "INSERT INTO agent_runs (session_id, stage, model, attempt, iteration_id) VALUES (?, ?, ?, ?, ?) RETURNING id"
+      "INSERT INTO agent_runs (session_id, stage, model, attempt, iteration_id, status) VALUES (?, ?, ?, ?, ?, 'running') RETURNING id"
     )
     .get(args.sessionId, args.stage, args.model, args.attempt ?? null, args.iterationId ?? null) as {
     id: number;
   };
   return row.id;
+}
+
+/** Persist finish telemetry for one agent_runs row (migration 000010). */
+function finishAgentRun(
+  runId: number,
+  fields: {
+    status: "success" | "failed" | "timeout" | "stagnation";
+    startedAt: number;
+    stats: AgentStreamStats;
+    error?: unknown;
+  }
+): void {
+  let errorMessage: string | null = null;
+  if (fields.error !== undefined && fields.error !== null) {
+    errorMessage =
+      fields.error instanceof Error ? fields.error.message : String(fields.error);
+  }
+  getDb()
+    .prepare(
+      "UPDATE agent_runs SET finished_at = ?, duration_ms = ?, status = ?, tool_calls = ?, edit_calls = ?, first_edit_ms = ?, error = ? WHERE id = ?"
+    )
+    .run(
+      new Date().toISOString(),
+      Math.max(0, Date.now() - fields.startedAt),
+      fields.status,
+      fields.stats.toolCalls,
+      fields.stats.editCalls,
+      fields.stats.firstEditMs,
+      errorMessage,
+      runId
+    );
 }
 
 function gitHead(cwd: string, env: NodeJS.ProcessEnv): string {
@@ -595,12 +783,22 @@ function spawnRun(
  * only, host auth.json never mounted) under prlimit AS/CPU/NPROC, with an
  * allowlisted env (app-role DATABASE_URL only) plus the scoped single-key
  * credential, cwd set to the org worktree, a wall-clock timeout, an RSS
- * guard, and a 15s usage poll that SIGKILLs the whole process group on
- * budget breach.
+ * guard, and a usage poll (default 15s, `BUILDER_USAGE_POLL_MS`) that
+ * SIGKILLs the whole process group on budget breach.
+ *
+ * Implement-role guardrails: the stdout JSONL stream is parsed incrementally
+ * for tool events. If the agent makes more than
+ * `BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT` (default 25) tool calls without an
+ * edit, or no edit/write/patch tool runs within `BUILDER_STAGNATION_MS`
+ * (default 3m), the process group gets SIGTERM then SIGKILL and the run fails
+ * fast with `agent stagnation: ...`. Env 0 disables a guard. Plan/review are
+ * legitimately read-only and are never stagnation-killed.
  *
  * Reserves a pre-run estimate (prompt bytes + rolling average), then
  * records actuals parsed from `session export` (subagents rolled in) and
- * returns the worktree HEAD plus the opencode session id.
+ * returns the worktree HEAD plus the opencode session id. Telemetry columns
+ * (finished_at/duration_ms/status/tool_calls/edit_calls/first_edit_ms/error)
+ * are stamped on agent_runs at run finish.
  *
  * Roles: `implement` (default) is the only writer (rw worktree,
  * DATABASE_URL, commit-on-behalf). `plan`/`review` run read-only —
@@ -626,7 +824,8 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   // Fail before touching the worktree or ledger: without this file every
   // turn dies with a raw provider blob.
   assertAgentCredential();
-  const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // Explicit timeoutMs wins; otherwise per-role env/default (lib/models).
+  const timeoutMs = args.timeoutMs ?? agentTimeoutMs(role);
 
   const { path: worktree } = ensureWorktree(args.slug);
   const dbName = dbNameFor(args.slug);
@@ -660,6 +859,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
 
   const dbSessionId = ensureDbSession(args.slug, args.budget);
   reserveTokens(dbSessionId, estimateTokens(args.prompt));
+  const startedAt = Date.now();
   const runId = insertAgentRun({
     sessionId: dbSessionId,
     stage: args.stage ?? role,
@@ -672,65 +872,188 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   for (const file of args.files ?? []) cli.push("--file", file);
   cli.push(args.prompt);
 
-  const tracker = { sessionId: null as string | null, lastTotal: 0 };
-  const spawned = spawnRun(cli, { env, cwd: worktree, home, readOnly, extraRwBinds });
-  spawned.onStdout((chunk) => {
-    if (tracker.sessionId) return;
-    for (const line of chunk.split("\n")) {
-      const t = line.trim();
-      if (!t.startsWith("{")) continue;
-      try {
-        const e = JSON.parse(t) as Record<string, unknown>;
-        const id =
-          (e.sessionID as string | undefined) ?? (e.sessionId as string | undefined);
-        if (typeof id === "string" && id.length > 0) {
-          tracker.sessionId = id;
-          return;
-        }
-      } catch {
-        // keep scanning the stream
-      }
-    }
-  });
+  const stats: AgentStreamStats = {
+    sessionId: null,
+    toolCalls: 0,
+    editCalls: 0,
+    firstEditMs: null,
+  };
+  const seenToolIds = new Set<string>();
+  const maxBeforeEdit = maxToolCallsBeforeEdit(process.env);
+  const noEditBudgetMs = stagnationMs(process.env);
+  const pollMs = usagePollIntervalMs(process.env);
+  let polledTotal = 0;
 
-  const stopPoll = pollUsageAndEnforce(
-    spawned.child.pid as number,
-    args.budget,
-    () => {
-      if (!tracker.sessionId) return tracker.lastTotal;
-      try {
-        const usage = exportSessionUsage(tracker.sessionId, env, worktree, home, {
-          worktreeReadOnly: readOnly,
-        });
-        tracker.lastTotal = usage.total;
-      } catch {
-        // Export mid-run can fail (db lock); keep the last known total.
-      }
-      return tracker.lastTotal;
-    },
-    15_000,
-    { killGroup: true }
-  );
-  // cgroup-less memory backstop for the whole tree (RLIMIT_AS is enforced
-  // by the kernel per-process; this sees grandchildren too).
-  const stopRss = startRssGuard(
-    spawned.child.pid as number,
-    sandboxLimits().asBytes,
-    5000
-  );
-
-  let sessionId: string;
-  let finalText = "";
+  let stagnationError: Error | null = null;
   let timedOut = false;
+  let childClosed = false;
+  let spawned: Spawned | null = null;
+  let stopPoll: (() => void) | null = null;
+  let stopRss: (() => void) | null = null;
+  let stagnationTimer: NodeJS.Timeout | null = null;
+  let wallTimer: NodeJS.Timeout | null = null;
+  let escalationTimer: NodeJS.Timeout | null = null;
+
+  const failStagnation = (message: string): void => {
+    if (stagnationError || stats.firstEditMs !== null) return;
+    const elapsed = Date.now() - startedAt;
+    stagnationError = new Error(
+      `${message} (tool_calls=${stats.toolCalls}, edit_calls=${stats.editCalls}, elapsed_ms=${elapsed})`
+    );
+    if (stagnationTimer) {
+      clearTimeout(stagnationTimer);
+      stagnationTimer = null;
+    }
+    if (wallTimer) {
+      clearTimeout(wallTimer);
+      wallTimer = null;
+    }
+    const pid = spawned?.child.pid;
+    if (pid && !childClosed) {
+      killProcessGroup(pid, "SIGTERM");
+      escalationTimer = setTimeout(() => {
+        if (!childClosed) killProcessGroup(pid, "SIGKILL");
+      }, STAGNATION_TERM_GRACE_MS);
+    }
+  };
+
   try {
-    const timer = setTimeout(() => {
+    const spawnedRun = spawnRun(cli, { env, cwd: worktree, home, readOnly, extraRwBinds });
+    spawned = spawnedRun;
+    // Track close completion for cleanup/guard races without creating an
+    // unhandled rejection (the original promise is awaited below).
+    void spawnedRun.done.then(
+      () => {
+        childClosed = true;
+      },
+      () => {
+        childClosed = true;
+      }
+    );
+
+    let lineBuf = "";
+    const processLine = (line: string): void => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("{")) return;
+      let event: Record<string, unknown>;
+      try {
+        event = JSON.parse(trimmed) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (!event || typeof event !== "object") return;
+      if (!stats.sessionId) {
+        const id = eventSessionId(event);
+        if (id) stats.sessionId = id;
+      }
+      const tool = parseToolCallEvent(event);
+      if (!tool) return;
+      if (tool.id !== undefined) {
+        if (seenToolIds.has(tool.id)) return;
+        seenToolIds.add(tool.id);
+      }
+      stats.toolCalls += 1;
+      if (tool.isEdit) {
+        stats.editCalls += 1;
+        if (stats.firstEditMs === null) {
+          stats.firstEditMs = Date.now() - startedAt;
+          if (stagnationTimer) {
+            clearTimeout(stagnationTimer);
+            stagnationTimer = null;
+          }
+        }
+        return;
+      }
+      if (
+        role === "implement" &&
+        stats.firstEditMs === null &&
+        maxBeforeEdit > 0 &&
+        stats.toolCalls > maxBeforeEdit
+      ) {
+        failStagnation(
+          `agent stagnation: ${stats.toolCalls} tool calls without an edit (BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT=${maxBeforeEdit})`
+        );
+      }
+    };
+    spawnedRun.onStdout((chunk) => {
+      lineBuf += chunk;
+      let newline = lineBuf.indexOf("\n");
+      while (newline >= 0) {
+        const line = lineBuf.slice(0, newline);
+        lineBuf = lineBuf.slice(newline + 1);
+        processLine(line);
+        newline = lineBuf.indexOf("\n");
+      }
+    });
+
+    stopPoll = pollUsageAndEnforce(
+      spawnedRun.child.pid as number,
+      args.budget,
+      () => {
+        if (!stats.sessionId) return polledTotal;
+        try {
+          const usage = exportSessionUsage(stats.sessionId, env, worktree, home, {
+            worktreeReadOnly: readOnly,
+          });
+          polledTotal = usage.total;
+        } catch {
+          // Export mid-run can fail (db lock); keep the last known total.
+        }
+        return polledTotal;
+      },
+      pollMs,
+      { killGroup: true }
+    );
+    // cgroup-less memory backstop for the whole tree (RLIMIT_AS is enforced
+    // by the kernel per-process; this sees grandchildren too).
+    stopRss = startRssGuard(
+      spawnedRun.child.pid as number,
+      sandboxLimits().asBytes,
+      5000
+    );
+
+    // Implement-only no-first-edit budget. Timer starts at run start; cleared
+    // as soon as an edit tool event arrives or the child exits.
+    if (role === "implement" && noEditBudgetMs > 0) {
+      const remaining = Math.max(0, noEditBudgetMs - (Date.now() - startedAt));
+      stagnationTimer = setTimeout(() => {
+        if (stats.firstEditMs !== null) return;
+        failStagnation(
+          `agent stagnation: no edit within ${noEditBudgetMs}ms (BUILDER_STAGNATION_MS)`
+        );
+      }, remaining);
+      stagnationTimer.unref?.();
+    }
+
+    let sessionId: string;
+    let finalText = "";
+    wallTimer = setTimeout(() => {
       timedOut = true;
-      killProcessGroup(spawned.child.pid as number, "SIGKILL");
+      killProcessGroup(spawnedRun.child.pid as number, "SIGKILL");
     }, timeoutMs);
     // Timer must not hold the loop if the caller moves on; cleared below.
-    timer.unref?.();
-    const { code, stdout, stderr } = await spawned.done;
-    clearTimeout(timer);
+    wallTimer.unref?.();
+
+    const { code, stdout, stderr } = await spawnedRun.done;
+    if (wallTimer) {
+      clearTimeout(wallTimer);
+      wallTimer = null;
+    }
+    childClosed = true;
+    // Flush a trailing JSONL line that arrived without a newline.
+    if (lineBuf.length > 0) {
+      processLine(lineBuf);
+      lineBuf = "";
+    }
+    if (stagnationTimer) {
+      clearTimeout(stagnationTimer);
+      stagnationTimer = null;
+    }
+    if (escalationTimer) {
+      clearTimeout(escalationTimer);
+      escalationTimer = null;
+    }
+    if (stagnationError) throw stagnationError;
     if (code !== 0) {
       const why = timedOut ? ` (wall-clock timeout ${Math.round(timeoutMs / 1000)}s)` : " (SIGKILL: budget kill? see ledger)";
       throw new Error(`opencode run exited ${code}${why}: ${stderr.slice(-2000) || stdout.slice(-2000)}`);
@@ -745,30 +1068,44 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       if (readOnly) throw err;
       finalText = "";
     }
-  } catch (err) {
-    killProcessGroup(spawned.child.pid as number, "SIGKILL");
-    throw err;
-  } finally {
-    stopPoll();
-    stopRss();
-  }
 
-  if (headBefore !== null) {
-    const headAfter = gitHead(worktree, env);
-    if (headAfter !== headBefore) {
-      throw new Error(`${role} stage mutated the worktree (HEAD ${headBefore} -> ${headAfter})`);
+    if (headBefore !== null) {
+      const headAfter = gitHead(worktree, env);
+      if (headAfter !== headBefore) {
+        throw new Error(`${role} stage mutated the worktree (HEAD ${headBefore} -> ${headAfter})`);
+      }
     }
-  }
 
-  const usage = exportSessionUsage(sessionId, env, worktree, home, {
-    worktreeReadOnly: readOnly,
-  });
-  recordActual(runId, usage);
-  // Read-only roles never commit on behalf: their SHA is the unchanged
-  // HEAD asserted above. Implement keeps the commit-on-behalf fallback:
-  // never return a SHA that predates the agent's edits while the tree
-  // carries them uncommitted.
-  const commitSha = readOnly ? (headBefore as string) : ensureCommitted(worktree, env);
-  getDb().prepare("UPDATE agent_runs SET commit_sha = ? WHERE id = ?").run(commitSha, runId);
-  return { commitSha, sessionId, usage, finalText, role };
+    const usage = exportSessionUsage(sessionId, env, worktree, home, {
+      worktreeReadOnly: readOnly,
+    });
+    recordActual(runId, usage);
+    // Read-only roles never commit on behalf: their SHA is the unchanged
+    // HEAD asserted above. Implement keeps the commit-on-behalf fallback:
+    // never return a SHA that predates the agent's edits while the tree
+    // carries them uncommitted.
+    const commitSha = readOnly ? (headBefore as string) : ensureCommitted(worktree, env);
+    getDb().prepare("UPDATE agent_runs SET commit_sha = ? WHERE id = ?").run(commitSha, runId);
+    finishAgentRun(runId, { status: "success", startedAt, stats });
+    return { commitSha, sessionId, usage, finalText, role };
+  } catch (err) {
+    if (spawned && !childClosed) {
+      killProcessGroup(spawned.child.pid as number, "SIGKILL");
+      await spawned.done.catch(() => {});
+    }
+    const status = stagnationError ? "stagnation" : timedOut ? "timeout" : "failed";
+    const reported = stagnationError ?? err;
+    try {
+      finishAgentRun(runId, { status, startedAt, stats, error: reported });
+    } catch {
+      // Telemetry is best-effort on failure paths; never mask the run error.
+    }
+    throw reported;
+  } finally {
+    if (wallTimer) clearTimeout(wallTimer);
+    if (stagnationTimer) clearTimeout(stagnationTimer);
+    if (escalationTimer) clearTimeout(escalationTimer);
+    stopPoll?.();
+    stopRss?.();
+  }
 }

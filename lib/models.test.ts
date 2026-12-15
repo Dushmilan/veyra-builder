@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { assertModelId, modelForRole } from "./models";
+import { agentTimeoutMs, assertModelId, modelForRole } from "./models";
 
 test("defaults per role", () => {
   expect(modelForRole("plan", {})).toBe("opencode-go/glm-5.3");
@@ -21,4 +21,48 @@ test("multi-segment and variant ids accepted", () => {
 test("degenerate ids rejected", () => {
   expect(() => assertModelId("provider/model#")).toThrow(/provider\/model/);
   expect(() => assertModelId("provider//model")).toThrow(/provider\/model/);
+});
+
+test("timeout defaults per role (implement 20m; plan/review 5m)", () => {
+  expect(agentTimeoutMs("plan", {})).toBe(5 * 60_000);
+  expect(agentTimeoutMs("implement", {})).toBe(20 * 60_000);
+  expect(agentTimeoutMs("review", {})).toBe(5 * 60_000);
+});
+test("per-role timeout env overrides win over generic fallback", () => {
+  const env = {
+    BUILDER_AGENT_TIMEOUT_MS: "777",
+    BUILDER_PLAN_TIMEOUT_MS: "111",
+    BUILDER_IMPLEMENT_TIMEOUT_MS: "222",
+    BUILDER_REVIEW_TIMEOUT_MS: "333",
+  };
+  expect(agentTimeoutMs("plan", env)).toBe(111);
+  expect(agentTimeoutMs("implement", env)).toBe(222);
+  expect(agentTimeoutMs("review", env)).toBe(333);
+});
+test("generic BUILDER_AGENT_TIMEOUT_MS is the fallback for all roles", () => {
+  const env = { BUILDER_AGENT_TIMEOUT_MS: "900000" };
+  expect(agentTimeoutMs("plan", env)).toBe(900_000);
+  expect(agentTimeoutMs("implement", env)).toBe(900_000);
+  expect(agentTimeoutMs("review", env)).toBe(900_000);
+});
+test("invalid or non-positive timeout env values are ignored", () => {
+  expect(agentTimeoutMs("implement", { BUILDER_IMPLEMENT_TIMEOUT_MS: "0" })).toBe(20 * 60_000);
+  expect(agentTimeoutMs("implement", { BUILDER_IMPLEMENT_TIMEOUT_MS: "-5" })).toBe(20 * 60_000);
+  expect(agentTimeoutMs("implement", { BUILDER_IMPLEMENT_TIMEOUT_MS: "abc" })).toBe(20 * 60_000);
+  expect(agentTimeoutMs("implement", { BUILDER_IMPLEMENT_TIMEOUT_MS: "Infinity" })).toBe(20 * 60_000);
+  expect(agentTimeoutMs("implement", { BUILDER_IMPLEMENT_TIMEOUT_MS: "" })).toBe(20 * 60_000);
+  // Invalid role-specific env falls through to the generic fallback when valid.
+  expect(
+    agentTimeoutMs("review", {
+      BUILDER_REVIEW_TIMEOUT_MS: "nope",
+      BUILDER_AGENT_TIMEOUT_MS: "444444",
+    })
+  ).toBe(444_444);
+  // Invalid generic too falls through to the role default.
+  expect(
+    agentTimeoutMs("review", {
+      BUILDER_REVIEW_TIMEOUT_MS: "-1",
+      BUILDER_AGENT_TIMEOUT_MS: "0",
+    })
+  ).toBe(5 * 60_000);
 });

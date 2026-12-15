@@ -277,6 +277,78 @@ describe("runReview", () => {
     expect(prompt).toContain("no reference — judge against the contract");
   });
 
+  test("includes concise capture evidence (readiness, console, network, page errors) in the review prompt", async () => {
+    const attemptDir = join(DATA_DIR, "reviews", "9200", "attempt-0");
+    mkdirSync(attemptDir, { recursive: true });
+    const shot = join(attemptDir, "dashboard-1440x900.png");
+    writeFileSync(shot, "CAND");
+    writeFileSync(
+      join(attemptDir, "evidence.json"),
+      JSON.stringify({
+        slug: "acme",
+        versionId: 77,
+        attempt: 0,
+        capturedAt: "2026-01-01T00:00:00.000Z",
+        baseUrl: "http://org-acme.localhost:4000",
+        pages: [
+          {
+            target: "dashboard",
+            path: "/orgs/O/dashboard",
+            url: "http://org-acme.localhost:4000/orgs/O/dashboard",
+            viewport: { width: 1440, height: 900 },
+            status: "ok",
+            ready: true,
+            attempts: 2,
+            timing: {
+              startedAt: "2026-01-01T00:00:00.000Z",
+              navigationMs: 120,
+              readinessMs: 850,
+              settleMs: 300,
+              screenshotMs: 45,
+              totalMs: 1400,
+            },
+            console: [
+              { type: "error", text: "Failed to fetch /api/workspaces: 502 Bad Gateway" },
+              { type: "warning", text: "hydration slow" },
+            ],
+            pageErrors: ["TypeError: Cannot read properties of undefined (reading 'id')"],
+            failedRequests: [
+              {
+                url: "http://org-acme.localhost:4000/api/workspaces",
+                method: "GET",
+                resourceType: "fetch",
+                failure: "net::ERR_ABORTED",
+              },
+            ],
+            screenshot: shot,
+          },
+        ],
+      })
+    );
+    const run = fakeAgent([JSON.stringify(validReport([]))]);
+    await runReview(
+      reviewArgs({
+        iterationId: 9200,
+        runAgentFn: run.fn,
+        candidateShots: [shot],
+      })
+    );
+    expect(run.calls).toHaveLength(1);
+    const prompt = run.calls[0].prompt;
+    expect(prompt).toContain("CAPTURE EVIDENCE");
+    expect(prompt).toContain("dashboard @ 1440x900");
+    expect(prompt).toMatch(/status=ok ready=true/);
+    expect(prompt).toContain("attempts=2");
+    expect(prompt).toContain("totalMs=1400");
+    expect(prompt).toContain("navMs=120");
+    expect(prompt).toContain("readyMs=850");
+    expect(prompt).toContain("Failed to fetch /api/workspaces: 502 Bad Gateway");
+    expect(prompt).toContain("TypeError: Cannot read properties of undefined");
+    expect(prompt).toContain("GET http://org-acme.localhost:4000/api/workspaces (net::ERR_ABORTED)");
+    expect(prompt).toMatch(/environment\/evidence failures/i);
+    expect(prompt).toMatch(/distinguish application defects from environment/i);
+  });
+
   test("no reference shots at all: every candidate noted as no-reference, files are candidates only", async () => {
     const run = fakeAgent([JSON.stringify(validReport([]))]);
     await runReview(

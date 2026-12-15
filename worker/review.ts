@@ -1,5 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { TaskContract } from "../lib/contracts";
 import { dataDir } from "../lib/git";
 import { runAgent, type AgentResult, type RunAgentArgs } from "./agent";
@@ -138,11 +138,102 @@ const OUTPUT_SCHEMA = [
   "- Severity: critical = page broken/unusable or a required element missing; high = major visual defect or clear contract violation; medium = noticeable polish problem; low = minor cosmetic issue.",
 ].join("\n");
 
+function truncateEvidenceText(value: unknown, max = 240): string {
+  const text = typeof value === "string" ? value : String(value ?? "");
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  return collapsed.length > max ? `${collapsed.slice(0, max - 1)}…` : collapsed;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Summarize capture `evidence.json` files found alongside candidate
+ * screenshots. Returns null when no candidate attempt directory carries
+ * evidence (keeping older callers/prompts unchanged). Malformed evidence is
+ * surfaced as an explicit unreadable-evidence note rather than crashing the
+ * review stage silently.
+ */
+function summarizeCaptureEvidence(candidateShots: string[]): string | null {
+  const dirs = [...new Set(candidateShots.map((shot) => dirname(shot)))];
+  const sections: string[] = [];
+  for (const dir of dirs) {
+    const evidencePath = join(dir, "evidence.json");
+    if (!existsSync(evidencePath)) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(evidencePath, "utf8")) as unknown;
+    } catch (err) {
+      sections.push(
+        `Capture evidence at ${evidencePath} is unreadable (${truncateEvidenceText((err as Error).message)}); treat capture integrity as unknown.`
+      );
+      continue;
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.pages)) {
+      sections.push(`Capture evidence at ${evidencePath} is malformed (missing pages[]); treat capture integrity as unknown.`);
+      continue;
+    }
+    const lines: string[] = [`Capture evidence (${evidencePath}):`];
+    for (const rawPage of parsed.pages) {
+      if (!isRecord(rawPage)) continue;
+      const target = typeof rawPage.target === "string" ? rawPage.target : "unknown-page";
+      const vp = isRecord(rawPage.viewport) ? rawPage.viewport : {};
+      const vpLabel = `${num(vp.width) ?? "?"}x${num(vp.height) ?? "?"}`;
+      const status = typeof rawPage.status === "string" ? rawPage.status : "unknown";
+      const ready = rawPage.ready === true ? "true" : "false";
+      const attempts = num(rawPage.attempts) ?? 0;
+      const timing = isRecord(rawPage.timing) ? rawPage.timing : {};
+      const consoleEntries = Array.isArray(rawPage.console) ? rawPage.console.filter(isRecord) : [];
+      const pageErrors = Array.isArray(rawPage.pageErrors)
+        ? rawPage.pageErrors.map((e) => truncateEvidenceText(e))
+        : [];
+      const failedRequests = Array.isArray(rawPage.failedRequests)
+        ? rawPage.failedRequests.filter(isRecord)
+        : [];
+      const consoleErrors = consoleEntries.filter((c) => c.type === "error");
+      const consoleWarnings = consoleEntries.filter((c) => c.type === "warning" || c.type === "warn");
+      const readinessNote =
+        rawPage.readinessFailure === true || ready === "false" ? " readiness=FAILED" : "";
+      const errorNote = typeof rawPage.error === "string" && rawPage.error.length > 0
+        ? `; error=${truncateEvidenceText(rawPage.error)}`
+        : "";
+      lines.push(
+        `- ${target} @ ${vpLabel}: status=${status} ready=${ready}${readinessNote} attempts=${attempts} ` +
+          `totalMs=${num(timing.totalMs) ?? "?"} (navMs=${num(timing.navigationMs) ?? "?"}, readyMs=${num(timing.readinessMs) ?? "?"}, ` +
+          `settleMs=${num(timing.settleMs) ?? "?"}, screenshotMs=${num(timing.screenshotMs) ?? "?"}); ` +
+          `console=${consoleEntries.length} (errors=${consoleErrors.length}, warnings=${consoleWarnings.length}), ` +
+          `pageErrors=${pageErrors.length}, failedRequests=${failedRequests.length}${errorNote}`
+      );
+      const notableConsole = [...consoleErrors, ...consoleWarnings].slice(0, 3);
+      for (const entry of notableConsole) {
+        lines.push(`    console ${truncateEvidenceText(entry.type)}: ${truncateEvidenceText(entry.text)}`);
+      }
+      for (const errText of pageErrors.slice(0, 3)) {
+        lines.push(`    pageerror: ${errText}`);
+      }
+      for (const req of failedRequests.slice(0, 3)) {
+        const method = typeof req.method === "string" ? `${req.method} ` : "";
+        const url = truncateEvidenceText(req.url);
+        const failure = typeof req.failure === "string" && req.failure.length > 0 ? ` (${truncateEvidenceText(req.failure)})` : "";
+        lines.push(`    requestfailed: ${method}${url}${failure}`);
+      }
+    }
+    sections.push(lines.join("\n"));
+  }
+  return sections.length > 0 ? sections.join("\n") : null;
+}
+
 function buildReviewPrompt(
   args: RunReviewArgs,
   referenceFiles: string[],
   candidateFiles: string[],
-  schemaError: Error | null
+  schemaError: Error | null,
+  evidenceSummary: string | null = null
 ): string {
   const lines: string[] = [];
   lines.push(
@@ -170,6 +261,14 @@ function buildReviewPrompt(
     }
   });
   lines.push("");
+  if (evidenceSummary) {
+    lines.push("CAPTURE EVIDENCE (browser console, network, page errors, and readiness timing recorded during capture)");
+    lines.push(evidenceSummary);
+    lines.push(
+      "- Use this evidence to distinguish APPLICATION defects from ENVIRONMENT/EVIDENCE failures. For example, if failed network requests, dev-server/proxy errors, page errors, or a capture-readiness failure explain a blank, loading, or broken screenshot, describe the failure as an environment/capture problem instead of attributing it to the candidate's UI implementation. Do not invent defects that the screenshots and evidence do not support."
+    );
+    lines.push("");
+  }
   lines.push("TASK CONTRACT");
   lines.push(JSON.stringify(args.contract, null, 2));
   lines.push("");
@@ -180,6 +279,7 @@ function buildReviewPrompt(
       "- Versus the paired reference (where one exists): flag layout, spacing, alignment, typography, or color regressions; missing, duplicated, broken, or distorted elements; and content that changed unexpectedly.",
       "- Flag visual defects on any screenshot: overlapping or clipped elements, overflowing or cut-off text, broken images/icons, unreadable low-contrast text, misaligned controls, and layouts that break at the captured viewport (desktop or mobile).",
       "- Judge only what is visible: do not speculate about behavior that a screenshot cannot show, and do not report a defect you cannot point to in a specific candidate screenshot.",
+      "- Distinguish app defects from environment/evidence failures: when console/network/page errors or capture evidence indicate the environment (not the app) broke rendering, say so explicitly rather than blaming the candidate UI.",
     ].join("\n")
   );
   lines.push("");
@@ -342,10 +442,11 @@ export async function runReview(args: RunReviewArgs): Promise<ReviewReport> {
   const { referenceFiles, candidateFiles } = prepareReviewInputs(args);
   const files = [...referenceFiles, ...candidateFiles];
   const budget = resolveReviewBudget(args.budget);
+  const evidenceSummary = summarizeCaptureEvidence(args.candidateShots);
 
   let lastError: Error | null = null;
   for (let call = 0; call < 2; call++) {
-    const prompt = buildReviewPrompt(args, referenceFiles, candidateFiles, lastError);
+    const prompt = buildReviewPrompt(args, referenceFiles, candidateFiles, lastError, evidenceSummary);
     const result = await runAgentFn({
       slug: args.slug,
       prompt,

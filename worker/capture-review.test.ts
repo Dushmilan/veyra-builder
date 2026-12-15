@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeAll, beforeEach, vi, afterEach } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../lib/db";
 import { recordVersion } from "./validate";
 import { dbNameFor } from "../lib/provision";
@@ -31,10 +31,19 @@ beforeAll(() => {
 
 beforeEach(() => {
   runMigrations();
+  // Keep mock-page tests fast by default; readiness/retry tests tune their own.
+  process.env.REVIEW_CAPTURE_SETTLE_MS = "0";
+  process.env.REVIEW_CAPTURE_RETRY_BACKOFF_MS = "0";
+  delete process.env.REVIEW_CAPTURE_RETRIES;
+  delete process.env.REVIEW_CAPTURE_CONCURRENCY;
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  delete process.env.REVIEW_CAPTURE_SETTLE_MS;
+  delete process.env.REVIEW_CAPTURE_RETRY_BACKOFF_MS;
+  delete process.env.REVIEW_CAPTURE_RETRIES;
+  delete process.env.REVIEW_CAPTURE_CONCURRENCY;
 });
 
 const SHA_A = "a".repeat(40);
@@ -115,6 +124,7 @@ function fakeBrowserFactory(calls: FakeCalls, opts: { failLogin?: boolean; redir
             async waitForURL(pred: (url: URL) => boolean) {
               if (!pred(new URL(current))) throw new Error("waitForURL timeout");
             },
+            async waitForFunction() {},
             async setViewportSize(vp: { width: number; height: number }) {
               calls.viewports.push(vp);
             },
@@ -122,6 +132,7 @@ function fakeBrowserFactory(calls: FakeCalls, opts: { failLogin?: boolean; redir
               calls.shots += 1;
               return PNG_1X1;
             },
+            async close() {},
             url() {
               return current;
             },
@@ -338,6 +349,304 @@ describe("captureReviewSet", () => {
       browserFactory: fakeBrowserFactory(calls),
     });
     expect(calls.fills).toContainEqual(['input[type="email"]', "june.park@globex-agency.example.com"]);
+  });
+});
+
+interface FlexibleCalls {
+  sequence: string[];
+  pageSequences: string[][];
+  gotoCalls: string[];
+  viewports: { width: number; height: number }[];
+  shots: number;
+  readinessCalls: number;
+  active: number;
+  maxActive: number;
+}
+
+function flexibleCalls(): FlexibleCalls {
+  return {
+    sequence: [],
+    pageSequences: [],
+    gotoCalls: [],
+    viewports: [],
+    shots: 0,
+    readinessCalls: 0,
+    active: 0,
+    maxActive: 0,
+  };
+}
+
+function flexibleBrowserFactory(
+  calls: FlexibleCalls,
+  behavior: {
+    waitForFunction?: (pageIndex: number, pageCall: number) => Promise<void> | void;
+    onGoto?: (pageIndex: number, url: string, emit: (event: string, ...args: unknown[]) => void) => void;
+  } = {}
+) {
+  return async () => ({
+    async newContext() {
+      let nextPageIndex = 0;
+      return {
+        async newPage() {
+          const pageIndex = nextPageIndex++;
+          let current = "about:blank";
+          let counted = false;
+          let pageReadinessCalls = 0;
+          const pageSequence: string[] = [];
+          calls.pageSequences.push(pageSequence);
+          const handlers = new Map<string, ((...args: unknown[]) => void)[]>();
+          const emit = (event: string, ...args: unknown[]) => {
+            for (const handler of handlers.get(event) ?? []) handler(...args);
+          };
+          return {
+            async goto(url: string) {
+              calls.sequence.push(`goto:${url}`);
+              pageSequence.push("goto");
+              calls.gotoCalls.push(url);
+              current = url;
+              if (!counted) {
+                counted = true;
+                calls.active += 1;
+                calls.maxActive = Math.max(calls.maxActive, calls.active);
+              }
+              behavior.onGoto?.(pageIndex, url, emit);
+            },
+            async fill() {},
+            async click() {},
+            async waitForURL() {},
+            async waitForFunction() {
+              calls.readinessCalls += 1;
+              pageReadinessCalls += 1;
+              calls.sequence.push("waitForFunction");
+              pageSequence.push("waitForFunction");
+              if (behavior.waitForFunction) await behavior.waitForFunction(pageIndex, pageReadinessCalls);
+            },
+            async setViewportSize(vp: { width: number; height: number }) {
+              calls.viewports.push(vp);
+            },
+            async screenshot() {
+              calls.sequence.push("screenshot");
+              pageSequence.push("screenshot");
+              calls.shots += 1;
+              return PNG_1X1;
+            },
+            on(event: string, handler: (...args: unknown[]) => void) {
+              const list = handlers.get(event) ?? [];
+              list.push(handler);
+              handlers.set(event, list);
+            },
+            off(event: string, handler: (...args: unknown[]) => void) {
+              const list = handlers.get(event) ?? [];
+              handlers.set(
+                event,
+                list.filter((h) => h !== handler)
+              );
+            },
+            async close() {
+              if (counted) {
+                counted = false;
+                calls.active -= 1;
+              }
+            },
+            url() {
+              return current;
+            },
+          };
+        },
+        async close() {},
+      };
+    },
+    async close() {},
+  });
+}
+
+function evidencePathFor(versionId: number, attempt: number): string {
+  return join(process.env.BUILDER_DATA_DIR as string, "reviews", String(versionId), `attempt-${attempt}`, "evidence.json");
+}
+
+describe("truthful capture readiness and evidence", () => {
+  test("loading-state readiness timeout throws, takes no screenshot, and records no capture", async () => {
+    process.env.REVIEW_CAPTURE_RETRIES = "0";
+    const versionId = seededVersion("acme");
+    const calls = flexibleCalls();
+    const factory = flexibleBrowserFactory(calls, {
+      waitForFunction: () => {
+        throw new Error("Timeout 20000ms exceeded waiting for function");
+      },
+    });
+    await expect(
+      captureReviewSet({
+        slug: "acme",
+        versionId,
+        attempt: 1,
+        targets: [{ key: "dashboard", path: "/orgs/O/dashboard" }],
+        token: "tok",
+        browserFactory: factory,
+        login: async () => {},
+      })
+    ).rejects.toThrow(/readiness timeout/i);
+    expect(calls.shots).toBe(0);
+    expect(calls.sequence).not.toContain("screenshot");
+    expect(capturesForVersion(versionId)).toEqual([]);
+    const dir = join(process.env.BUILDER_DATA_DIR as string, "reviews", String(versionId), "attempt-1");
+    expect(existsSync(join(dir, "dashboard-1440x900.png"))).toBe(false);
+    expect(existsSync(join(dir, "dashboard-390x844.png"))).toBe(false);
+    const evidence = JSON.parse(readFileSync(evidencePathFor(versionId, 1), "utf8"));
+    // First worker job (or jobs started before abort) recorded the failed readiness.
+    expect(evidence.pages.length).toBeGreaterThanOrEqual(1);
+    expect(evidence.pages[0].status).toBe("failed");
+    expect(evidence.pages[0].ready).toBe(false);
+    expect(evidence.pages[0].readinessFailure).toBe(true);
+    expect(evidence.pages[0].error).toMatch(/readiness timeout/i);
+  });
+
+  test("waits for readiness before taking each screenshot", async () => {
+    const versionId = seededVersion("acme");
+    const calls = flexibleCalls();
+    const paths = await captureReviewSet({
+      slug: "acme",
+      versionId,
+      attempt: 2,
+      targets: [{ key: "dashboard", path: "/orgs/O/dashboard" }],
+      token: "tok",
+      browserFactory: flexibleBrowserFactory(calls),
+      login: async () => {},
+    });
+    expect(paths).toHaveLength(2);
+    expect(calls.shots).toBe(2);
+    const captureSequences = calls.pageSequences.filter((seq) => seq.length > 0);
+    expect(captureSequences).toHaveLength(2);
+    for (const seq of captureSequences) {
+      // Initial readiness check + post-settle re-check, then the screenshot.
+      expect(seq).toEqual(["goto", "waitForFunction", "waitForFunction", "screenshot"]);
+    }
+  });
+
+  test("retries a transient readiness failure once and succeeds with attempt evidence", async () => {
+    process.env.REVIEW_CAPTURE_RETRIES = "1";
+    const versionId = seededVersion("acme");
+    const calls = flexibleCalls();
+    let failedOnce = false;
+    const factory = flexibleBrowserFactory(calls, {
+      waitForFunction: () => {
+        if (!failedOnce) {
+          failedOnce = true;
+          throw new Error("Timeout waiting for loading indicator to clear");
+        }
+      },
+    });
+    const paths = await captureReviewSet({
+      slug: "acme",
+      versionId,
+      attempt: 1,
+      targets: [{ key: "settings", path: "/orgs/O/settings" }],
+      token: "tok",
+      browserFactory: factory,
+      login: async () => {},
+    });
+    expect(paths).toHaveLength(2);
+    expect(calls.shots).toBe(2);
+    const evidence = JSON.parse(readFileSync(evidencePathFor(versionId, 1), "utf8"));
+    const retried = evidence.pages.find((p: { attempts: number }) => p.attempts === 2);
+    expect(retried).toBeDefined();
+    expect(retried.status).toBe("ok");
+    expect(retried.ready).toBe(true);
+  });
+
+  test("writes evidence.json with console, pageerror, requestfailed, and per-page timings", async () => {
+    const versionId = seededVersion("acme");
+    const calls = flexibleCalls();
+    const factory = flexibleBrowserFactory(calls, {
+      onGoto: (_pageIndex, url, emit) => {
+        emit("console", { type: () => "error", text: () => "GET /api/orgs 500" });
+        emit("console", { type: () => "warning", text: () => "hydration took long" });
+        emit("pageerror", new Error("TypeError: cannot read properties of undefined"));
+        emit("requestfailed", {
+          url: () => `${new URL(url).origin}/api/workspaces`,
+          method: () => "GET",
+          resourceType: () => "fetch",
+          failure: () => ({ errorText: "net::ERR_FAILED" }),
+        });
+      },
+    });
+    const paths = await captureReviewSet({
+      slug: "acme",
+      versionId,
+      attempt: 3,
+      targets: [{ key: "dashboard", path: "/orgs/O/dashboard" }],
+      token: "tok",
+      browserFactory: factory,
+      login: async () => {},
+    });
+    expect(paths).toHaveLength(2);
+    const evidenceFile = evidencePathFor(versionId, 3);
+    expect(existsSync(evidenceFile)).toBe(true);
+    const evidence = JSON.parse(readFileSync(evidenceFile, "utf8"));
+    expect(evidence.slug).toBe("acme");
+    expect(evidence.versionId).toBe(versionId);
+    expect(evidence.attempt).toBe(3);
+    expect(evidence.pages).toHaveLength(2);
+    for (const page of evidence.pages) {
+      expect(page.status).toBe("ok");
+      expect(page.ready).toBe(true);
+      expect(page.console).toContainEqual({ type: "error", text: "GET /api/orgs 500" });
+      expect(page.console).toContainEqual({ type: "warning", text: "hydration took long" });
+      expect(page.pageErrors).toEqual(["TypeError: cannot read properties of undefined"]);
+      expect(page.failedRequests).toEqual([
+        {
+          url: "http://org-acme.localhost:4000/api/workspaces",
+          method: "GET",
+          resourceType: "fetch",
+          failure: "net::ERR_FAILED",
+        },
+      ]);
+      expect(page.timing.startedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+      expect(typeof page.timing.navigationMs).toBe("number");
+      expect(typeof page.timing.readinessMs).toBe("number");
+      expect(typeof page.timing.settleMs).toBe("number");
+      expect(typeof page.timing.screenshotMs).toBe("number");
+      expect(typeof page.timing.totalMs).toBe("number");
+      expect(page.timing.totalMs).toBeGreaterThanOrEqual(0);
+      expect(page.screenshot).toContain(`${page.target}-`);
+    }
+  });
+
+  test("captures targets/viewports with bounded parallelism and deterministic return order", async () => {
+    process.env.REVIEW_CAPTURE_CONCURRENCY = "2";
+    const versionId = seededVersion("acme");
+    const orgId = seedUuid("acme", "org");
+    const calls = flexibleCalls();
+    const targets = [
+      { key: "dashboard", path: `/orgs/${orgId}/dashboard` },
+      { key: "my-tasks", path: `/orgs/${orgId}/my-tasks` },
+      { key: "reports", path: `/orgs/${orgId}/reports` },
+      { key: "settings", path: `/orgs/${orgId}/settings` },
+    ];
+    const factory = flexibleBrowserFactory(calls, {
+      waitForFunction: () => new Promise((resolve) => setTimeout(resolve, 15)),
+    });
+    const paths = await captureReviewSet({
+      slug: "acme",
+      versionId,
+      attempt: 4,
+      targets,
+      token: "tok",
+      browserFactory: factory,
+      login: async () => {},
+    });
+    expect(paths).toHaveLength(targets.length * DEFAULT_VIEWPORTS.length);
+    // Parallel, but never above the configured bound.
+    expect(calls.maxActive).toBeGreaterThan(1);
+    expect(calls.maxActive).toBeLessThanOrEqual(2);
+    expect(calls.shots).toBe(targets.length * DEFAULT_VIEWPORTS.length);
+    // Deterministic target-major, viewport-minor ordering.
+    const dir = join(process.env.BUILDER_DATA_DIR as string, "reviews", String(versionId), "attempt-4");
+    expect(paths).toEqual(
+      targets.flatMap((target) =>
+        DEFAULT_VIEWPORTS.map((vp) => join(dir, `${target.key}-${vp.width}x${vp.height}.png`))
+      )
+    );
+    expect(capturesForVersion(versionId, { attempt: 4 })).toHaveLength(paths.length);
   });
 });
 

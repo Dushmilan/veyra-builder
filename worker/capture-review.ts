@@ -152,13 +152,31 @@ export function reviewPreviewBaseUrl(slug: string): string {
 // in the worker/screenshots.test.ts pattern).
 
 export interface ReviewPage {
-  goto(url: string): Promise<unknown>;
-  screenshot(): Promise<Buffer>;
+  goto(
+    url: string,
+    opts?: { waitUntil?: "domcontentloaded" | "load" | "networkidle" | "commit"; timeout?: number }
+  ): Promise<unknown>;
+  screenshot(opts?: { timeout?: number }): Promise<Buffer>;
   fill(selector: string, value: string): Promise<void>;
   click(selector: string): Promise<void>;
   waitForURL(predicate: (url: URL) => boolean, opts?: { timeout?: number }): Promise<unknown>;
   setViewportSize(viewport: { width: number; height: number }): Promise<void>;
   url(): string;
+  /** Optional so minimal test fakes stay compatible; required for truthful capture in practice. */
+  waitForFunction?(
+    fn: string | ((arg: unknown) => unknown),
+    arg?: unknown,
+    opts?: { timeout?: number; polling?: number }
+  ): Promise<unknown>;
+  /** Optional readiness/load-state hook (real Playwright pages provide it). */
+  waitForLoadState?(state?: "load" | "domcontentloaded" | "networkidle", opts?: { timeout?: number }): Promise<unknown>;
+  /** Optional event subscription hooks used to collect console/pageerror/requestfailed evidence. */
+  on?(event: string, handler: (...args: unknown[]) => void): unknown;
+  off?(event: string, handler: (...args: unknown[]) => void): unknown;
+  /** Optional page-level evaluation hook. */
+  evaluate?<T = unknown>(fn: string | ((arg: unknown) => T), arg?: unknown): Promise<T>;
+  /** Optional page cleanup hook. */
+  close?(): Promise<unknown>;
 }
 
 export interface ReviewContext {
@@ -175,6 +193,185 @@ export interface ReviewBrowser {
 }
 
 export type ReviewBrowserFactory = () => Promise<ReviewBrowser>;
+
+// ---------------------------------------------------------------------------
+// Capture tuning (env-configurable, read per call so tests can adjust).
+
+export interface CaptureTuning {
+  gotoTimeoutMs: number;
+  readinessTimeoutMs: number;
+  loginTimeoutMs: number;
+  settleMs: number;
+  retries: number;
+  retryBackoffMs: number;
+  concurrency: number;
+  screenshotTimeoutMs: number;
+}
+
+function envInt(name: string, fallback: number, min = 0): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min ? Math.floor(n) : fallback;
+}
+
+/** Resolve capture timeouts/retries/concurrency from the environment with safe defaults. */
+export function captureTuning(): CaptureTuning {
+  return {
+    gotoTimeoutMs: envInt("REVIEW_CAPTURE_GOTO_TIMEOUT_MS", 45_000, 1),
+    readinessTimeoutMs: envInt("REVIEW_CAPTURE_READINESS_TIMEOUT_MS", 20_000, 1),
+    loginTimeoutMs: envInt("REVIEW_CAPTURE_LOGIN_TIMEOUT_MS", 20_000, 1),
+    settleMs: envInt("REVIEW_CAPTURE_SETTLE_MS", 300),
+    retries: envInt("REVIEW_CAPTURE_RETRIES", 2),
+    retryBackoffMs: envInt("REVIEW_CAPTURE_RETRY_BACKOFF_MS", 500),
+    concurrency: envInt("REVIEW_CAPTURE_CONCURRENCY", 3, 1),
+    screenshotTimeoutMs: envInt("REVIEW_CAPTURE_SCREENSHOT_TIMEOUT_MS", 30_000, 1),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Capture evidence (written next to the attempt's screenshots).
+
+export interface CaptureConsoleEntry {
+  type: string;
+  text: string;
+}
+
+export interface CaptureFailedRequest {
+  url: string;
+  method?: string;
+  resourceType?: string;
+  failure?: string;
+}
+
+export interface CapturePageTiming {
+  startedAt: string;
+  navigationMs: number;
+  readinessMs: number;
+  settleMs: number;
+  screenshotMs: number;
+  totalMs: number;
+}
+
+export interface CapturePageEvidence {
+  target: string;
+  path: string;
+  url: string;
+  finalUrl?: string;
+  viewport: { width: number; height: number };
+  status: "ok" | "failed";
+  ready: boolean;
+  attempts: number;
+  timing: CapturePageTiming;
+  console: CaptureConsoleEntry[];
+  pageErrors: string[];
+  failedRequests: CaptureFailedRequest[];
+  screenshot?: string;
+  error?: string;
+  /** True when the page failed readiness/loading-state confirmation. */
+  readinessFailure?: boolean;
+}
+
+export interface CaptureEvidenceFile {
+  slug: string;
+  versionId: number;
+  attempt: number;
+  capturedAt: string;
+  baseUrl: string;
+  pages: CapturePageEvidence[];
+}
+
+const MAX_EVIDENCE_EVENTS = 200;
+const EVIDENCE_FILENAME = "evidence.json";
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function attachEvidence(page: ReviewPage, ev: CapturePageEvidence): void {
+  if (typeof page.on !== "function") return;
+  page.on("console", (raw) => {
+    if (ev.console.length >= MAX_EVIDENCE_EVENTS) return;
+    try {
+      const msg = raw as { type?: () => string; text?: () => string } | null;
+      const type = typeof msg?.type === "function" ? msg.type() : "log";
+      const text = typeof msg?.text === "function" ? msg.text() : String(raw);
+      ev.console.push({ type: String(type), text: String(text).slice(0, 1000) });
+    } catch {
+      ev.console.push({ type: "log", text: String(raw).slice(0, 1000) });
+    }
+  });
+  page.on("pageerror", (raw) => {
+    if (ev.pageErrors.length >= MAX_EVIDENCE_EVENTS) return;
+    let message: string;
+    if (raw instanceof Error) message = raw.message;
+    else if (raw && typeof raw === "object" && typeof (raw as { message?: unknown }).message === "string") {
+      message = (raw as { message: string }).message;
+    } else {
+      message = String(raw);
+    }
+    ev.pageErrors.push(message.slice(0, 1000));
+  });
+  page.on("requestfailed", (raw) => {
+    if (ev.failedRequests.length >= MAX_EVIDENCE_EVENTS) return;
+    try {
+      const req = raw as {
+        url?: () => string;
+        method?: () => string;
+        resourceType?: () => string;
+        failure?: () => { errorText?: string } | null;
+      } | null;
+      const entry: CaptureFailedRequest = {
+        url: typeof req?.url === "function" ? String(req.url()) : String(raw),
+      };
+      if (typeof req?.method === "function") entry.method = String(req.method());
+      if (typeof req?.resourceType === "function") entry.resourceType = String(req.resourceType());
+      if (typeof req?.failure === "function") entry.failure = req.failure()?.errorText ?? "request failed";
+      ev.failedRequests.push(entry);
+    } catch {
+      ev.failedRequests.push({ url: String(raw) });
+    }
+  });
+}
+
+/**
+ * Expression polled by Playwright (or the fake page) to confirm a route is
+ * truthfully ready to screenshot: document parsed, the org-shell/global
+ * loading indicators are gone, and no busy/loading markers remain. Does NOT
+ * depend on networkidle (SSE/long-lived requests would hang it).
+ */
+export const CAPTURE_READINESS_EXPRESSION = `(() => {
+  if (typeof document === "undefined") return false;
+  if (document.readyState === "loading") return false;
+  const body = document.body;
+  const text = body ? (body.innerText || body.textContent || "") : "";
+  if (/loading\\s+organization/i.test(text)) return false;
+  if (document.querySelector('[aria-busy="true"]')) return false;
+  if (document.querySelector('[data-loading]')) return false;
+  return true;
+})()`;
+
+async function waitForReadiness(
+  page: ReviewPage,
+  timeoutMs: number,
+  settleMs: number
+): Promise<{ readinessMs: number; settleMs: number }> {
+  if (typeof page.waitForFunction !== "function") {
+    throw new Error("cannot confirm page readiness: page.waitForFunction is unavailable (fail-closed)");
+  }
+  const started = Date.now();
+  await page.waitForFunction(CAPTURE_READINESS_EXPRESSION, undefined, { timeout: timeoutMs, polling: 100 });
+  const readyAt = Date.now();
+  const effectiveSettle = settleMs;
+  if (effectiveSettle > 0) await sleep(effectiveSettle);
+  // Re-check after the settle window so a late hydration re-mount that puts a
+  // loading shell back on screen is caught before the screenshot.
+  await page.waitForFunction(CAPTURE_READINESS_EXPRESSION, undefined, { timeout: timeoutMs, polling: 100 });
+  return { readinessMs: readyAt - started, settleMs: Date.now() - readyAt };
+}
+
+class FatalCaptureError extends Error {}
 
 /** Playwright's browser cache root (mirrors PLAYWRIGHT_BROWSERS_PATH handling). */
 export function playwrightCacheDir(): string {
@@ -275,13 +472,16 @@ function seededLoginEmail(slug: string): string {
  * `capture login failed for <slug>` — the caller must not proceed to
  * screenshots unauthenticated.
  */
-async function seededLogin(page: ReviewPage, slug: string): Promise<void> {
+async function seededLogin(page: ReviewPage, slug: string, tuning: CaptureTuning = captureTuning()): Promise<void> {
   try {
-    await page.goto(`${reviewPreviewBaseUrl(slug)}/login`);
+    await page.goto(`${reviewPreviewBaseUrl(slug)}/login`, {
+      waitUntil: "domcontentloaded",
+      timeout: tuning.gotoTimeoutMs,
+    });
     await page.fill('input[type="email"]', seededLoginEmail(slug));
     await page.fill('input[type="password"]', SEED_DEV_PASSWORD);
     await page.click('button[type="submit"]');
-    await page.waitForURL((url) => url.pathname !== "/login", { timeout: 15_000 });
+    await page.waitForURL((url) => url.pathname !== "/login", { timeout: tuning.loginTimeoutMs });
   } catch (err) {
     throw new Error(`capture login failed for ${slug}: ${(err as Error).message ?? String(err)}`);
   }
@@ -346,8 +546,152 @@ export async function captureReviewSet(opts: CaptureReviewSetOptions): Promise<s
     .run(opts.versionId, opts.attempt);
 
   const base = reviewPreviewBaseUrl(opts.slug);
+  const tuning = captureTuning();
   const browser = await (opts.browserFactory ?? defaultBrowserFactory)();
-  const paths: string[] = [];
+  const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
+  mkdirSync(dir, { recursive: true });
+  const jobs: { target: ReviewTarget; viewport: { width: number; height: number } }[] = [];
+  for (const target of opts.targets) {
+    for (const viewport of DEFAULT_VIEWPORTS) {
+      jobs.push({ target, viewport: { width: viewport.width, height: viewport.height } });
+    }
+  }
+  const evidenceByJob: (CapturePageEvidence | undefined)[] = new Array(jobs.length);
+
+  interface CapturedShot {
+    target: ReviewTarget;
+    viewport: { width: number; height: number };
+    png: Buffer;
+  }
+
+  async function captureOne(
+    context: ReviewContext,
+    job: { target: ReviewTarget; viewport: { width: number; height: number } },
+    jobIndex: number
+  ): Promise<CapturedShot> {
+    const { target, viewport } = job;
+    const urlPath = target.path.startsWith("/") ? target.path : `/${target.path}`;
+    const url = `${base}${urlPath}`;
+    const startedAt = Date.now();
+    const ev: CapturePageEvidence = {
+      target: target.key,
+      path: target.path,
+      url,
+      viewport: { ...viewport },
+      status: "failed",
+      ready: false,
+      attempts: 0,
+      timing: {
+        startedAt: new Date(startedAt).toISOString(),
+        navigationMs: 0,
+        readinessMs: 0,
+        settleMs: 0,
+        screenshotMs: 0,
+        totalMs: 0,
+      },
+      console: [],
+      pageErrors: [],
+      failedRequests: [],
+    };
+    evidenceByJob[jobIndex] = ev;
+    let page: ReviewPage | undefined;
+    try {
+      page = await context.newPage();
+      attachEvidence(page, ev);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+
+      let lastError: Error | null = null;
+      for (let attempt = 0; attempt <= tuning.retries; attempt++) {
+        ev.attempts = attempt + 1;
+        ev.ready = false;
+        ev.readinessFailure = false;
+        try {
+          const navStart = Date.now();
+          await page.goto(url, { waitUntil: "domcontentloaded", timeout: tuning.gotoTimeoutMs });
+          ev.timing.navigationMs += Date.now() - navStart;
+          const finalUrl = page.url();
+          ev.finalUrl = finalUrl;
+          const finalPathname = new URL(finalUrl).pathname.replace(/\/+$/, "") || "/";
+          if (finalPathname === "/login") {
+            throw new FatalCaptureError(
+              `capture target ${target.key} redirected to /login for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}); refusing to record an unauthenticated screenshot`
+            );
+          }
+          if (typeof page.waitForLoadState === "function") {
+            // DOM readiness already gated by goto; this is a no-op safety net
+            // for pages whose goto ignored waitUntil.
+            await page.waitForLoadState("domcontentloaded", { timeout: tuning.gotoTimeoutMs });
+          }
+          let readyInfo: { readinessMs: number; settleMs: number };
+          try {
+            readyInfo = await waitForReadiness(page, tuning.readinessTimeoutMs, tuning.settleMs);
+          } catch (err) {
+            ev.readinessFailure = true;
+            throw new Error(
+              `capture readiness timeout for ${target.key} at ${viewport.width}x${viewport.height} ` +
+                `(${opts.slug} version ${opts.versionId} attempt ${opts.attempt}): page did not settle out of its loading state ` +
+                `within ${tuning.readinessTimeoutMs}ms: ${(err as Error).message ?? String(err)}`
+            );
+          }
+          ev.timing.readinessMs += readyInfo.readinessMs;
+          ev.timing.settleMs += readyInfo.settleMs;
+          const shotStart = Date.now();
+          const png = await page.screenshot({ timeout: tuning.screenshotTimeoutMs });
+          ev.timing.screenshotMs += Date.now() - shotStart;
+          if (!png || png.length === 0) {
+            throw new Error(
+              `empty screenshot for ${target.key} at ${viewport.width}x${viewport.height} (${opts.slug} version ${opts.versionId} attempt ${opts.attempt})`
+            );
+          }
+          ev.ready = true;
+          ev.status = "ok";
+          ev.error = undefined;
+          ev.timing.totalMs = Date.now() - startedAt;
+          return { target, viewport, png };
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+          ev.ready = false;
+          if (err instanceof FatalCaptureError) break;
+          if (attempt < tuning.retries) {
+            await sleep(tuning.retryBackoffMs * (attempt + 1));
+          }
+        }
+      }
+      ev.status = "failed";
+      ev.error = lastError?.message ?? "capture failed";
+      ev.timing.totalMs = Date.now() - startedAt;
+      throw lastError ?? new Error(`capture failed for ${target.key}`);
+    } catch (err) {
+      ev.status = "failed";
+      ev.error = ev.error ?? (err instanceof Error ? err.message : String(err));
+      ev.timing.totalMs = Date.now() - startedAt;
+      throw err;
+    } finally {
+      ev.timing.totalMs = Date.now() - startedAt;
+      if (page && typeof page.close === "function") {
+        try {
+          await page.close();
+        } catch {
+          // Page close is best-effort during cleanup; evidence is already recorded.
+        }
+      }
+    }
+  }
+
+  const writeEvidence = (): string => {
+    const evidence: CaptureEvidenceFile = {
+      slug: opts.slug,
+      versionId: opts.versionId,
+      attempt: opts.attempt,
+      capturedAt: new Date().toISOString(),
+      baseUrl: base,
+      pages: evidenceByJob.filter((e): e is CapturePageEvidence => !!e),
+    };
+    const evidencePath = join(dir, EVIDENCE_FILENAME);
+    writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
+    return evidencePath;
+  };
+
   try {
     const context = await browser.newContext({
       viewport: { ...DEFAULT_VIEWPORTS[0] },
@@ -355,42 +699,59 @@ export async function captureReviewSet(opts: CaptureReviewSetOptions): Promise<s
     });
     try {
       const loginPage = await context.newPage();
-      await (opts.login ?? ((page: ReviewPage) => seededLogin(page, opts.slug)))(loginPage);
+      await (opts.login ?? ((page: ReviewPage) => seededLogin(page, opts.slug, tuning)))(loginPage);
 
-      const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
-      mkdirSync(dir, { recursive: true });
-      for (const target of opts.targets) {
-        for (const viewport of DEFAULT_VIEWPORTS) {
-          const page = await context.newPage();
-          await page.setViewportSize({ width: viewport.width, height: viewport.height });
-          const urlPath = target.path.startsWith("/") ? target.path : `/${target.path}`;
-          await page.goto(`${base}${urlPath}`);
-          const finalPathname = new URL(page.url()).pathname.replace(/\/+$/, "") || "/";
-          if (finalPathname === "/login") {
-            throw new Error(
-              `capture target ${target.key} redirected to /login for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}); refusing to record an unauthenticated screenshot`
-            );
+      const captured: (CapturedShot | undefined)[] = new Array(jobs.length);
+      const failures: (Error | undefined)[] = new Array(jobs.length);
+      let failed = false;
+      let nextJob = 0;
+      const runners = Array.from({ length: Math.min(tuning.concurrency, jobs.length) }, async () => {
+        while (!failed) {
+          const index = nextJob++;
+          if (index >= jobs.length) return;
+          try {
+            captured[index] = await captureOne(context, jobs[index], index);
+          } catch (err) {
+            failures[index] = err instanceof Error ? err : new Error(String(err));
+            failed = true;
           }
-          const png = await page.screenshot();
-          if (!png || png.length === 0) {
-            throw new Error(
-              `empty screenshot for ${target.key} at ${viewport.width}x${viewport.height} (${opts.slug} version ${opts.versionId} attempt ${opts.attempt})`
-            );
-          }
-          const path = join(dir, `${safeFileKey(target.key)}-${viewport.width}x${viewport.height}.png`);
-          writeFileSync(path, png);
-          recordCapture({
-            versionId: opts.versionId,
-            attempt: opts.attempt,
-            kind: "candidate",
-            pageKey: target.key,
-            viewport: { width: viewport.width, height: viewport.height },
-            path,
-            sha256: createHash("sha256").update(png).digest("hex"),
-          });
-          paths.push(path);
         }
+      });
+      await Promise.all(runners);
+
+      const firstFailureIndex = failures.findIndex((f) => !!f);
+      if (firstFailureIndex >= 0) {
+        writeEvidence();
+        throw failures[firstFailureIndex];
       }
+
+      const paths: string[] = [];
+      for (let i = 0; i < jobs.length; i++) {
+        const shot = captured[i];
+        if (!shot) {
+          writeEvidence();
+          throw new Error(
+            `capture produced no screenshot for ${jobs[i].target.key} at ${jobs[i].viewport.width}x${jobs[i].viewport.height}`
+          );
+        }
+        const path = join(
+          dir,
+          `${safeFileKey(shot.target.key)}-${shot.viewport.width}x${shot.viewport.height}.png`
+        );
+        writeFileSync(path, shot.png);
+        evidenceByJob[i]!.screenshot = path;
+        recordCapture({
+          versionId: opts.versionId,
+          attempt: opts.attempt,
+          kind: "candidate",
+          pageKey: shot.target.key,
+          viewport: { width: shot.viewport.width, height: shot.viewport.height },
+          path,
+          sha256: createHash("sha256").update(shot.png).digest("hex"),
+        });
+        paths.push(path);
+      }
+      writeEvidence();
       return paths;
     } finally {
       await context.close();

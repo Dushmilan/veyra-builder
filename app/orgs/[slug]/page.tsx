@@ -18,6 +18,7 @@ import {
   resumeIterationAction,
   overrideEscalationAction,
   retryEscalationAction,
+  cancelIterationAction,
 } from "../actions";
 
 /**
@@ -96,6 +97,11 @@ export default async function OrgDashboardPage({
       typeof reason === "string" ? reason : "",
       formData
     );
+    if ("error" in result) throw new Error(String(result.error));
+  };
+  const runCancel = async (formData: FormData) => {
+    "use server";
+    const result = await cancelIterationAction(slug, formData);
     if ("error" in result) throw new Error(String(result.error));
   };
 
@@ -334,6 +340,26 @@ export default async function OrgDashboardPage({
                 </table>
               </div>
             ) : null}
+            {pipeline.status === "running" ? (
+              <div style={{ marginTop: 12 }}>
+                <div className="vb-btn-row">
+                  <form action={runCancel}>
+                    <button
+                      className="vb-btn"
+                      type="submit"
+                      title="Cancel the running iteration, free the single-flight slot, and discard any staged candidate"
+                      data-testid="cancel-button"
+                    >
+                      Cancel iteration
+                    </button>
+                  </form>
+                </div>
+                <p className="vb-sub" style={{ marginTop: 8 }}>
+                  Cancel stops the running iteration immediately and discards any staged candidate.
+                  The active preview keeps serving.
+                </p>
+              </div>
+            ) : null}
             {pipeline.paused ? (
               <div style={{ marginTop: 12 }}>
                 <div className="vb-btn-row">
@@ -348,9 +374,20 @@ export default async function OrgDashboardPage({
                       Resume
                     </button>
                   </form>
+                  <form action={runCancel}>
+                    <button
+                      className="vb-btn"
+                      type="submit"
+                      title="Cancel the paused iteration and discard any staged candidate"
+                      data-testid="cancel-button"
+                    >
+                      Cancel iteration
+                    </button>
+                  </form>
                 </div>
                 <p className="vb-sub" style={{ marginTop: 8 }}>
                   Resume is explicit — only the failed stage reruns, and nothing runs until you click.
+                  Cancel ends the iteration and discards any staged candidate.
                 </p>
               </div>
             ) : null}

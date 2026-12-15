@@ -10,6 +10,7 @@ import { createOrganization, getOrganization, type BusinessType } from "../../li
 import { listFeedback } from "../../lib/feedback";
 import { generateInitialVersion } from "../../worker/generate";
 import { startIteration } from "../../worker/iterations";
+import { cancelIteration } from "../../worker/cancel";
 import { overrideEscalation, resumeIteration, retryEscalated } from "../../worker/pipeline";
 import { getVersionContext } from "../../worker/publish";
 import {
@@ -46,6 +47,11 @@ import { resetPreviewData } from "../../lib/seed";
  *   and visual-only eligibility are pre-validated synchronously (rejections
  *   surface as `{ error }` before any launch), then the restage+promote runs
  *   in the background behind a job row (releaseAction pattern).
+ * - `cancelIterationAction(slug[, iterationId])` — resolves active
+ *   running/paused iteration(s) server-side (optional explicit id is
+ *   ownership/status checked), transitions them to the terminal
+ *   operator-cancelled state, settles linked feedback, fails their active
+ *   jobs, and discards non-active staged candidates. No token-budget gate.
  *
  * `.bind`-bound actions used as `<form action>` receive a trailing FormData
  * arg — every action accepts and ignores it, except `resetPreviewAction`
@@ -450,6 +456,92 @@ export async function retryEscalationAction(
       // with the stage error); never an unhandled rejection.
     });
     return { ok: true, started: true, iterationId: escalated.id };
+  } catch (e) {
+    return err(e);
+  }
+}
+
+/**
+ * Parse an optional explicit iteration id from the second argument, a
+ * FormData `iterationId` field, or the trailing bound-form FormData. The
+ * caller's id is never trusted blindly: worker/cancel resolves it server-
+ * side against the org and only accepts a running/paused iteration owned
+ * by that org.
+ */
+function cancelIterationIdFrom(
+  iterationIdArg: unknown,
+  formData?: FormData
+): { iterationId?: number } | { error: string } {
+  const parseRaw = (raw: unknown): { iterationId?: number } | { error: string } => {
+    if (raw === undefined || raw === null) return {};
+    if (typeof raw === "number") {
+      if (!Number.isInteger(raw) || raw < 1) {
+        return { error: `invalid iteration id ${JSON.stringify(raw)}` };
+      }
+      return { iterationId: raw };
+    }
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (!trimmed) return {};
+      const parsed = Number(trimmed);
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        return { error: `invalid iteration id ${JSON.stringify(raw)}` };
+      }
+      return { iterationId: parsed };
+    }
+    return { error: `invalid iteration id ${JSON.stringify(raw)}` };
+  };
+  let form: FormData | undefined;
+  if (iterationIdArg instanceof FormData) {
+    form = iterationIdArg;
+  } else if (formData instanceof FormData) {
+    form = formData;
+  }
+  if (iterationIdArg instanceof FormData) {
+    const fromForm = parseRaw(formString(iterationIdArg, "iterationId"));
+    if ("error" in fromForm || fromForm.iterationId !== undefined) return fromForm;
+    return {};
+  }
+  const direct = parseRaw(iterationIdArg);
+  if ("error" in direct || direct.iterationId !== undefined) return direct;
+  if (!form) return {};
+  return parseRaw(formString(form, "iterationId"));
+}
+
+/**
+ * Operator cancel of active (running or paused) iteration(s) for an org.
+ * Resolves target(s) server-side like resume/retry (an optional explicit id
+ * is validated for ownership + active status); cancellation is synchronous
+ * with the DB state transition and returns immediately with the outcome —
+ * no model launch and no token-budget gate. A staged non-active candidate
+ * is discarded best-effort; warnings are returned alongside `{ ok: true }`
+ * rather than hiding the successful cancel.
+ */
+export async function cancelIterationAction(
+  slug: string,
+  iterationIdArg?: number | string | FormData,
+  formData?: FormData
+): Promise<OrgActionResult> {
+  try {
+    const idParsed = cancelIterationIdFrom(iterationIdArg, formData);
+    if ("error" in idParsed) return idParsed;
+    const org = getOrganization(slug);
+    if (!org) return { error: `unknown org ${JSON.stringify(slug)}` };
+    const result = await cancelIteration(org.id, idParsed.iterationId);
+    const outcomes = result.results;
+    const primary = outcomes[0];
+    return {
+      ok: true,
+      slug,
+      iterationId: primary?.iterationId,
+      iterationIds: outcomes.map((o) => o.iterationId),
+      cancelled: result.cancelledCount,
+      alreadyCancelled: outcomes.some((o) => o.alreadyCancelled),
+      discardedVersionIds: outcomes
+        .map((o) => o.discardedVersionId)
+        .filter((v): v is number => typeof v === "number"),
+      warnings: outcomes.flatMap((o) => o.warnings),
+    };
   } catch (e) {
     return err(e);
   }

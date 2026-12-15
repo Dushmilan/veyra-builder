@@ -655,7 +655,13 @@ describe("agent runner", () => {
       // First argv.dump line is the `run` invocation (append-mode dump).
       const home = join(process.env.BUILDER_DATA_DIR as string, "agent-home", "review-files");
       const runLine = readFileSync(join(home, "argv.dump"), "utf8").trim().split("\n")[0];
-      expect(runLine).toContain(`--file ${png}`);
+      // Attachments are copied into the sandbox home (the only bound rw
+      // surface besides the worktree) — host paths under data/reviews do
+      // not exist inside bwrap, so opencode must receive the staged path.
+      const staged = join(home, ".veyra-evidence", `veyra-shot-${process.pid}.png`);
+      expect(runLine).toContain(`--file ${staged}`);
+      expect(runLine).not.toContain(`--file ${png}`);
+      expect(readFileSync(staged, "utf8")).toBe("fake-png");
       expect(runLine.indexOf("--file")).toBeLessThan(runLine.lastIndexOf("review it"));
       expect(runLine.endsWith("review it")).toBe(true);
       // Review gets its rw screenshot dir, created before spawn.

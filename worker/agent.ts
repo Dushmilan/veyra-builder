@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { getDb, runMigrations } from "../lib/db";
@@ -777,6 +777,34 @@ function spawnRun(
 }
 
 /**
+ * Copy `--file` attachments into the sandbox home so they exist inside
+ * the bwrap namespace. The sandbox binds only the worktree + agent home;
+ * evidence screenshots live under data/reviews (host paths), which are
+ * absent in-namespace and made `opencode run` exit 1 with "File not
+ * found" before the agent ever started. Basenames are preserved (the
+ * correction prompt maps defects by filename); colliding basenames get
+ * a numeric suffix.
+ */
+export function stageAgentAttachments(home: string, files: string[]): string[] {
+  if (files.length === 0) return [];
+  const dir = join(home, ".veyra-evidence");
+  mkdirSync(dir, { recursive: true });
+  const used = new Set<string>();
+  return files.map((file) => {
+    let name = basename(file);
+    let n = 1;
+    while (used.has(name)) {
+      n += 1;
+      name = `${n}-${basename(file)}`;
+    }
+    used.add(name);
+    const dest = join(dir, name);
+    copyFileSync(file, dest);
+    return dest;
+  });
+}
+
+/**
  * Run one sandboxed agent turn for an org:
  * `opencode run --auto --format json --standalone` inside bwrap
  * (--unshare-pid --die-with-parent, ro /usr, rw worktree + sandbox HOME
@@ -869,7 +897,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   });
 
   const cli: string[] = ["run", "--auto", "--format", "json", "--standalone", "--model", model];
-  for (const file of args.files ?? []) cli.push("--file", file);
+  for (const file of stageAgentAttachments(home, args.files ?? [])) cli.push("--file", file);
   cli.push(args.prompt);
 
   const stats: AgentStreamStats = {

@@ -1,10 +1,11 @@
 import { describe, expect, test, beforeAll, beforeEach } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { closeDb, getDb, runMigrations } from "../lib/db";
-import { dataDir } from "../lib/git";
+import { dataDir, worktreePathFor } from "../lib/git";
 import { submitFeedback, getFeedback, transitionFeedback } from "../lib/feedback";
 import type { TaskContract } from "../lib/contracts";
 import { capturesForVersion, markCapturesReference, recordCapture, referenceCapturesFor } from "../lib/review-captures";
@@ -1234,6 +1235,313 @@ describe("markCapturesReference", () => {
     expect(capturesForVersion(v2, { kind: "candidate" }).map((r) => r.path)).toEqual(["r/a.png"]);
     expect(markCapturesReference(v2)).toBe(1); // no attempt filter: the rest
     expect(existsSync("r/a.png")).toBe(false); // paths are labels only in this unit test
+  });
+});
+
+function gitIn(cwd: string, args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  }).trim();
+}
+
+function initWorktreeRepo(slug: string): { wt: string; baseSha: string } {
+  const wt = worktreePathFor(slug);
+  rmSync(wt, { recursive: true, force: true });
+  mkdirSync(wt, { recursive: true });
+  gitIn(wt, ["init", "-q"]);
+  gitIn(wt, ["config", "user.email", "pipeline-test@example.com"]);
+  gitIn(wt, ["config", "user.name", "Pipeline Test"]);
+  writeFileSync(join(wt, "app.txt"), "baseline\n");
+  writeFileSync(join(wt, "keep.txt"), "keep\n");
+  gitIn(wt, ["add", "-A"]);
+  gitIn(wt, ["commit", "-qm", "baseline"]);
+  return { wt, baseSha: gitIn(wt, ["rev-parse", "HEAD"]) };
+}
+
+function pointOrgAtRealBase(slug: string, baseSha: string): void {
+  const active = activeVersionId(slug);
+  if (active !== null) {
+    getDb().prepare("UPDATE preview_versions SET commit_sha = ? WHERE id = ?").run(baseSha, active);
+  }
+  getDb().prepare("UPDATE organizations SET baseline_sha = ? WHERE slug = ?").run(baseSha, slug);
+}
+
+function commitWorktree(wt: string, content: string, message: string): string {
+  writeFileSync(join(wt, "app.txt"), content);
+  gitIn(wt, ["add", "-A"]);
+  gitIn(wt, ["commit", "-qm", message]);
+  return gitIn(wt, ["rev-parse", "HEAD"]);
+}
+
+describe("worktree reset for retries and corrections", () => {
+  test("fresh attempt 0 does not destroy a pre-existing uncommitted baseline", async () => {
+    const slug = "wt-fresh-baseline";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    writeFileSync(join(wt, "app.txt"), "user uncommitted baseline\n");
+    writeFileSync(join(wt, "user-note.txt"), "keep me\n");
+
+    const h = harness();
+    const seenBeforeRun: string[] = [];
+    const orig = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      if (args.role === "implement") {
+        seenBeforeRun.push(readFileSync(join(wt, "app.txt"), "utf8"));
+      }
+      return orig(args);
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(seenBeforeRun[0]).toBe("user uncommitted baseline\n");
+    expect(readFileSync(join(wt, "app.txt"), "utf8")).toBe("user uncommitted baseline\n");
+    expect(existsSync(join(wt, "user-note.txt"))).toBe(true);
+  });
+
+  test("correction resets to prior attempt commit, cleans untracked files, and chains bases", async () => {
+    const slug = "wt-correction-reset";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, baseSha);
+
+    const h = harness();
+    h.state.reports = [
+      { verdict: "correction", defects: [defect("D7", "high")] },
+      { verdict: "correction", defects: [defect("D7", "high")] },
+      { verdict: "pass", defects: [] },
+    ];
+    const observed: Array<{ head: string; porcelain: string; sha: string }> = [];
+    const orig = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      if (args.role !== "implement") return orig(args);
+      const call = observed.length;
+      const before = {
+        head: gitIn(wt, ["rev-parse", "HEAD"]),
+        porcelain: gitIn(wt, ["status", "--porcelain"]),
+      };
+      const res = await orig(args);
+      const sha = commitWorktree(wt, `attempt-${call}\n`, `attempt ${call}`);
+      if (call < 2) {
+        // Leave dirty/untracked leftovers behind (as a failed/timed-out run would).
+        writeFileSync(join(wt, "app.txt"), `dirty-after-${call}\n`);
+        writeFileSync(join(wt, `leftover-${call}.test.ts`), "dirty\n");
+      }
+      observed.push({ ...before, sha });
+      return { ...res, commitSha: sha };
+    };
+
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(observed).toHaveLength(3);
+    expect(observed[0].head).toBe(baseSha);
+    // Attempt 1 resets to attempt 0's successful commit; attempt 2 to attempt 1's.
+    expect(observed[1].head).toBe(observed[0].sha);
+    expect(observed[1].porcelain).toBe("");
+    expect(observed[2].head).toBe(observed[1].sha);
+    expect(observed[2].porcelain).toBe("");
+    expect(existsSync(join(wt, "leftover-0.test.ts"))).toBe(false);
+    expect(existsSync(join(wt, "leftover-1.test.ts"))).toBe(false);
+    expect(readFileSync(join(wt, "app.txt"), "utf8")).toBe("attempt-2\n");
+    // Prior successful commits were preserved, never discarded.
+    expect(gitIn(wt, ["cat-file", "-t", observed[0].sha])).toBe("commit");
+    expect(gitIn(wt, ["cat-file", "-t", observed[1].sha])).toBe("commit");
+
+    const implArtifact = (attempt: number) => {
+      const row = getDb()
+        .prepare(
+          "SELECT artifact_json FROM iteration_stages WHERE iteration_id = ? AND attempt = ? AND stage = 'implement' AND status = 'passed' ORDER BY id DESC LIMIT 1"
+        )
+        .get(iterationId, attempt) as { artifact_json: string | null };
+      return JSON.parse(row.artifact_json ?? "{}") as Record<string, any>;
+    };
+    expect(implArtifact(1).worktreeReset).toMatchObject({ reset: true, baseSha: observed[0].sha });
+    expect(implArtifact(2).worktreeReset).toMatchObject({ reset: true, baseSha: observed[1].sha });
+  });
+
+  test("timed-out implement is cleaned up and resume resets dirty leftovers to the base commit", async () => {
+    const slug = "wt-timeout-resume";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, baseSha);
+
+    const h = harness();
+    const observed: Array<{ head: string; porcelain: string }> = [];
+    let implCalls = 0;
+    const orig = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      if (args.role !== "implement") return orig(args);
+      const call = implCalls++;
+      if (call === 0) {
+        writeFileSync(join(wt, "app.txt"), "partial timed-out edit\n");
+        writeFileSync(join(wt, "leftover.test.ts"), "dirty\n");
+        throw new Error("opencode run exited 137 (wall-clock timeout 600s)");
+      }
+      observed.push({
+        head: gitIn(wt, ["rev-parse", "HEAD"]),
+        porcelain: gitIn(wt, ["status", "--porcelain"]),
+      });
+      const res = await orig(args);
+      const sha = commitWorktree(wt, "fixed after timeout\n", "fix after timeout");
+      return { ...res, commitSha: sha };
+    };
+
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/timeout/i);
+    // A failed implement stage cleans up after itself (started from a clean tree).
+    expect(gitIn(wt, ["rev-parse", "HEAD"])).toBe(baseSha);
+    expect(gitIn(wt, ["status", "--porcelain"])).toBe("");
+    expect(existsSync(join(wt, "leftover.test.ts"))).toBe(false);
+
+    // Simulate dirty leftovers surviving a crash before resume.
+    writeFileSync(join(wt, "app.txt"), "leftover from failed attempt\n");
+    writeFileSync(join(wt, "late-leftover.test.ts"), "dirty\n");
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(observed).toHaveLength(1);
+    expect(observed[0].head).toBe(baseSha);
+    expect(observed[0].porcelain).toBe("");
+    expect(existsSync(join(wt, "late-leftover.test.ts"))).toBe(false);
+    expect(readFileSync(join(wt, "app.txt"), "utf8")).toBe("fixed after timeout\n");
+  });
+});
+
+describe("correction evidence package and implement prompt", () => {
+  test("correction attaches the prior screenshot referenced by a defect and maps it in the prompt", async () => {
+    const slug = "evidence-referenced";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B, SHA_C] });
+    h.state.reports = [
+      { verdict: "correction", defects: [defect("D7", "high")] },
+      { verdict: "pass", defects: [] },
+    ];
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.implement).toHaveLength(2);
+    expect(h.calls.implement[0].files).toBeUndefined();
+    expect(h.calls.plan[0].files).toBeUndefined();
+    const files = h.calls.implement[1].files ?? [];
+    expect(files).toHaveLength(1);
+    expect(files[0].endsWith("dashboard-1440x900.png")).toBe(true);
+    expect(existsSync(files[0])).toBe(true);
+
+    const prompt = h.calls.implementPrompts[1];
+    expect(prompt).toContain("Failure evidence");
+    expect(prompt).toContain(files[0]);
+    expect(prompt).toContain("page=dashboard");
+    expect(prompt).toContain("viewport=1440x900");
+    expect(prompt).toContain("defects=D7");
+    expect(prompt).toMatch(/root[- ]cause/i);
+    expect(prompt).toMatch(/minimal patch/i);
+    expect(prompt).toMatch(/do not install browsers/i);
+    expect(prompt).toContain("playwright install");
+    expect(prompt).toMatch(/background servers/i);
+    expect(prompt).toContain("find /");
+    expect(prompt).toMatch(/unrelated files/i);
+  });
+
+  test("correction fallback attaches all existing prior captures capped at 10 and skips missing files", async () => {
+    const slug = "evidence-fallback";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B, SHA_C] });
+    const origReview = h.deps.runReview!;
+    h.deps.runReview = async (rargs) => {
+      if (rargs.attempt === 0) {
+        const versionId = (
+          getDb()
+            .prepare("SELECT version_id FROM customization_iterations WHERE id = ?")
+            .get(rargs.iterationId) as { version_id: number }
+        ).version_id;
+        const dir = join(dataDir(), "reviews", "extra-evidence");
+        mkdirSync(dir, { recursive: true });
+        for (let i = 0; i < 12; i++) {
+          const path = join(dir, `settings-${i}.png`);
+          if (i !== 0) writeShot(path); // settings-0 intentionally missing
+          recordCapture({
+            versionId,
+            attempt: 0,
+            kind: "candidate",
+            pageKey: "settings",
+            viewport: { width: 800 + i, height: 600 },
+            path,
+          });
+        }
+        return {
+          verdict: "correction",
+          defects: [{ ...defect("D9", "high"), screenshot: "no-such-shot.png" }],
+        };
+      }
+      return origReview(rargs);
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    const files = h.calls.implement[1].files ?? [];
+    expect(files).toHaveLength(10);
+    expect(files.every((p) => existsSync(p))).toBe(true);
+    expect(files.some((p) => p.endsWith("settings-0.png"))).toBe(false);
+    const prompt = h.calls.implementPrompts[1];
+    const evidenceLines = prompt.split("\n").filter((line) => line.startsWith("- ") && line.includes("page="));
+    expect(evidenceLines).toHaveLength(10);
+    expect(prompt).toContain("page=settings");
+  });
+
+  test("correction prompt groups blockers by component while keeping every defect ID", async () => {
+    const slug = "evidence-grouped";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B, SHA_C] });
+    const d1 = { ...defect("D1", "high"), component: "SummaryCard", description: "card overlaps header" };
+    const d2 = { ...defect("D2", "high"), component: "SummaryCard", description: "card text clipped" };
+    const d3 = { ...defect("D3", "critical"), component: "NavBar", description: "nav hidden" };
+    h.state.reports = [
+      { verdict: "correction", defects: [d1, d2, d3] },
+      { verdict: "pass", defects: [] },
+    ];
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    const prompt = h.calls.implementPrompts[1];
+    expect(prompt.split("Component: SummaryCard").length - 1).toBe(1);
+    expect(prompt.split("Component: NavBar").length - 1).toBe(1);
+    expect(prompt).toContain("D1");
+    expect(prompt).toContain("D2");
+    expect(prompt).toContain("D3");
+  });
+
+  test("first-build implement prompt includes environment guardrails", async () => {
+    const slug = "firstbuild-guardrails";
+    const { feedbackIds } = await seedOrg(slug, []);
+    const h = harness();
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "generate",
+      feedbackIds,
+      profile: { businessName: "Guardrails Co", businessType: "consulting" },
+      deps: h.deps,
+    });
+
+    const prompt = h.calls.implementPrompts[0];
+    expect(prompt).toMatch(/do not install browsers/i);
+    expect(prompt).toContain("playwright install");
+    expect(prompt).toMatch(/background servers/i);
+    expect(prompt).toContain("find /");
+    expect(prompt).toMatch(/unrelated files/i);
+    expect(prompt).toMatch(/first edit early/i);
   });
 });
 

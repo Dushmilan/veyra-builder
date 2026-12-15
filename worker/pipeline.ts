@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
 import { worktreePathFor } from "../lib/git";
 import {
@@ -303,9 +305,63 @@ interface CorrectionContext {
   gateFailures?: string[];
 }
 
+/** One prior-attempt screenshot attached to a correction implement turn. */
+interface EvidenceAttachment {
+  path: string;
+  filename: string;
+  pageKey: string;
+  viewport: string;
+  defectIds: string[];
+}
+
 function defectLine(d: ReviewDefect): string {
   return `- ${d.id} (${d.severity}) ${d.component}: ${d.description} Expected: ${d.expected} Recommendation: ${d.recommendation} Verification: ${d.verification}`;
 }
+
+function groupedDefectLines(defects: ReviewDefect[]): string[] {
+  const groups = new Map<string, ReviewDefect[]>();
+  for (const d of defects) {
+    const key = (d.component ?? "").trim() || "Unspecified component";
+    const list = groups.get(key) ?? [];
+    list.push(d);
+    groups.set(key, list);
+  }
+  const lines: string[] = [];
+  for (const [component, list] of groups) {
+    lines.push(`Component: ${component}`);
+    for (const d of list) {
+      const shot = d.screenshot ? ` [screenshot: ${d.screenshot}]` : "";
+      lines.push(`- ${d.id} (${d.severity})${shot}: ${d.description}`);
+      lines.push(`  expected: ${d.expected}`);
+      lines.push(`  recommendation: ${d.recommendation}`);
+      lines.push(`  verification: ${d.verification}`);
+    }
+  }
+  return lines;
+}
+
+function evidencePromptLines(entries: EvidenceAttachment[]): string[] {
+  if (entries.length === 0) return [];
+  const lines = [
+    "ATTACHED EVIDENCE FILES (prior-attempt screenshots passed to this turn as file attachments; map each path to its page/viewport/defect IDs):",
+  ];
+  for (const e of entries) {
+    const parts = [`page=${e.pageKey || "unknown"}`, `viewport=${e.viewport || "unknown"}`];
+    if (e.defectIds.length > 0) parts.push(`defects=${e.defectIds.join(",")}`);
+    lines.push(`- ${e.path} (${parts.join(", ")})`);
+  }
+  return lines;
+}
+
+const IMPLEMENT_GUARDRAILS = [
+  "Execution guardrails (mandatory):",
+  "- Do NOT install browsers or dependencies (no `npx playwright install`, apt, npm, pip, or curl/wget downloads).",
+  "- Do NOT start long-running or background servers (dev servers, watchers, databases); the pipeline owns builds and servers.",
+  "- Do NOT search the whole filesystem (`find /`, `locate`, or broad scans outside the worktree).",
+  "- Do NOT rewrite unrelated files; keep edits minimal and inside the task contract.",
+  "- Work from the code in the worktree and any attached evidence files.",
+  "- Make the first edit early rather than spending the turn exploring, and commit your changes.",
+].join("\n");
 
 function buildImplementPrompt(args: {
   slug: string;
@@ -315,6 +371,7 @@ function buildImplementPrompt(args: {
   contract: TaskContract;
   attempt: number;
   correction?: CorrectionContext;
+  evidence?: EvidenceAttachment[];
 }): string {
   const parts: string[] = [];
   parts.push(
@@ -346,18 +403,29 @@ function buildImplementPrompt(args: {
   if (correction && ((correction.defects?.length ?? 0) > 0 || (correction.gateFailures?.length ?? 0) > 0)) {
     const lines: string[] = [
       `CORRECTION REQUIRED — attempt ${args.attempt}`,
-      `The previous attempt failed. Fix every item below in this attempt ${args.attempt}:`,
+      "Failure evidence:",
+      "Analyze root causes first. Multiple defects/symptoms may share one root cause — identify and fix the shared cause instead of re-reasoning or patching each symptom blindly.",
     ];
     if ((correction.defects?.length ?? 0) > 0) {
-      lines.push("Blocking review defects from the previous attempt:");
-      for (const d of correction.defects ?? []) lines.push(defectLine(d));
+      lines.push("Blocking review defects from the previous attempt (grouped by component; keep all defect IDs traceable):");
+      lines.push(...groupedDefectLines(correction.defects ?? []));
     }
     if ((correction.gateFailures?.length ?? 0) > 0) {
       lines.push("Gate failures from the previous attempt:");
       for (const f of correction.gateFailures ?? []) lines.push(`- ${f}`);
     }
+    const evidenceLines = evidencePromptLines(args.evidence ?? []);
+    if (evidenceLines.length > 0) lines.push("", ...evidenceLines);
+    lines.push(
+      "Correction rules:",
+      "- Work from the code and attached evidence above; do not repeat broad exploration.",
+      "- Make the smallest minimal patch that fixes the root cause; do not rewrite unrelated files.",
+      "- Verify the targeted behavior with the smallest relevant check/test, then commit promptly.",
+      "- Fix every listed item in this attempt; keep all defect IDs traceable in your reasoning."
+    );
     parts.push(lines.join("\n"));
   }
+  parts.push(IMPLEMENT_GUARDRAILS);
   return parts.join("\n\n");
 }
 
@@ -673,9 +741,10 @@ function agentArgs(
   role: "plan" | "implement" | "review",
   stage: string,
   attempt: number,
-  prompt: string
+  prompt: string,
+  files?: string[]
 ): RunAgentArgs {
-  return {
+  const args: RunAgentArgs = {
     slug: ctx.slug,
     prompt,
     budget: ctx.deps.tokenBudget,
@@ -686,6 +755,12 @@ function agentArgs(
     timeoutMs: ctx.deps.timeoutMs,
     model: ctx.deps.model,
   };
+  // Evidence screenshots are an implementer-only input; plan/review keep
+  // their existing argument shape.
+  if (role === "implement" && files && files.length > 0) {
+    args.files = [...files];
+  }
+  return args;
 }
 
 function loadStoredContract(iterationId: number): TaskContract {
@@ -709,6 +784,250 @@ function loadCorrectionContext(iterationId: number, attempt: number): Correction
   const blocking = defects.filter((d) => d.severity === "critical" || d.severity === "high");
   if (blocking.length > 0) ctxOut.defects = blocking;
   return ctxOut;
+}
+
+function isValidSha(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const s = value.trim();
+  if (!/^[0-9a-f]{40}$/i.test(s) && !/^[0-9a-f]{64}$/i.test(s)) return false;
+  try {
+    assertValidSha(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Latest passed implement commit from an earlier attempt of this iteration. */
+function latestPassedImplementSha(iterationId: number, beforeAttempt: number): string | null {
+  runMigrations();
+  const rows = getDb()
+    .prepare(
+      `SELECT artifact_json FROM iteration_stages
+       WHERE iteration_id = ? AND stage = 'implement' AND status = 'passed' AND attempt < ?
+       ORDER BY attempt DESC, id DESC`
+    )
+    .all(iterationId, beforeAttempt) as { artifact_json: string | null }[];
+  for (const row of rows) {
+    const artifact = parseArtifactJson(row.artifact_json);
+    if (artifact && isValidSha(artifact.commitSha)) return artifact.commitSha.trim();
+  }
+  return null;
+}
+
+/**
+ * The base commit for one attempt: the last successful attempt's commit
+ * when correcting (never discard a prior successful attempt), else the
+ * org's last approved/active version, else its pinned source baseline.
+ */
+function iterationBaseSha(slug: string): string | null {
+  runMigrations();
+  const db = getDb();
+  const active = db
+    .prepare(
+      `SELECT v.commit_sha AS sha FROM preview_versions v
+       JOIN preview_environments e ON e.id = v.environment_id
+       JOIN organizations o ON o.id = e.organization_id
+       WHERE o.slug = ? AND v.is_active = 1
+       ORDER BY v.id DESC LIMIT 1`
+    )
+    .get(slug) as { sha: string | null } | undefined;
+  if (active && isValidSha(active.sha)) return active.sha.trim();
+  const org = db.prepare("SELECT baseline_sha AS sha FROM organizations WHERE slug = ?").get(slug) as
+    | { sha: string | null }
+    | undefined;
+  if (org && isValidSha(org.sha)) return org.sha.trim();
+  return null;
+}
+
+function attemptBaseSha(iterationId: number, slug: string, attempt: number): string | null {
+  const prior = latestPassedImplementSha(iterationId, attempt);
+  if (prior) return prior;
+  return iterationBaseSha(slug);
+}
+
+function orgWorktreeIfGit(slug: string): string | null {
+  const wt = worktreePathFor(slug);
+  return existsSync(join(wt, ".git")) ? wt : null;
+}
+
+function worktreeIsClean(slug: string): boolean | null {
+  const wt = orgWorktreeIfGit(slug);
+  if (!wt) return null;
+  try {
+    const porcelain = execFileSync("git", ["-C", wt, "status", "--porcelain"], {
+      encoding: "utf8",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+    return porcelain.length === 0;
+  } catch {
+    return null;
+  }
+}
+
+interface WorktreeResetInfo {
+  reset: boolean;
+  baseSha: string | null;
+  reason: string;
+  skipped?: string;
+  head?: string;
+  error?: string;
+}
+
+/**
+ * Reset the org worktree to the attempt's base commit and remove untracked
+ * files. Used only when retrying/correcting an implement attempt — never on
+ * a fresh attempt 0 run, so a user's pre-existing uncommitted baseline is
+ * not destroyed merely by starting a build. A successful prior attempt's
+ * commit is preserved because corrections use it as their base.
+ */
+function resetOrgWorktree(
+  ctx: ExecContext,
+  attempt: number,
+  reason: string
+): WorktreeResetInfo {
+  const baseSha = attemptBaseSha(ctx.iterationId, ctx.slug, attempt);
+  const wt = orgWorktreeIfGit(ctx.slug);
+  if (!wt) return { reset: false, baseSha, reason, skipped: "no worktree" };
+  if (!baseSha) {
+    console.warn(
+      `[pipeline] cannot reset worktree for ${ctx.slug} attempt ${attempt} (${reason}): no base commit recorded`
+    );
+    return { reset: false, baseSha: null, reason, skipped: "no base commit" };
+  }
+  try {
+    assertValidSha(baseSha);
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+    execFileSync("git", ["-C", wt, "reset", "--hard", baseSha], {
+      encoding: "utf8",
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    execFileSync("git", ["-C", wt, "clean", "-fd"], {
+      encoding: "utf8",
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const head = execFileSync("git", ["-C", wt, "rev-parse", "HEAD"], {
+      encoding: "utf8",
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+    console.info(
+      `[pipeline] reset worktree for ${ctx.slug} attempt ${attempt} (${reason}) to ${baseSha}`
+    );
+    return { reset: true, baseSha, reason, head };
+  } catch (err) {
+    const message = errMessage(err);
+    console.warn(
+      `[pipeline] worktree reset failed for ${ctx.slug} attempt ${attempt} (${reason}): ${message}`
+    );
+    return { reset: false, baseSha, reason, error: message };
+  }
+}
+
+function latestImplementStatus(iterationId: number, attempt: number): string | null {
+  runMigrations();
+  const row = getDb()
+    .prepare(
+      `SELECT status FROM iteration_stages
+       WHERE iteration_id = ? AND attempt = ? AND stage = 'implement'
+       ORDER BY id DESC LIMIT 1`
+    )
+    .get(iterationId, attempt) as { status: string } | undefined;
+  return row?.status ?? null;
+}
+
+function shouldResetImplementWorktree(
+  iterationId: number,
+  attempt: number,
+  resumeFrom: string | null
+): { resetWorktree: boolean; resetReason?: string } {
+  if (attempt > 0) {
+    return { resetWorktree: true, resetReason: `correction attempt ${attempt}` };
+  }
+  if (resumeFrom === "implement") {
+    const status = latestImplementStatus(iterationId, attempt);
+    if (status === "failed" || status === "running") {
+      return {
+        resetWorktree: true,
+        resetReason: `resume attempt ${attempt} after failed/timed-out implement`,
+      };
+    }
+  }
+  return { resetWorktree: false };
+}
+
+function priorAttemptVersionId(iterationId: number, attempt: number): number | null {
+  const stage = latestStageArtifact(iterationId, "stage", attempt);
+  if (typeof stage?.versionId === "number") return stage.versionId;
+  const capture = latestStageArtifact(iterationId, "capture", attempt);
+  if (typeof capture?.versionId === "number") return capture.versionId;
+  const review = latestStageArtifact(iterationId, "review", attempt);
+  if (typeof review?.discardedVersionId === "number") return review.discardedVersionId;
+  return null;
+}
+
+function priorAttemptCaptures(iterationId: number, attempt: number): ReviewCapture[] {
+  const versionId = priorAttemptVersionId(iterationId, attempt);
+  if (versionId === null) return [];
+  const candidate = capturesForVersion(versionId, { attempt, kind: "candidate" });
+  if (candidate.length > 0) return candidate;
+  return capturesForVersion(versionId, { attempt });
+}
+
+const MAX_EVIDENCE_FILES = 10;
+
+/**
+ * Select prior-attempt candidate screenshots for a correction turn.
+ * Prefer captures named by blocking defects' `screenshot` field; if none
+ * match, fall back to all existing candidate captures. Missing files are
+ * never attached, and the package is bounded to 10 files.
+ */
+function buildEvidenceAttachments(
+  iterationId: number,
+  attempt: number,
+  correction: CorrectionContext
+): EvidenceAttachment[] {
+  if (attempt <= 0) return [];
+  const rows = priorAttemptCaptures(iterationId, attempt - 1).filter(
+    (row) => typeof row.path === "string" && row.path.length > 0 && existsSync(row.path)
+  );
+  if (rows.length === 0) return [];
+  const defects = correction.defects ?? [];
+  const defectIdsFor = (row: ReviewCapture): string[] => {
+    const rowName = basename(row.path);
+    const ids: string[] = [];
+    for (const d of defects) {
+      const raw = (d.screenshot ?? "").trim();
+      if (!raw) continue;
+      const shotName = basename(raw);
+      if (shotName === rowName || raw === row.path || row.path.endsWith(raw)) {
+        if (!ids.includes(d.id)) ids.push(d.id);
+      }
+    }
+    return ids;
+  };
+  const matched = new Map<number, string[]>();
+  for (const row of rows) matched.set(row.id, defectIdsFor(row));
+  const referenced = rows.filter((row) => (matched.get(row.id)?.length ?? 0) > 0);
+  const pool = referenced.length > 0 ? referenced : rows;
+  const out: EvidenceAttachment[] = [];
+  const seen = new Set<string>();
+  for (const row of pool) {
+    if (seen.has(row.path)) continue;
+    seen.add(row.path);
+    out.push({
+      path: row.path,
+      filename: basename(row.path),
+      pageKey: row.page_key,
+      viewport: viewportDims(row),
+      defectIds: matched.get(row.id) ?? [],
+    });
+    if (out.length >= MAX_EVIDENCE_FILES) break;
+  }
+  return out;
 }
 
 function tokenForVersion(versionId: number): string | null {
@@ -775,12 +1094,40 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
 async function runImplementStage(
   ctx: ExecContext,
   attempt: number,
-  correction: CorrectionContext
+  correction: CorrectionContext,
+  opts: { resetWorktree?: boolean; resetReason?: string; cleanupOnFailure?: boolean } = {}
 ): Promise<StageOutcome> {
   const stageId = startStage(ctx.iterationId, attempt, "implement");
   for (const fid of ctx.feedbackIds) walkFeedback(fid, "implementing");
   const items = loadFeedbackItems(ctx.feedbackIds);
   if (!ctx.contract) throw new Error(`iteration ${ctx.iterationId} has no task contract for implement stage`);
+
+  const preRunClean = opts.resetWorktree ? null : worktreeIsClean(ctx.slug);
+  let resetInfo: WorktreeResetInfo | null = null;
+  if (opts.resetWorktree) {
+    resetInfo = resetOrgWorktree(ctx, attempt, opts.resetReason ?? `retry attempt ${attempt}`);
+    if (resetInfo.error) {
+      return { type: "infra", stageId, error: `worktree reset failed: ${resetInfo.error}` };
+    }
+  }
+
+  const failImplement = (message: string): StageOutcome => {
+    let note = "";
+    if (opts.cleanupOnFailure !== false) {
+      // Only clean up when safe: a retried/correction run (the worktree was
+      // already reset) or a fresh attempt 0 that started from a clean tree.
+      // A fresh attempt 0 with a user's uncommitted baseline is left alone.
+      const canClean = opts.resetWorktree === true || attempt > 0 || preRunClean === true;
+      if (canClean) {
+        const cleanup = resetOrgWorktree(ctx, attempt, `cleanup after failed implement attempt ${attempt}`);
+        if (cleanup.reset) note = `; worktree reset to ${cleanup.baseSha}`;
+        else if (cleanup.error) note = `; worktree cleanup failed: ${cleanup.error}`;
+      }
+    }
+    return { type: "infra", stageId, error: `${message}${note}` };
+  };
+
+  const evidence = attempt > 0 ? buildEvidenceAttachments(ctx.iterationId, attempt, correction) : [];
   const prompt = buildImplementPrompt({
     slug: ctx.slug,
     kind: ctx.kind,
@@ -789,18 +1136,34 @@ async function runImplementStage(
     contract: ctx.contract,
     attempt,
     correction,
+    evidence,
   });
   let result: AgentResult;
   try {
-    result = await ctx.deps.runAgent(agentArgs(ctx, "implement", "implement", attempt, prompt));
+    result = await ctx.deps.runAgent(
+      agentArgs(
+        ctx,
+        "implement",
+        "implement",
+        attempt,
+        prompt,
+        evidence.map((e) => e.path)
+      )
+    );
   } catch (err) {
-    return { type: "infra", stageId, error: `agent failed: ${errMessage(err)}` };
+    return failImplement(`agent failed: ${errMessage(err)}`);
   }
   if (!result.commitSha || result.commitSha.trim().length === 0) {
-    return { type: "infra", stageId, error: "agent returned no commit sha" };
+    return failImplement("agent returned no commit sha");
   }
   ctx.commitSha = result.commitSha;
-  passStage(stageId, { commitSha: result.commitSha, sessionId: result.sessionId });
+  const artifact: Record<string, unknown> = {
+    commitSha: result.commitSha,
+    sessionId: result.sessionId,
+  };
+  if (resetInfo) artifact.worktreeReset = resetInfo;
+  if (evidence.length > 0) artifact.evidenceFiles = evidence.map((e) => e.path);
+  passStage(stageId, artifact);
   return { type: "passed" };
 }
 
@@ -1381,7 +1744,8 @@ async function executePipeline(
 
     // ---- implement ----
     if (shouldRun("implement")) {
-      const out = await runImplementStage(ctx, attempt, correction);
+      const resetPlan = shouldResetImplementWorktree(ctx.iterationId, attempt, resumeFrom);
+      const out = await runImplementStage(ctx, attempt, correction, resetPlan);
       if (out.type === "infra") {
         pauseAt(ctx, out.stageId, out.error);
         return;
@@ -1391,8 +1755,12 @@ async function executePipeline(
       ctx.commitSha = typeof artifact?.commitSha === "string" ? artifact.commitSha : null;
       if (!ctx.commitSha) {
         // Artifact missing despite a passed implement row: re-run implement
-        // rather than guessing a commit.
-        const out = await runImplementStage(ctx, attempt, correction);
+        // rather than guessing a commit. Never reset here — a successful
+        // commit may already be on HEAD and must not be discarded.
+        const out = await runImplementStage(ctx, attempt, correction, {
+          resetWorktree: false,
+          cleanupOnFailure: false,
+        });
         if (out.type === "infra") {
           pauseAt(ctx, out.stageId, out.error);
           return;

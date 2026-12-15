@@ -1005,6 +1005,52 @@ describe("final review: candidate health on resume and promote", () => {
     expect(h.calls.health.length).toBeGreaterThan(0);
   });
 
+  test("generate resume at capture re-runs prepareCandidate (seed ensure) before capturing", async () => {
+    const slug = "gen-resume-capture-seed";
+    const h = harness();
+    const { feedbackIds } = await seedOrg(slug, []);
+    expect(feedbackIds).toHaveLength(0);
+    const iterationId = createIteration(slug, feedbackIds);
+    getDb().prepare("UPDATE customization_iterations SET planner_spec_json = ? WHERE id = ?").run(JSON.stringify(h.contract), iterationId);
+    passStage(startStage(iterationId, 0, "plan"), h.contract);
+    passStage(startStage(iterationId, 0, "implement"), { commitSha: SHA_SEED_COMMIT, sessionId: "ses_seed" });
+    passStage(startStage(iterationId, 0, "gates"), {
+      commitSha: SHA_SEED_COMMIT,
+      ok: true,
+      failures: [],
+      changedPaths: ["frontend/app/pricing/page.tsx"],
+      validation: { ok: true, checks: [{ name: "go test", ok: true, output: "pass" }], buildLog: "pass" },
+      scope: { ok: true, violations: [] },
+    });
+    const versionId = recordVersion({ slug, commitSha: SHA_SEED_COMMIT, result: okValidation() });
+    const staged = await h.deps.stageCandidate!(versionId);
+    getDb().prepare("UPDATE customization_iterations SET version_id = ? WHERE id = ?").run(versionId, iterationId);
+    passStage(startStage(iterationId, 0, "stage"), {
+      versionId,
+      commitSha: SHA_SEED_COMMIT,
+      reviewToken: staged.reviewToken,
+      apiPort: staged.apiPort,
+      webPort: staged.webPort,
+    });
+    failStage(startStage(iterationId, 0, "capture"), "capture login failed (seeded crash)");
+    transitionIteration(iterationId, "paused", { error: "capture login failed (seeded crash)" });
+
+    const order: string[] = [];
+    h.deps.prepareCandidate = async (vid: number) => {
+      order.push(`prepare:${vid}`);
+    };
+    const baseCapture = h.deps.captureReviewSet!;
+    h.deps.captureReviewSet = async (copts) => {
+      order.push(`capture:${copts.versionId}`);
+      return baseCapture(copts);
+    };
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(order).toEqual([`prepare:${versionId}`, `capture:${versionId}`]);
+  });
+
   test("candidate killed after capture pauses on failed restage and never flips the active preview", async () => {
     const slug = "promote-dead-candidate";
     const { versionId: activeBefore, feedbackIds } = await seedOrg(slug);

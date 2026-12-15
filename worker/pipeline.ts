@@ -39,6 +39,8 @@ import {
   type ReviewCapture,
 } from "../lib/review-captures";
 import { runAgent as realRunAgent, type AgentResult, type RunAgentArgs } from "./agent";
+import { seedPreviewDb } from "../lib/seed";
+import type { BusinessProfile } from "../lib/seed-templates/types";
 import { isIterationCancelled } from "./cancel";
 import { buildProjectContext } from "./project-context";
 import {
@@ -1408,6 +1410,19 @@ async function runCaptureStage(ctx: ExecContext, attempt: number): Promise<Stage
   if (!token) {
     return { type: "infra", stageId, error: `capture: missing candidate token for version ${ctx.versionId}` };
   }
+  // Generate-kind candidates need a seeded preview DB before the seeded
+  // login can succeed. The stage stage runs prepareCandidate on the fresh
+  // path, but a resume at capture (stage already passed in a previous
+  // process, or deps assembled without the generate seed wiring) would
+  // otherwise capture against an unseeded DB and fail login. Seeding is
+  // idempotent and never wipes, so ensuring it here is safe on every path.
+  if (ctx.kind === "generate") {
+    try {
+      await ctx.deps.prepareCandidate?.(ctx.versionId);
+    } catch (err) {
+      return { type: "infra", stageId, error: `capture: prepare candidate failed: ${errMessage(err)}` };
+    }
+  }
   let paths: string[];
   try {
     paths = await ctx.deps.captureReviewSet({
@@ -2029,13 +2044,24 @@ function baseContext(args: {
   profile?: unknown;
   deps?: PipelineDeps;
 }): ExecContext {
+  const deps = resolveDeps(args.deps);
+  // Real (non-test) generate runs must seed the preview DB before capture.
+  // generateInitialVersion wires this explicitly; resume/retry paths that
+  // reach baseContext without deps get the same default here. When deps
+  // were supplied by a caller/test they are respected as-is.
+  if (!args.deps && args.kind === "generate" && args.profile && !deps.prepareCandidate) {
+    const profile = args.profile as BusinessProfile;
+    deps.prepareCandidate = async () => {
+      await seedPreviewDb(args.slug, profile);
+    };
+  }
   return {
     iterationId: args.iterationId,
     slug: args.slug,
     kind: args.kind,
     feedbackIds: args.feedbackIds,
     profile: args.profile,
-    deps: resolveDeps(args.deps),
+    deps,
     contract: null,
     commitSha: null,
     validation: null,

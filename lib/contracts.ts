@@ -100,7 +100,10 @@ export function validateTaskContract(input: unknown): TaskContract {
  * matches by directory prefix, an exact string matches itself, and a
  * bare pattern that is a directory prefix (`frontend/src`) also matches
  * everything under it. Prefixes match on segment boundaries only
- * (`frontend/src` does not match `frontend/srcother/x.ts`).
+ * (`frontend/src` does not match `frontend/srcother/x.ts`). A single
+ * `*` is a within-segment glob (`frontend/lib/brand*` matches
+ * `frontend/lib/brand.test.ts` but not `frontend/lib/brand/x.ts`);
+ * planners emit stem globs like this, so the gate must understand them.
  */
 export function matchesPathPattern(path: string, pattern: string): boolean {
   const p = normalizePath(path);
@@ -109,6 +112,18 @@ export function matchesPathPattern(path: string, pattern: string): boolean {
   if (pat.endsWith("/**")) {
     const prefix = pat.slice(0, -3);
     return prefix === "" || p === prefix || p.startsWith(`${prefix}/`);
+  }
+  if (pat.includes("*")) {
+    const source = pat
+      .split("**")
+      .map((part) =>
+        part
+          .split("*")
+          .map((seg) => seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+          .join("[^/]*")
+      )
+      .join(".*");
+    return new RegExp(`^${source}$`).test(p);
   }
   return p === pat || p.startsWith(`${pat}/`);
 }

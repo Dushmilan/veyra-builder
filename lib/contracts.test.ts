@@ -84,6 +84,19 @@ describe("matchesPathPattern", () => {
     expect(matchesPathPattern("frontend/x.ts", "frontend")).toBe(true);
   });
 
+  test("single * glob matches within a path segment only", () => {
+    // Regression (live northwind3 run): the planner emitted stem globs
+    // like `frontend/lib/brand*`; the scope gate treated `*` literally
+    // and rejected the very files the contract asked for.
+    expect(matchesPathPattern("frontend/lib/brand.ts", "frontend/lib/brand*")).toBe(true);
+    expect(matchesPathPattern("frontend/lib/brand.test.ts", "frontend/lib/brand*")).toBe(true);
+    expect(matchesPathPattern("frontend/lib/brand-ui.test.ts", "frontend/lib/brand*")).toBe(true);
+    expect(matchesPathPattern("frontend/components/marketing/landing.tsx", "frontend/components/marketing/landing*")).toBe(true);
+    expect(matchesPathPattern("frontend/lib/other.ts", "frontend/lib/brand*")).toBe(false);
+    expect(matchesPathPattern("frontend/lib/brand/x.ts", "frontend/lib/brand*")).toBe(false);
+    expect(matchesPathPattern("frontend/lib/brandx/y.ts", "frontend/lib/brand*")).toBe(false);
+  });
+
   test("leading ./ is normalised on both sides", () => {
     expect(matchesPathPattern("./frontend/src/x.ts", "frontend/src/**")).toBe(true);
     expect(matchesPathPattern("frontend/src/x.ts", "./frontend/src/**")).toBe(true);

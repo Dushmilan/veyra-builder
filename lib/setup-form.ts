@@ -1,7 +1,7 @@
-import {
-  type AppBlueprint,
-  type SetupData,
-  type SetupTableQuestion,
+import type {
+  AppBlueprint,
+  SetupData,
+  SetupTableQuestion,
 } from "./customization-brief";
 import { parseCsv, toCsv } from "./csv";
 
@@ -50,7 +50,9 @@ export function validateSetupData(blueprint: AppBlueprint, setupData: SetupData)
           });
         }
       } else if (question.required && isEmptySetupValue(answer)) {
-        errors.push(`${question.label} is required`);
+        if (isEmptySetupValue(question.default)) {
+          errors.push(`${question.label} is required`);
+        }
       }
     }
   }

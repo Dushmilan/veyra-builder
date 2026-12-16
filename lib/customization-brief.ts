@@ -623,8 +623,9 @@ export function buildSeedRows(blueprint: AppBlueprint, setupData: SetupData): Se
           });
         });
       } else if (question.bind) {
-        if (isEmptyValue(answer)) continue;
-        const value = coerceScalar(question.type, answer);
+        const rawAnswer = isEmptyValue(answer) ? question.default : answer;
+        if (isEmptyValue(rawAnswer)) continue;
+        const value = coerceScalar(question.type, rawAnswer);
         if (isEmptyValue(value)) continue;
         add({
           entity: question.bind.entity,

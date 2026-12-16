@@ -28,8 +28,8 @@ import { dataDir, ensureWorktree } from "../lib/git";
 import { resetSandboxProbeCache } from "../lib/sandbox";
 
 // Same shared sandbox as lib/tokens.test.ts.
-process.env.BUILDER_DB_PATH ??= join(tmpdir(), `veyra-builder-task4-${process.pid}.db`);
-process.env.BUILDER_DATA_DIR ??= join(tmpdir(), `veyra-builder-task4-${process.pid}`);
+process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-task4-${process.pid}.db`);
+process.env.BUILDER_DATA_DIR = join(tmpdir(), `veyra-builder-task4-${process.pid}`);
 
 beforeAll(() => {
   closeDb();

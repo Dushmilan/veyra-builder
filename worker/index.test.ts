@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeAll, beforeEach } from "vitest";
+import { describe, expect, test, beforeAll, afterAll, beforeEach } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
@@ -6,12 +6,32 @@ import { closeDb, getDb, runMigrations, enqueueJob } from "../lib/db";
 import { claimNextJob, runWorkerEntrypoint } from "./index";
 import { reconcileOnStartup } from "./recovery";
 
-// Isolated sqlite DB so this suite never touches the developer checkout's data/ dir.
+// Isolate both sqlite and data-root side effects so this suite (or its
+// boot-reconciliation calls) never touches the developer checkout's data/.
 process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-worker-index-${process.pid}.db`);
+process.env.BUILDER_DATA_DIR = join(tmpdir(), `veyra-builder-worker-index-${process.pid}`);
+
+const TEST_RELEASES_ROOT = join(process.env.BUILDER_DATA_DIR, "releases");
+
+describe("test environment isolation", () => {
+  test("points BUILDER_DATA_DIR at a temp dir, never the repo data/ dir", () => {
+    const dataDir = process.env.BUILDER_DATA_DIR;
+    expect(dataDir).toBeTruthy();
+    expect(dataDir!.startsWith(tmpdir())).toBe(true);
+    expect(dataDir).not.toBe(join(process.cwd(), "data"));
+  });
+});
 
 beforeAll(() => {
   closeDb();
   rmSync(process.env.BUILDER_DB_PATH as string, { force: true });
+  rmSync(process.env.BUILDER_DATA_DIR as string, { recursive: true, force: true });
+});
+
+afterAll(() => {
+  closeDb();
+  rmSync(process.env.BUILDER_DB_PATH as string, { force: true });
+  rmSync(process.env.BUILDER_DATA_DIR as string, { recursive: true, force: true });
 });
 
 beforeEach(() => {
@@ -29,7 +49,7 @@ describe("worker entrypoint boot reconciliation", () => {
     await runWorkerEntrypoint({
       reconcile: async () => {
         events.push("reconcile");
-        return reconcileOnStartup({ isAlive: async () => true });
+        return reconcileOnStartup({ isAlive: async () => true, releasesRoot: TEST_RELEASES_ROOT });
       },
       claim: () => {
         events.push("claim");

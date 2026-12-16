@@ -14,8 +14,8 @@ import { closeDb, getDb, runMigrations } from "./db";
 
 // Shared task-4 sandbox (same value in worker/agent.test.ts so the two
 // files never race on process.env when vitest runs them in one process).
-process.env.BUILDER_DB_PATH ??= join(tmpdir(), `veyra-builder-task4-${process.pid}.db`);
-process.env.BUILDER_DATA_DIR ??= join(tmpdir(), `veyra-builder-task4-${process.pid}`);
+process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-task4-${process.pid}.db`);
+process.env.BUILDER_DATA_DIR = join(tmpdir(), `veyra-builder-task4-${process.pid}`);
 
 beforeAll(() => {
   closeDb();

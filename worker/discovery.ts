@@ -3,6 +3,8 @@ import { hostAuthPath } from "../lib/sandbox";
 import { assertValidBlueprint, type AppBlueprint } from "../lib/customization-brief";
 import { runAgent } from "./agent";
 
+export type { AppBlueprint, BriefRevision, SeedRow } from "../lib/customization-brief";
+
 /**
  * Discovery agent: turns an arbitrary free-text business description into a
  * canonical App Spec v1 blueprint plus a generated customer setup form.
@@ -32,12 +34,15 @@ export interface DiscoveryRunnerOutput {
   text?: string;
 }
 
+export type DiscoveryRunnerResult =
+  | string
+  | DiscoveryRunnerOutput
+  | AppBlueprint
+  | Record<string, unknown>;
+
 export type DiscoveryRunner = (
   prompt: string
-) =>
-  | Promise<string | DiscoveryRunnerOutput>
-  | string
-  | DiscoveryRunnerOutput;
+) => Promise<DiscoveryRunnerResult> | DiscoveryRunnerResult;
 
 const DISCOVERY_BUDGET = 200_000;
 const DISCOVERY_TIMEOUT_MS = 2 * 60_000;
@@ -153,6 +158,10 @@ function runnerText(output: unknown): string {
 
 function isLlmConfigured(): boolean {
   if (process.env.BUILDER_DISCOVERY_OFFLINE === "1") return false;
+  if (process.env.BUILDER_DISCOVERY_LLM === "1") return true;
+  // Under vitest, default to the offline fallback unless explicitly enabled
+  // so unit suites can never launch a real sandboxed LLM turn.
+  if (process.env.VITEST) return false;
   const path = hostAuthPath();
   if (!existsSync(path)) return false;
   try {

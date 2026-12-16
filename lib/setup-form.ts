@@ -87,7 +87,9 @@ export type ImportCsvResult =
  */
 export function importTableCsv(question: SetupTableQuestion, csvText: string): ImportCsvResult {
   const parsed = parseCsv(csvText);
-  if (parsed.length === 0) return { ok: false, error: "CSV is empty." };
+  if (parsed.length === 0 || parsed.every((row) => row.every((cell) => cell.trim() === ""))) {
+    return { ok: false, error: "CSV is empty." };
+  }
   const norm = (s: string) => s.trim().toLowerCase();
   const lookup = new Map<string, string>();
   for (const col of question.columns) {

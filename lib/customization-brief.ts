@@ -195,13 +195,13 @@ export function assertValidBlueprint(value: unknown): AppBlueprint {
     if (!isRecord(specRaw.app)) {
       errors.push("blueprint.spec.app must be an object");
     } else {
-      for (const field of ["name", "tagline", "timezone", "currency"] as const) {
-        if (typeof specRaw.app[field] !== "string") {
+      if (typeof specRaw.app.name !== "string" || specRaw.app.name.trim() === "") {
+        errors.push("blueprint.spec.app.name must be a non-empty string");
+      }
+      for (const field of ["tagline", "timezone", "currency"] as const) {
+        if (specRaw.app[field] !== undefined && typeof specRaw.app[field] !== "string") {
           errors.push(`blueprint.spec.app.${field} must be a string`);
         }
-      }
-      if (typeof specRaw.app.name === "string" && specRaw.app.name.trim() === "") {
-        errors.push("blueprint.spec.app.name must be non-empty");
       }
     }
     if (!Array.isArray(specRaw.entities)) {
@@ -350,9 +350,9 @@ export function assertValidBlueprint(value: unknown): AppBlueprint {
       specVersion: SPEC_VERSION,
       app: {
         name: (spec.app as Record<string, unknown>).name as string,
-        tagline: (spec.app as Record<string, unknown>).tagline as string,
-        timezone: (spec.app as Record<string, unknown>).timezone as string,
-        currency: (spec.app as Record<string, unknown>).currency as string,
+        tagline: ((spec.app as Record<string, unknown>).tagline as string | undefined) ?? "",
+        timezone: ((spec.app as Record<string, unknown>).timezone as string | undefined) ?? "UTC",
+        currency: ((spec.app as Record<string, unknown>).currency as string | undefined) ?? "USD",
       },
       entities: spec.entities as AppSpecEntityLike[],
       rules: Array.isArray(spec.rules) ? (spec.rules as Array<Record<string, unknown>>) : [],
@@ -498,7 +498,7 @@ export function saveBriefRevision(input: SaveBriefRevisionInput): BriefRevision 
         ? assertSeedRows(input.seedRows)
         : input.setupData !== undefined
           ? buildSeedRows(blueprint, setupData)
-          : (prev?.seedRows ?? buildSeedRows(blueprint, setupData));
+          : (prev?.seedRows ?? []);
 
     const nextRevision = (prev?.revision ?? 0) + 1;
     const inserted = db
@@ -612,7 +612,9 @@ export function buildSeedRows(blueprint: AppBlueprint, setupData: SetupData): Se
           if (!isRecord(rawRow)) return;
           const mapped: Record<string, unknown> = {};
           for (const column of question.columns) {
-            const value = coerceColumnValue(column.type, rawRow[column.key]);
+            const rawValue =
+              rawRow[column.key] !== undefined ? rawRow[column.key] : rawRow[column.field];
+            const value = coerceColumnValue(column.type, rawValue);
             if (!isEmptyValue(value)) mapped[column.field] = value;
           }
           if (Object.keys(mapped).length === 0) return;

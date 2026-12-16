@@ -1,4 +1,5 @@
 import { isProtectedPath } from "./diffguard";
+import { validateAppSpec, type AppSpec } from "./app-spec";
 
 /**
  * Planner task contracts and the diff scope gate (spec §5: scope is a
@@ -22,6 +23,14 @@ export interface TaskContract {
   exclusions: string[];
   acceptanceCriteria: string[];
   testRequirements: string[];
+  /**
+   * Validated App Spec v1 document carried by the contract (generate
+   * contracts carry the brief's blueprint spec; iteration contracts may
+   * carry a non-destructive spec update). Optional so legacy stored
+   * contracts remain valid; when present it is validated with
+   * `validateAppSpec` and preserved by `clampTaskContract`.
+   */
+  appSpec?: AppSpec;
 }
 
 /**
@@ -82,6 +91,18 @@ export function validateTaskContract(input: unknown): TaskContract {
   const exclusions = stringArrayField("exclusions", body.exclusions);
   const acceptanceCriteria = stringArrayField("acceptanceCriteria", body.acceptanceCriteria);
   const testRequirements = stringArrayField("testRequirements", body.testRequirements);
+  let appSpec: AppSpec | undefined;
+  if (body.appSpec !== undefined) {
+    const validated = validateAppSpec(body.appSpec);
+    if (!validated.ok) {
+      const details = validated.errors
+        .slice(0, 10)
+        .map((e) => `${e.path || "$"}: ${e.message}`)
+        .join("; ");
+      throw new Error(`contract.appSpec: ${details}`);
+    }
+    appSpec = validated.spec;
+  }
   return {
     objective,
     requirements,
@@ -92,6 +113,7 @@ export function validateTaskContract(input: unknown): TaskContract {
     exclusions,
     acceptanceCriteria,
     testRequirements,
+    ...(appSpec !== undefined ? { appSpec } : {}),
   };
 }
 
@@ -133,14 +155,25 @@ function isUnderFrontend(entry: string): boolean {
   return p === "frontend" || p.startsWith("frontend/");
 }
 
+/** App Spec v1 lives under `app-spec/` (canonical `app-spec/app.json`). */
+function isUnderAppSpec(entry: string): boolean {
+  const p = normalizePattern(entry);
+  return p === "app-spec" || p.startsWith("app-spec/");
+}
+
+/** Writable scope roots: frontend implementation plus the app-spec folder. */
+function isAllowedScopeRoot(entry: string): boolean {
+  return isUnderFrontend(entry) || isUnderAppSpec(entry);
+}
+
 function matchesAny(entry: string, patterns: readonly string[]): boolean {
   return patterns.some((pattern) => matchesPathPattern(entry, pattern));
 }
 
 /**
  * Narrow a validated contract to the enforceable scope: drop every
- * allowedPaths entry that is not under `frontend/`, that is itself a
- * protected path (diffguard's `isProtectedPath` or the protected list),
+ * allowedPaths entry that is not under `frontend/` or `app-spec/`, that
+ * is itself a protected path (diffguard's `isProtectedPath` or the protected list),
  * or that an exclusion covers — exclusions win, and are kept. Matching
  * is directional (the allowed entry tested against each
  * protected/exclusion pattern), so a broad allow like `frontend/**`
@@ -151,7 +184,7 @@ function matchesAny(entry: string, patterns: readonly string[]): boolean {
 export function clampTaskContract(c: TaskContract): TaskContract {
   const protectedPatterns: string[] = [...c.protectedPaths, ...CANONICAL_PROTECTED_PATHS];
   const allowedPaths = c.allowedPaths.filter((entry) => {
-    if (!isUnderFrontend(entry)) return false;
+    if (!isAllowedScopeRoot(entry)) return false;
     if (isProtectedPath(entry)) return false;
     if (matchesAny(entry, protectedPatterns)) return false;
     if (matchesAny(entry, c.exclusions)) return false;
@@ -167,6 +200,7 @@ export function clampTaskContract(c: TaskContract): TaskContract {
     exclusions: [...c.exclusions],
     acceptanceCriteria: [...c.acceptanceCriteria],
     testRequirements: [...c.testRequirements],
+    ...(c.appSpec !== undefined ? { appSpec: c.appSpec } : {}),
   };
 }
 
@@ -188,7 +222,7 @@ export function checkContractScope(
       violations.push({ path, reason: "protected path" });
     } else if (matchesAny(path, c.exclusions)) {
       violations.push({ path, reason: "excluded" });
-    } else if (!matchesAny(path, c.allowedPaths)) {
+    } else if (!isAllowedScopeRoot(path) || !matchesAny(path, c.allowedPaths)) {
       violations.push({ path, reason: "outside allowed_paths" });
     }
   }

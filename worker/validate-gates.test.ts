@@ -244,6 +244,7 @@ describe("gates run inside validateCommit", () => {
       "diff-guard",
       "secret-scan",
       "migration-safety",
+      "app-spec",
       "gofumpt",
       "golangci-lint",
       "go test",

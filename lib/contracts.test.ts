@@ -62,6 +62,24 @@ describe("validateTaskContract", () => {
       expect(() => validateTaskContract(bad)).toThrow(/contract\.objective/);
     }
   });
+
+  test("accepts optional appSpec, validates it, and omits it when absent", () => {
+    const sample = {
+      version: 1,
+      entities: [{ key: "deals", fields: [{ key: "name", type: "text" }] }],
+      navigation: [{ label: "Deals", entity: "deals" }],
+    };
+    const out = validateTaskContract({ ...base(), appSpec: sample });
+    expect(out.appSpec).toEqual(sample);
+    expect(validateTaskContract(base())).not.toHaveProperty("appSpec");
+    expect(validateTaskContract(base())).toEqual(base());
+  });
+
+  test("invalid appSpec reports structured contract.appSpec error", () => {
+    for (const bad of [null, "not a spec", []]) {
+      expect(() => validateTaskContract({ ...base(), appSpec: bad })).toThrow(/contract\.appSpec:/);
+    }
+  });
 });
 
 describe("matchesPathPattern", () => {
@@ -176,6 +194,28 @@ describe("clampTaskContract", () => {
     expect(clampTaskContract(once).protectedPaths).toEqual(once.protectedPaths);
   });
 
+  test("allows app-spec paths alongside frontend and preserves appSpec", () => {
+    const appSpec = { version: 1, entities: [{ key: "clients" }] };
+    const c = clampTaskContract(
+      base({
+        allowedPaths: ["frontend/**", "app-spec/app.json", "app-spec/**", "backend/**"],
+        appSpec,
+      })
+    );
+    expect(c.allowedPaths).toEqual(["frontend/**", "app-spec/app.json", "app-spec/**"]);
+    expect(c.appSpec).toEqual(appSpec);
+  });
+
+  test("exclusions win over app-spec allows and are preserved", () => {
+    const c = clampTaskContract(
+      base({ allowedPaths: ["app-spec/app.json", "app-spec/**"], exclusions: ["app-spec/secret/**"] })
+    );
+    expect(c.allowedPaths).toEqual(["app-spec/app.json", "app-spec/**"]);
+    expect(c.exclusions).toEqual(["app-spec/secret/**"]);
+    const r = checkContractScope(["app-spec/secret/x.json"], c);
+    expect(r.violations).toEqual([{ path: "app-spec/secret/x.json", reason: "excluded" }]);
+  });
+
   test("does not mutate the input contract", () => {
     const input = base({
       allowedPaths: ["frontend/src/**", "backend/**"],
@@ -240,5 +280,41 @@ describe("checkContractScope", () => {
       { path: "backend/x.go", reason: "outside allowed_paths" },
       { path: "frontend/src/auth/y.ts", reason: "excluded" },
     ]);
+  });
+
+  test("accepts app-spec paths when allowed alongside frontend", () => {
+    const c = base({ allowedPaths: ["frontend/**", "app-spec/app.json", "app-spec/**"] });
+    const r = checkContractScope(
+      ["frontend/app/page.tsx", "app-spec/app.json", "app-spec/seed/clients.json"],
+      c
+    );
+    expect(r).toEqual({ ok: true, violations: [] });
+  });
+
+  test("rejects app-spec paths outside allowedPaths and backend/.git even if listed", () => {
+    const onlyFrontend = checkContractScope(
+      ["app-spec/app.json"],
+      base({ allowedPaths: ["frontend/**"] })
+    );
+    expect(onlyFrontend.violations).toEqual([
+      { path: "app-spec/app.json", reason: "outside allowed_paths" },
+    ]);
+    const overbroad = checkContractScope(
+      ["backend/x.go", ".git/config", "app-spec/app.json"],
+      base({ allowedPaths: ["**"] })
+    );
+    expect(overbroad.ok).toBe(false);
+    expect(overbroad.violations).toEqual([
+      { path: "backend/x.go", reason: "outside allowed_paths" },
+      { path: ".git/config", reason: "outside allowed_paths" },
+    ]);
+  });
+
+  test("app-spec protected by contract still wins with protected-path reason", () => {
+    const r = checkContractScope(
+      ["app-spec/app.json"],
+      base({ allowedPaths: ["app-spec/**"], protectedPaths: ["app-spec/app.json"] })
+    );
+    expect(r.violations[0]?.reason).toBe("protected path");
   });
 });

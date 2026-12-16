@@ -68,6 +68,7 @@ describe("validation gates", () => {
       "diff-guard",
       "secret-scan",
       "migration-safety",
+      "app-spec",
       "gofumpt",
       "golangci-lint",
       "go test",
@@ -257,6 +258,7 @@ describe("validation gates", () => {
       "diff-guard",
       "secret-scan",
       "migration-safety",
+      "app-spec",
       "gofumpt",
       "golangci-lint",
       "go test",
@@ -340,6 +342,7 @@ describe("validation gates", () => {
       "diff-guard",
       "secret-scan",
       "migration-safety",
+      "app-spec",
       "gofumpt",
       "golangci-lint",
       "go test",
@@ -424,5 +427,108 @@ describe("validation gates", () => {
     expect(res.checks.find((c) => c.name === "tsc --noEmit")).toMatchObject({ ok: true, status: "passed" });
     expect(res.checks.find((c) => c.name === "tsc --noEmit")?.output).toContain("tsc ok");
     expect(res.checks.find((c) => c.name === "go test")).toMatchObject({ skipped: true });
+  });
+});
+
+describe("App Spec v1 validation gate", () => {
+  const validSpec = {
+    version: 1,
+    entities: [{ key: "clients", fields: [{ key: "name", type: "text" }] }],
+    navigation: [{ label: "Clients", entity: "clients" }],
+  };
+
+  test("valid committed app-spec/app.json passes and is recorded", () => {
+    const { dir, sha } = makeFixtureRepo([
+      {
+        "app-spec/app.json": JSON.stringify(validSpec),
+        "frontend/app/page.tsx": "export default function Page() { return null; }\n",
+      },
+    ]);
+    const called: string[] = [];
+    const res = validateCommit(sha, {
+      repoDir: dir,
+      recordRun: false,
+      runCheck: (cmd) => {
+        called.push(cmd[0] ?? "");
+        return { ok: true, output: "ok" };
+      },
+    });
+    expect(res.ok).toBe(true);
+    const spec = res.checks.find((c) => c.name === "app-spec");
+    expect(spec).toMatchObject({ name: "app-spec", ok: true, status: "passed" });
+    expect(spec?.skipped).toBeFalsy();
+    expect(spec?.output).toMatch(/valid App Spec v1/);
+    expect(typeof spec?.durationMs).toBe("number");
+    // app-spec-only + frontend change stays non-Go: backend checks skipped.
+    expect(res.checks.find((c) => c.name === "go test")).toMatchObject({
+      ok: true,
+      skipped: true,
+      status: "skipped",
+    });
+    expect(called).not.toContain("go");
+    expect(called).toEqual(expect.arrayContaining(["tsc", "vitest", "next"]));
+  });
+
+  test("absent app-spec/app.json passes explicitly without failing the gate", () => {
+    const { dir, sha } = makeFixtureRepo();
+    const res = validateCommit(sha, { repoDir: dir, recordRun: false, runCheck: greenCheck });
+    expect(res.ok).toBe(true);
+    expect(res.checks.find((c) => c.name === "app-spec")).toMatchObject({
+      name: "app-spec",
+      ok: true,
+      status: "passed",
+    });
+    expect(res.checks.find((c) => c.name === "app-spec")?.output).toMatch(/no app-spec\/app\.json/i);
+  });
+
+  test("invalid JSON in app-spec/app.json fails fast before the toolchain", () => {
+    const { dir, sha } = makeFixtureRepo([{ "app-spec/app.json": "{not valid json" }]);
+    let calls = 0;
+    const res = validateCommit(sha, {
+      repoDir: dir,
+      recordRun: false,
+      runCheck: () => {
+        calls += 1;
+        return { ok: true, output: "ok" };
+      },
+    });
+    expect(res.ok).toBe(false);
+    expect(calls).toBe(0);
+    expect(res.checks.map((c) => c.name)).toEqual([
+      "diff-guard",
+      "secret-scan",
+      "migration-safety",
+      "app-spec",
+    ]);
+    const gate = res.checks[3]!;
+    expect(gate).toMatchObject({ name: "app-spec", ok: false, status: "failed" });
+    expect(gate.output).toMatch(/invalid app-spec\/app\.json.*JSON/i);
+    expect(res.buildLog).toContain("[FAIL]");
+  });
+
+  test("structurally invalid app-spec/app.json fails the gate for frontend-only diffs too", () => {
+    const { dir, sha } = makeFixtureRepo([
+      {
+        "app-spec/app.json": "null",
+        "frontend/app/page.tsx": "export default function Page() { return null; }\n",
+      },
+    ]);
+    let calls = 0;
+    const res = validateCommit(sha, {
+      repoDir: dir,
+      recordRun: false,
+      runCheck: () => {
+        calls += 1;
+        return { ok: true, output: "ok" };
+      },
+    });
+    expect(res.ok).toBe(false);
+    expect(calls).toBe(0);
+    expect(res.checks.find((c) => c.name === "app-spec")).toMatchObject({
+      name: "app-spec",
+      ok: false,
+      status: "failed",
+    });
+    expect(res.checks.find((c) => c.name === "app-spec")?.output).toMatch(/invalid app-spec\/app\.json/);
   });
 });

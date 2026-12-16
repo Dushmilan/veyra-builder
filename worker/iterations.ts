@@ -1,6 +1,12 @@
 import { existsSync } from "node:fs";
 import { getDb, runMigrations } from "../lib/db";
 import { assertValidSlug } from "../lib/git";
+import { getOrganization } from "../lib/orgs";
+import { seedPreviewDb } from "../lib/seed";
+import {
+  getLatestBriefRevision as defaultGetLatestBriefRevision,
+  type BriefRevision,
+} from "../lib/customization-brief";
 import { transitionIteration } from "../lib/pipeline-state";
 import { estimateTokens, reserveTokens } from "../lib/tokens";
 import {
@@ -70,6 +76,10 @@ export interface IterationDeps {
   tokenBudget?: number;
   /** Model override forwarded to pipeline agent turns. */
   model?: string;
+  /** Latest customization brief resolver (default: real getLatestBriefRevision). */
+  getLatestBriefRevision?: (organizationId: number) => BriefRevision | null;
+  /** Candidate app-spec/seed apply seam (default: pipeline's real HTTP apply). */
+  applyAppSpec?: PipelineDeps["applyAppSpec"];
   /**
    * Shared-pipeline stage seams (Task 10). Agent/publish fakes belong
    * here, scripted per role with the real stage/promote/discard split —
@@ -242,6 +252,8 @@ function buildPipelineDeps(deps: IterationDeps): PipelineDeps {
   out.validateCommit ??= deps.validateCommit;
   out.diffStat ??= deps.diffStat;
   out.model ??= deps.model;
+  out.latestBrief ??= deps.getLatestBriefRevision ?? deps.pipeline?.latestBrief ?? defaultGetLatestBriefRevision;
+  if (deps.applyAppSpec) out.applyAppSpec ??= deps.applyAppSpec;
   return out;
 }
 
@@ -255,12 +267,30 @@ async function runIterationAsync(iterationId: number, slug: string, deps: Iterat
       const current = getFeedback(item.id);
       if (current?.status === "analyzing") transitionFeedback(item.id, "accepted");
     }
+    const pipelineDeps = buildPipelineDeps(deps);
+    // Production iterations (no injected pipeline) still ensure the
+    // preview DB exists before capture; injected fakes stay respected.
+    if (!deps.pipeline && !pipelineDeps.prepareCandidate) {
+      const profile = getOrganization(slug)?.project?.profile;
+      if (profile) {
+        pipelineDeps.prepareCandidate = async () => {
+          await seedPreviewDb(slug, profile);
+        };
+      }
+    }
+    const iterationOrg = getDb()
+      .prepare("SELECT organization_id AS id FROM customization_iterations WHERE id = ?")
+      .get(iterationId) as { id: number } | undefined;
+    const resolveBrief =
+      deps.getLatestBriefRevision ?? deps.pipeline?.latestBrief ?? defaultGetLatestBriefRevision;
+    const brief = iterationOrg ? resolveBrief(iterationOrg.id) : null;
     await runPipeline({
       iterationId,
       slug,
       kind: "iteration",
       feedbackIds: items.map((i) => i.id),
-      deps: buildPipelineDeps(deps),
+      brief,
+      deps: pipelineDeps,
     });
   } catch (err) {
     try {

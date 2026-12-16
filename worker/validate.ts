@@ -11,6 +11,7 @@ import {
   assertValidSha,
 } from "../lib/diffguard";
 import { dataDir, ensureMirror } from "../lib/git";
+import { validateAppSpec } from "../lib/app-spec";
 
 /**
  * Task 5 validation gates: every agent commit passes these in a
@@ -350,6 +351,45 @@ export function checkMigrations(files: NewMigrationFile[]): CheckResult {
 }
 
 /**
+ * Gate 4 (pure): committed `app-spec/app.json` must be valid App Spec v1
+ * JSON. Absent files are represented by the caller as an explicit skipped
+ * check (no spec yet / legacy commit); malformed JSON or schema errors
+ * fail closed with the validator's first error paths.
+ */
+export function checkAppSpec(rawJson: string): CheckResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (err) {
+    return {
+      name: "app-spec",
+      ok: false,
+      output: `invalid app-spec/app.json: not valid JSON: ${(err as Error).message}`,
+      status: "failed",
+    };
+  }
+  const validated = validateAppSpec(parsed);
+  if (validated.ok) {
+    return {
+      name: "app-spec",
+      ok: true,
+      output: "app-spec/app.json is valid App Spec v1",
+      status: "passed",
+    };
+  }
+  const errors = validated.errors
+    .slice(0, 20)
+    .map((e) => `- ${e.path || "$"}: ${e.message}`)
+    .join("\n");
+  return {
+    name: "app-spec",
+    ok: false,
+    output: `invalid app-spec/app.json:\n${errors}`,
+    status: "failed",
+  };
+}
+
+/**
  * Machine-readable destructive-override flag from a recorded validation
  * result (the shape recordVersion persists: `{ ok, checks }`). Returns the
  * override reason when the migration-safety gate passed via explicit
@@ -537,6 +577,25 @@ export function readNewMigrationFiles(
   return files;
 }
 
+/**
+ * Read one file exactly as committed at `sha` from the validation
+ * checkout. Returns null when the file does not exist in that commit.
+ */
+export function readFileAtCommit(sha: string, path: string, repoDir: string): string | null {
+  assertValidSha(sha);
+  try {
+    return execFileSync("git", ["show", `${sha}:${path}`], {
+      cwd: repoDir,
+      encoding: "utf8",
+      env: builderEnv(),
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    return null;
+  }
+}
+
 function normalizeRepoPath(raw: string): string {
   return raw.trim().replace(/^\.\//, "").replace(/^\/+/, "");
 }
@@ -545,6 +604,7 @@ function normalizeRepoPath(raw: string): string {
 function isBackendGoRelevantPath(raw: string): boolean {
   const p = normalizeRepoPath(raw);
   if (p.length === 0) return false;
+  if (p === "app-spec" || p.startsWith("app-spec/")) return false;
   if (p.endsWith(".go")) return true;
   if (p === "backend" || p.startsWith("backend/")) return true;
   if (p === "cmd" || p.startsWith("cmd/")) return true;
@@ -873,9 +933,10 @@ function persistValidationRun(commitSha: string, result: ValidationResult): void
 /**
  * Validate one agent commit: protected paths first (fail fast — a rejected
  * diff never burns toolchain minutes), then secret-scan over added lines,
- * then migration-safety over new migration files, then the affected
- * build/test toolchain in the clean checkout. Persists a validation_runs
- * row unless `recordRun: false`.
+ * then migration-safety over new migration files, then App Spec v1 shape
+ * when `app-spec/app.json` exists, then the affected build/test toolchain
+ * in the clean checkout. Persists a validation_runs row unless
+ * `recordRun: false`.
  *
  * Backend Go checks are skipped with an explicit recorded `skipped`
  * result only when the commit diff (or `baseRef...sha` range) provably
@@ -995,7 +1056,28 @@ export function validateCommit(
   );
   if (migrationGate) return migrationGate;
 
-  // Gate 4: affected toolchain checks in the clean checkout.
+  // Gate 4: committed App Spec v1 (app-spec/app.json). Absent is an
+  // explicit skipped check; present-but-invalid fails closed before the
+  // toolchain burns time. Runs for every diff, frontend-only included.
+  const specStarted = performance.now();
+  const specRaw = readFileAtCommit(sha, "app-spec/app.json", cwd);
+  const appSpecResult: CheckResult =
+    specRaw === null
+      ? {
+          name: "app-spec",
+          ok: true,
+          output: "no app-spec/app.json in this commit (nothing to validate)",
+          durationMs: elapsedMs(specStarted),
+          status: "passed",
+        }
+      : {
+          ...checkAppSpec(specRaw),
+          durationMs: elapsedMs(specStarted),
+        };
+  const appSpecGate = failFastGate(sha, checks, cmds, appSpecResult, recordRun);
+  if (appSpecGate) return appSpecGate;
+
+  // Gate 5: affected toolchain checks in the clean checkout.
   let changedPaths: string[] | null;
   try {
     changedPaths = readChangedPaths(sha, cwd, opts.baseRef);

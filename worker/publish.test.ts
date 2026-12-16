@@ -694,6 +694,9 @@ describe("preview env hygiene", () => {
       expect(env.BUILDER_PGUSER).toBeUndefined();
       expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
       expect(env.MINIO_SECRET_KEY).toBeUndefined();
+      // Candidate runtime shares the internal apply token with lib/app-apply.
+      expect(typeof env.VEYRA_INTERNAL_TOKEN).toBe("string");
+      expect((env.VEYRA_INTERNAL_TOKEN as string).length).toBeGreaterThan(0);
       // The toolchain env passed to `go build` / `next build` is clean too.
       const v1 = seedVersion("acme", SHA_A);
       const seen: NodeJS.ProcessEnv[] = [];

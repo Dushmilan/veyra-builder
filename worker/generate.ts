@@ -1,6 +1,7 @@
 import { getDb, runMigrations, enqueueJob } from "../lib/db";
 import { getOrganization } from "../lib/orgs";
 import { runPipeline, type PipelineDeps } from "./pipeline";
+import { getLatestBriefRevision as defaultGetLatestBriefRevision, type BriefRevision } from "../lib/customization-brief";
 import { appUrlFor, provisionOrg as defaultProvisionOrg } from "../lib/provision";
 import { assertAgentCredential as defaultAssertAgentCredential } from "./agent";
 import {
@@ -64,6 +65,10 @@ export interface GenerateDeps {
   estimateTokens?: (prompt: string) => number;
   /** Preview URL (default: real appUrlFor — pure, no I/O). */
   appUrlFor?: (slug: string) => string;
+  /** Latest customization brief for the org (default: real getLatestBriefRevision). */
+  getLatestBriefRevision?: (organizationId: number) => BriefRevision | null;
+  /** Candidate spec/seed apply seam (default: pipeline's real HTTP apply). */
+  applyAppSpec?: PipelineDeps["applyAppSpec"];
   /** Credential preflight (default: real assertAgentCredential — fails the job before any spend). */
   assertAgentCredential?: () => string;
   /** Shared-pipeline stage seams (Task 10); explicit fields win. */
@@ -168,6 +173,8 @@ function buildPipelineDeps(
   out.validateCommit ??= deps.validateCommit ?? ((sha: string) => defaultValidateCommit(sha, { recordRun: false }));
   out.recordVersion ??= deps.recordVersion;
   out.timeoutMs ??= deps.timeoutMs ?? 30 * 60_000;
+  out.latestBrief ??= deps.getLatestBriefRevision ?? deps.pipeline?.latestBrief ?? defaultGetLatestBriefRevision;
+  out.applyAppSpec ??= deps.applyAppSpec;
   out.prepareCandidate ??= async () => {
     const seed = deps.seedPreviewDb ?? defaultSeedPreviewDb;
     await seed(slug, profile);
@@ -236,12 +243,16 @@ export async function generateInitialVersion(
     reserve(sessionId, estimate(prompt));
 
     const iterationId = createGenerateIteration(org.id);
+    const resolveBrief =
+      deps.getLatestBriefRevision ?? deps.pipeline?.latestBrief ?? defaultGetLatestBriefRevision;
+    const brief = resolveBrief(org.id);
     await runPipeline({
       iterationId,
       slug,
       kind: "generate",
       feedbackIds: [],
       profile,
+      brief,
       deps: buildPipelineDeps(deps, slug, profile, org.session.token_budget),
     });
 

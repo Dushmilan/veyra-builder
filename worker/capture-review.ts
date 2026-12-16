@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
 import { dataDir } from "../lib/git";
 import type { TaskContract } from "../lib/contracts";
+import { validateAppSpec, type AppSpec } from "../lib/app-spec";
 import { recordCapture } from "../lib/review-captures";
 import { SEED_DEV_PASSWORD, SEED_USER_EMAIL } from "../lib/dev-seed-credential";
 import { getOrganization } from "../lib/orgs";
@@ -139,6 +140,161 @@ export function resolveReviewTargets(contract: TaskContract | null, slug: string
   const pages = (contract?.affectedPages ?? []).filter((p) => typeof p === "string" && p.trim().length > 0);
   if (pages.length === 0) return defaultReviewTargets(slug);
   return targetsForKeys(slug, pages);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function asString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function pushUnique(out: string[], seen: Set<string>, value: unknown): void {
+  const raw = asString(value);
+  if (!raw) return;
+  const key = raw.toLowerCase();
+  if (seen.has(key)) return;
+  seen.add(key);
+  out.push(raw);
+}
+
+function collectNavEntries(value: unknown, out: string[], seen: Set<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectNavEntries(item, out, seen);
+    return;
+  }
+  if (typeof value === "string") {
+    pushUnique(out, seen, value);
+    return;
+  }
+  if (!isRecord(value)) return;
+  const entity = value.entityKey ?? value.entity_key ?? value.entity ?? value.entityId ?? value.entity_id;
+  if (entity !== undefined) {
+    if (isRecord(entity)) {
+      collectEntityRef(entity, out, seen);
+    } else {
+      pushUnique(out, seen, entity);
+    }
+  } else if (value.type === "entity" || value.kind === "entity" || value.route === "list") {
+    pushUnique(out, seen, value.key ?? value.slug ?? value.id ?? value.name);
+  }
+  if (Array.isArray(value.items)) collectNavEntries(value.items, out, seen);
+  if (Array.isArray(value.children)) collectNavEntries(value.children, out, seen);
+}
+
+function collectEntityRef(item: unknown, out: string[], seen: Set<string>): void {
+  if (typeof item === "string") {
+    pushUnique(out, seen, item);
+    return;
+  }
+  if (!isRecord(item)) return;
+  const key = item.key ?? item.entityKey ?? item.entity_key ?? item.slug ?? item.id;
+  if (key !== undefined) {
+    pushUnique(out, seen, key);
+    return;
+  }
+  pushUnique(out, seen, item.name);
+}
+
+function collectEntityKeys(value: unknown, out: string[], seen: Set<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectEntityRef(item, out, seen);
+    return;
+  }
+  if (isRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      // A record keyed by entity key: value is the entity definition.
+      if (isRecord(item)) pushUnique(out, seen, key);
+    }
+  }
+}
+
+function navContainerCandidates(spec: Record<string, unknown>): unknown[] {
+  const app = isRecord(spec.app) ? spec.app : null;
+  const ui = isRecord(spec.ui) ? spec.ui : null;
+  const layout = isRecord(spec.layout) ? spec.layout : null;
+  const navigation = spec.navigation ?? spec.nav ?? app?.navigation ?? app?.nav ?? ui?.navigation ?? ui?.nav ?? layout?.navigation ?? layout?.nav;
+  const dashboard = isRecord(spec.dashboard) ? spec.dashboard : null;
+  const appDashboard = app && isRecord(app.dashboard) ? app.dashboard : null;
+  if (isRecord(navigation)) {
+    return [navigation.items ?? navigation.entries ?? navigation.links ?? navigation];
+  }
+  if (navigation !== undefined) return [navigation];
+  return [dashboard?.entities ?? dashboard?.items ?? appDashboard?.entities ?? appDashboard?.items];
+}
+
+function entityContainerCandidates(spec: Record<string, unknown>): unknown[] {
+  const app = isRecord(spec.app) ? spec.app : null;
+  const dataModel = spec.dataModel ?? spec.data_model ?? app?.dataModel ?? app?.data_model;
+  const schema = spec.schema ?? app?.schema;
+  const list: unknown[] = [];
+  if (spec.entities !== undefined) list.push(spec.entities);
+  if (isRecord(dataModel) && dataModel.entities !== undefined) list.push(dataModel.entities);
+  if (isRecord(schema) && schema.entities !== undefined) list.push(schema.entities);
+  return list;
+}
+
+function entityKeysFromSpec(spec: unknown): string[] {
+  if (!isRecord(spec)) return [];
+  const navKeys: string[] = [];
+  const navSeen = new Set<string>();
+  for (const candidate of navContainerCandidates(spec)) {
+    collectNavEntries(candidate, navKeys, navSeen);
+  }
+  if (navKeys.length > 0) return navKeys;
+  const entityKeys: string[] = [];
+  const entitySeen = new Set<string>();
+  for (const candidate of entityContainerCandidates(spec)) {
+    collectEntityKeys(candidate, entityKeys, entitySeen);
+  }
+  return entityKeys;
+}
+
+function readWorktreeSpec(worktree: string): AppSpec | null {
+  try {
+    const raw = readFileSync(join(worktree, "app-spec", "app.json"), "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    const validated = validateAppSpec(parsed);
+    return validated.ok ? validated.spec : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Derive review targets from an App Spec v1 document: the app
+ * dashboard/landing (`/orgs/<orgId>/app`) plus one list page per
+ * navigation entity (`/orgs/<orgId>/app/<entityKey>`) using the seeded
+ * preview org UUID. Viewports are handled by captureReviewSet (every
+ * target at desktop + mobile). Returns [] for an absent/invalid spec so
+ * callers fall back to the contract/default target resolution.
+ */
+export function resolveAppSpecReviewTargets(
+  worktree: string | null | undefined,
+  slug: string,
+  spec: AppSpec | unknown
+): ReviewTarget[] {
+  let effective: unknown = spec;
+  if (effective === null || effective === undefined) {
+    if (!worktree || !existsSync(worktree)) return [];
+    effective = readWorktreeSpec(worktree);
+    if (!effective) return [];
+  }
+  if (!isRecord(effective)) return [];
+  const orgId = seededOrgId(slug);
+  const targets: ReviewTarget[] = [{ key: "dashboard", path: `/orgs/${orgId}/app` }];
+  const keys = entityKeysFromSpec(effective);
+  for (const entityKey of keys) {
+    const safeKey = entityKey.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "entity";
+    targets.push({
+      key: `entity-${safeKey}`,
+      path: `/orgs/${orgId}/app/${encodeURIComponent(entityKey)}`,
+    });
+  }
+  return targets;
 }
 
 /** Browser-facing preview base URL for one org (proxy port aware, same rule as scripts/proxy.ts). */

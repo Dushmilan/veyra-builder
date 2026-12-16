@@ -16,6 +16,7 @@ import {
   captureReviewSet,
   defaultReviewTargets,
   findInstalledChromium,
+  resolveAppSpecReviewTargets,
   resolveReviewTargets,
 } from "./capture-review";
 
@@ -709,5 +710,55 @@ describe("chromium resolution (real default factory)", () => {
     const dir = join(process.env.BUILDER_DATA_DIR as string, "pw-empty");
     mkdirSync(dir, { recursive: true });
     expect(findInstalledChromium(dir)).toBeNull();
+  });
+});
+
+
+describe("app-spec derived review targets", () => {
+  const sampleSpec = {
+    version: 1,
+    entities: [
+      { key: "clients", fields: [{ key: "name", type: "text" }] },
+      { key: "deals", fields: [{ key: "title", type: "text" }] },
+    ],
+    navigation: [
+      { label: "Clients", entity: "clients" },
+      { label: "Deals", entityKey: "deals" },
+    ],
+  };
+
+  test("dashboard + one list target per navigation entity using seeded org UUID", () => {
+    const orgId = seedUuid("acme", "org");
+    const targets = resolveAppSpecReviewTargets(null, "acme", sampleSpec);
+    expect(targets).toEqual([
+      { key: "dashboard", path: `/orgs/${orgId}/app` },
+      { key: "entity-clients", path: `/orgs/${orgId}/app/clients` },
+      { key: "entity-deals", path: `/orgs/${orgId}/app/deals` },
+    ]);
+  });
+
+  test("derives entity targets from entities when navigation is absent and dedupes", () => {
+    const orgId = seedUuid("spec-fallback-org", "org");
+    const targets = resolveAppSpecReviewTargets(null, "spec-fallback-org", {
+      version: 1,
+      entities: [{ key: "projects" }, { key: "projects" }, { key: "billing" }],
+    });
+    expect(targets.map((t) => t.key)).toEqual(["dashboard", "entity-projects", "entity-billing"]);
+    expect(targets[1]?.path).toBe(`/orgs/${orgId}/app/projects`);
+  });
+
+  test("reads app-spec/app.json from the worktree when spec is omitted; invalid/missing yields []", () => {
+    const wt = join(process.env.BUILDER_DATA_DIR as string, "spec-wt");
+    mkdirSync(join(wt, "app-spec"), { recursive: true });
+    writeFileSync(join(wt, "app-spec", "app.json"), JSON.stringify(sampleSpec));
+    const orgId = seedUuid("wt-spec-org", "org");
+    const targets = resolveAppSpecReviewTargets(wt, "wt-spec-org", null);
+    expect(targets[0]).toEqual({ key: "dashboard", path: `/orgs/${orgId}/app` });
+    expect(targets.map((t) => t.key)).toEqual(["dashboard", "entity-clients", "entity-deals"]);
+
+    writeFileSync(join(wt, "app-spec", "app.json"), "{broken");
+    expect(resolveAppSpecReviewTargets(wt, "wt-spec-org", null)).toEqual([]);
+    expect(resolveAppSpecReviewTargets(null, "wt-spec-org", null)).toEqual([]);
+    expect(resolveAppSpecReviewTargets(null, "wt-spec-org", "not-an-object")).toEqual([]);
   });
 });

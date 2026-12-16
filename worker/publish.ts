@@ -4,6 +4,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
+import { previewInternalToken } from "../lib/app-apply";
 import {
   ensureSharedDeps,
   cloneSharedTree,
@@ -324,6 +325,9 @@ export function previewEnvFor(slug: string, apiPort: number, webPort: number): N
     // browser's Origin names the web port while the API sees its own, so
     // the SameOrigin check must compare against X-Forwarded-Host.
     TRUST_PROXY_HEADERS: "1",
+    // Shared with the pipeline's candidate app-spec apply call
+    // (lib/app-apply.ts); never used by browsers.
+    VEYRA_INTERNAL_TOKEN: previewInternalToken(),
     API_URL: `http://127.0.0.1:${apiPort}`,
     NEXT_PUBLIC_VEYRA_PREVIEW: "1",
     PORT: String(apiPort),

@@ -113,6 +113,7 @@ export async function createOrgAction(formData: FormData): Promise<OrgActionResu
     const slug = formString(formData, "slug");
     const businessType = formString(formData, "businessType");
     const tagline = formString(formData, "tagline");
+    const businessDescription = formString(formData, "businessDescription");
     const budgetRaw = formString(formData, "tokenBudget");
     if (!name) return { error: "organization name is required" };
     if (!slug) return { error: "organization slug is required" };
@@ -130,6 +131,7 @@ export async function createOrgAction(formData: FormData): Promise<OrgActionResu
       slug,
       businessType: businessType as BusinessType,
       ...(tagline ? { tagline } : {}),
+      ...(businessDescription ? { businessDescription } : {}),
       tokenBudget,
     });
     return { ok: true, slug: org.slug };

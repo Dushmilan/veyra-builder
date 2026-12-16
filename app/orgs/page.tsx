@@ -71,6 +71,15 @@ export default async function OrgsPage() {
               <input style={input} name="tokenBudget" type="number" min={1} defaultValue={500000} required />
             </label>
           </div>
+          <label style={{ ...field, marginBottom: 12 }}>
+            Business description (optional — any domain)
+            <textarea
+              style={{ ...input, minHeight: 72 }}
+              name="businessDescription"
+              placeholder="Describe what the business does, who it serves, and what it tracks or sells."
+              data-testid="create-org-description"
+            />
+          </label>
           <button className="vb-btn" type="submit" data-testid="create-org-button">
             Create organization
           </button>
@@ -88,6 +97,7 @@ export default async function OrgsPage() {
                 <th>Name</th>
                 <th>Slug</th>
                 <th>Created</th>
+                <th>Setup</th>
               </tr>
             </thead>
             <tbody>
@@ -102,6 +112,11 @@ export default async function OrgsPage() {
                     <code>{org.slug}</code>
                   </td>
                   <td style={{ fontSize: 12, color: "#5b6577" }}>{org.created_at}</td>
+                  <td>
+                    <a href={`/orgs/${org.slug}/setup`} data-testid={`setup-link-${org.slug}`}>
+                      App setup
+                    </a>
+                  </td>
                 </tr>
               ))}
             </tbody>

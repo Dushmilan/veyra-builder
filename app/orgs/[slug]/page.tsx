@@ -117,6 +117,7 @@ export default async function OrgDashboardPage({
         <a href={`/feedback?slug=${slug}`}>Feedback inbox</a> ·{" "}
         <a href={`/versions?slug=${slug}`}>Versions</a> ·{" "}
         <a href={`/releases?slug=${slug}`}>Releases</a> ·{" "}
+        <a href={`/orgs/${slug}/setup`}>App setup</a> ·{" "}
         <a href={`/orgs/${slug}/request`}>Request a change</a> ·{" "}
         <a href={`/orgs/${slug}/specs`}>Progress</a>
       </p>

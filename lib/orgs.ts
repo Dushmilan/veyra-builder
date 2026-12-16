@@ -20,6 +20,8 @@ export interface CreateOrganizationInput {
   businessType: BusinessType;
   tagline?: string;
   tokenBudget: number;
+  /** Optional free-text description of the business (any domain). */
+  businessDescription?: string;
 }
 
 export interface CreatedOrganization {
@@ -43,6 +45,7 @@ export interface ProjectRow {
   name: string;
   profile: BusinessProfile;
   status: string;
+  businessDescription: string | null;
 }
 
 export interface SessionRow {
@@ -86,15 +89,15 @@ export function createOrganization(input: CreateOrganizationInput): CreatedOrgan
     ...(input.tagline !== undefined ? { tagline: input.tagline } : {}),
   };
   const tx = db.transaction(
-    (name: string, slug: string, profileJson: string, budget: number) => {
+    (name: string, slug: string, profileJson: string, budget: number, description: string | null) => {
       const org = db
         .prepare("INSERT INTO organizations (slug, name) VALUES (?, ?) RETURNING id")
         .get(slug, name) as { id: number };
       const project = db
         .prepare(
-          "INSERT INTO customization_projects (organization_id, name, business_profile_json) VALUES (?, ?, ?) RETURNING id"
+          "INSERT INTO customization_projects (organization_id, name, business_profile_json, business_description) VALUES (?, ?, ?, ?) RETURNING id"
         )
-        .get(org.id, name, profileJson) as { id: number };
+        .get(org.id, name, profileJson, description) as { id: number };
       const session = db
         .prepare(
           "INSERT INTO customization_sessions (project_id, status, token_budget) VALUES (?, 'open', ?) RETURNING id"
@@ -103,17 +106,28 @@ export function createOrganization(input: CreateOrganizationInput): CreatedOrgan
       return { orgId: org.id, projectId: project.id, sessionId: session.id };
     }
   );
-  const ids = tx(input.name, input.slug, JSON.stringify(profile), input.tokenBudget);
+  const description =
+    typeof input.businessDescription === "string" && input.businessDescription.trim().length > 0
+      ? input.businessDescription.trim()
+      : null;
+  const ids = tx(input.name, input.slug, JSON.stringify(profile), input.tokenBudget, description);
   return { id: ids.orgId, slug: input.slug, name: input.name, projectId: ids.projectId, sessionId: ids.sessionId };
 }
 
 function projectForOrg(db: ReturnType<typeof getDb>, orgId: number): ProjectRow | null {
   const row = db
     .prepare(
-      "SELECT id, organization_id, name, business_profile_json, status FROM customization_projects WHERE organization_id = ? ORDER BY id ASC LIMIT 1"
+      "SELECT id, organization_id, name, business_profile_json, status, business_description FROM customization_projects WHERE organization_id = ? ORDER BY id ASC LIMIT 1"
     )
     .get(orgId) as
-    | { id: number; organization_id: number; name: string; business_profile_json: string; status: string }
+    | {
+        id: number;
+        organization_id: number;
+        name: string;
+        business_profile_json: string;
+        status: string;
+        business_description: string | null;
+      }
     | undefined;
   if (!row) return null;
   return {
@@ -122,6 +136,7 @@ function projectForOrg(db: ReturnType<typeof getDb>, orgId: number): ProjectRow 
     name: row.name,
     profile: parseProfile(row.business_profile_json),
     status: row.status,
+    businessDescription: row.business_description ?? null,
   };
 }
 

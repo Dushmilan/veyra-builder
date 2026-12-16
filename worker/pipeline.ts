@@ -1692,6 +1692,12 @@ function computeSkippedKeys(
   const affected = [...new Set(contract.affectedPages.map((p) => p.trim()).filter((p) => p.length > 0))];
   const skipped: string[] = [];
   for (const page of affected) {
+    // App-spec capture targets entity pages as `entity-<safeKey>` while the
+    // contract's affectedPages often names the entity directly (e.g.
+    // "appointments"). Treat that page as covered when its entity target
+    // was captured instead of requiring a legacy canonical page key.
+    const entityKey = `entity-${page.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "")}`;
+    if (rowsExist && capturedKeys.includes(entityKey)) continue;
     const resolved = resolveReviewTargets({ ...contract, affectedPages: [page] }, slug);
     if (resolved.length === 0) {
       skipped.push(page);

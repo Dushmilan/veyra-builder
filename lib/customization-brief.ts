@@ -559,8 +559,11 @@ function coerceScalar(type: SetupScalarType, value: unknown): unknown {
  * Deterministically map setup-form answers to seed rows:
  * - table questions map each non-empty row via `column.key -> column.field`
  *   on the question's entity, keyed `<questionKey>-<rowIndex+1>`;
- * - scalar questions with `bind` seed one row on the bound entity keyed by
- *   the question key;
+ * - scalar questions with `bind` act as defaults for the bound field: when
+ *   the entity has table rows the value fills that field on rows that omit
+ *   it; with no table rows a standalone row keyed by the question is seeded
+ *   only when the bound field satisfies the entity's required fields (never
+ *   emit an invalid partial row for an entity with other required fields);
  * - unbound scalars are ignored (they are app config, not seed data).
  * Duplicate `(entity, key)` pairs are dropped (first wins).
  */
@@ -576,11 +579,29 @@ export function buildSeedRows(blueprint: AppBlueprint, setupData: SetupData): Se
   };
   const data = isRecord(setupData) ? setupData : {};
 
-  for (const section of blueprintShape.setupForm.sections) {
-    for (const question of section.questions) {
-      const answer = data[question.key];
-      if (question.type === "table") {
-        if (!Array.isArray(answer)) continue;
+  const requiredByEntity = new Map<string, Set<string>>();
+  for (const entity of blueprintShape.spec.entities) {
+    requiredByEntity.set(
+      entity.key,
+      new Set(entity.fields.filter((field) => field.required).map((field) => field.key))
+    );
+  }
+  const boundDefaults = new Map<string, Array<{ field: string; value: unknown }>>();
+  const boundValueByQuestion = new Map<string, unknown>();
+  const tableRowsByQuestion = new Map<
+    SetupTableQuestion,
+    Array<{ index: number; data: Record<string, unknown> }>
+  >();
+  const entitiesWithTableRows = new Set<string>();
+  const questions = blueprintShape.setupForm.sections.flatMap((section) => section.questions);
+
+  // Pre-pass: collect bound scalar defaults and map non-empty table rows so
+  // defaults can be merged into table rows regardless of section order.
+  for (const question of questions) {
+    const answer = data[question.key];
+    if (question.type === "table") {
+      const mappedRows: Array<{ index: number; data: Record<string, unknown> }> = [];
+      if (Array.isArray(answer)) {
         answer.forEach((rawRow, index) => {
           if (!isRecord(rawRow)) return;
           const mapped: Record<string, unknown> = {};
@@ -591,23 +612,55 @@ export function buildSeedRows(blueprint: AppBlueprint, setupData: SetupData): Se
             if (!isEmptyValue(value)) mapped[column.field] = value;
           }
           if (Object.keys(mapped).length === 0) return;
-          add({
-            entity: question.entity,
-            key: `${question.key}-${index + 1}`,
-            data: mapped,
-          });
-        });
-      } else if (question.bind) {
-        const rawAnswer = isEmptyValue(answer) ? question.default : answer;
-        if (isEmptyValue(rawAnswer)) continue;
-        const value = coerceScalar(question.type, rawAnswer);
-        if (isEmptyValue(value)) continue;
-        add({
-          entity: question.bind.entity,
-          key: question.key,
-          data: { [question.bind.field]: value },
+          mappedRows.push({ index, data: mapped });
         });
       }
+      tableRowsByQuestion.set(question, mappedRows);
+      if (mappedRows.length > 0) entitiesWithTableRows.add(question.entity);
+    } else if (question.bind) {
+      const rawAnswer = isEmptyValue(answer) ? question.default : answer;
+      if (isEmptyValue(rawAnswer)) continue;
+      const value = coerceScalar(question.type, rawAnswer);
+      if (isEmptyValue(value)) continue;
+      boundValueByQuestion.set(question.key, value);
+      const entityDefaults = boundDefaults.get(question.bind.entity) ?? [];
+      entityDefaults.push({ field: question.bind.field, value });
+      boundDefaults.set(question.bind.entity, entityDefaults);
+    }
+  }
+
+  for (const question of questions) {
+    if (question.type === "table") {
+      const mappedRows = tableRowsByQuestion.get(question) ?? [];
+      const defaults = boundDefaults.get(question.entity) ?? [];
+      for (const row of mappedRows) {
+        const rowData = { ...row.data };
+        for (const bound of defaults) {
+          if (!(bound.field in rowData)) rowData[bound.field] = bound.value;
+        }
+        add({
+          entity: question.entity,
+          key: `${question.key}-${row.index + 1}`,
+          data: rowData,
+        });
+      }
+    } else if (question.bind) {
+      if (!boundValueByQuestion.has(question.key)) continue;
+      // When table rows for the entity exist, this bound value was merged
+      // into them as a default; a standalone row would duplicate/conflict.
+      if (entitiesWithTableRows.has(question.bind.entity)) continue;
+      const required = requiredByEntity.get(question.bind.entity);
+      if (
+        required &&
+        [...required].some((fieldKey) => fieldKey !== question.bind!.field)
+      ) {
+        continue;
+      }
+      add({
+        entity: question.bind.entity,
+        key: question.key,
+        data: { [question.bind.field]: boundValueByQuestion.get(question.key) },
+      });
     }
   }
   return rows;

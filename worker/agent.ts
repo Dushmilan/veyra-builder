@@ -733,6 +733,8 @@ function spawnRun(
     readOnly?: boolean;
     /** Extra paths bound rw at the same path (review screenshot dir). */
     extraRwBinds?: string[];
+    /** Prompt delivered over stdin when too large for one argv entry (E2BIG). */
+    stdinPrompt?: string;
   }
 ): Spawned {
   // Detached = own process group: wall-clock timeout and budget ticker
@@ -756,6 +758,12 @@ function spawnRun(
     cwd: opts.cwd,
     detached: true,
   });
+  if (opts.stdinPrompt !== undefined) {
+    // `opencode run` reads stdin as the prompt when no positional message is
+    // passed. The child may exit before consuming it, so ignore EPIPE here.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(opts.stdinPrompt);
+  }
   let stdout = "";
   let stderr = "";
   const listeners: ((chunk: string) => void)[] = [];
@@ -898,7 +906,13 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
 
   const cli: string[] = ["run", "--auto", "--format", "json", "--standalone", "--model", model];
   for (const file of stageAgentAttachments(home, args.files ?? [])) cli.push("--file", file);
-  cli.push(args.prompt);
+  // Linux caps a single argv entry at 128 KiB (MAX_ARG_STRLEN). Iteration
+  // prompts embed the contract + brief (blueprint/setup/seed) and can exceed
+  // it, so oversized prompts go over stdin instead of argv.
+  const MAX_PROMPT_ARGV_BYTES = 64 * 1024;
+  const stdinPrompt =
+    Buffer.byteLength(args.prompt, "utf8") > MAX_PROMPT_ARGV_BYTES ? args.prompt : undefined;
+  if (stdinPrompt === undefined) cli.push(args.prompt);
 
   const stats: AgentStreamStats = {
     sessionId: null,
@@ -946,7 +960,14 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   };
 
   try {
-    const spawnedRun = spawnRun(cli, { env, cwd: worktree, home, readOnly, extraRwBinds });
+    const spawnedRun = spawnRun(cli, {
+      env,
+      cwd: worktree,
+      home,
+      readOnly,
+      extraRwBinds,
+      ...(stdinPrompt !== undefined ? { stdinPrompt } : {}),
+    });
     spawned = spawnedRun;
     // Track close completion for cleanup/guard races without creating an
     // unhandled rejection (the original promise is awaited below).

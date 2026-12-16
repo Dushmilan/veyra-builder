@@ -3,6 +3,7 @@ import type { AppBlueprint } from "../lib/customization-brief";
 import {
   buildDiscoveryPrompt,
   discoverAppBlueprint,
+  discoveryTimeoutMs,
   extractJsonObject,
   fallbackBlueprint,
   type DiscoverAppBlueprintInput,
@@ -86,6 +87,9 @@ describe("discovery prompt", () => {
     expect(prompt).toContain("```json");
     expect(prompt).toContain("setupForm");
     expect(prompt).toContain("specVersion");
+    expect(prompt).toContain('workflow, its fields MUST include a field with key "status"');
+    expect(prompt).toContain('"resourceFields"');
+    expect(prompt).toContain('"data":{field: literal | {"fromField": fieldKey}}');
   });
 });
 
@@ -101,6 +105,138 @@ describe("extractJsonObject", () => {
 });
 
 describe("discoverAppBlueprint", () => {
+  test("uses the planner role timeout instead of a hard 2-minute cutoff", () => {
+    expect(discoveryTimeoutMs({})).toBe(5 * 60_000);
+    expect(discoveryTimeoutMs({ BUILDER_PLAN_TIMEOUT_MS: "600000" })).toBe(600_000);
+    expect(discoveryTimeoutMs({ BUILDER_AGENT_TIMEOUT_MS: "420000" })).toBe(420_000);
+  });
+
+  test("canonicalizes LLM schema drift before strict validation", async () => {
+    const raw = {
+      spec: {
+        specVersion: 1,
+        app: { name: "Paw Clinic", tagline: "Care", timezone: "UTC", currency: "USD" },
+        entities: [
+          {
+            key: "pets",
+            name: "Pet",
+            pluralName: "Pets",
+            titleField: "name",
+            fields: [{ key: "name", label: "Name", type: "text" }],
+            views: [],
+          },
+          {
+            key: "appointments",
+            name: "Appointment",
+            pluralName: "Appointments",
+            titleField: "pet",
+            fields: [
+              { key: "pet", label: "Pet", type: "relation", relation: { entity: "pets" } },
+              { key: "starts_at", label: "Start", type: "datetime" },
+              { key: "ends_at", label: "End", type: "datetime" },
+              { key: "reason", label: "Reason", type: "text" },
+            ],
+            workflow: {
+              field: "status",
+              initial: "scheduled",
+              states: [
+                { key: "scheduled", label: "Scheduled", category: "not_started" },
+                { key: "done", label: "Done", category: "done" },
+              ],
+              transitions: [{ from: "scheduled", to: "done" }],
+            },
+            views: [
+              { key: "all", name: "All", type: "table", columns: ["pet", "status"] },
+            ],
+          },
+          {
+            key: "reminders",
+            name: "Reminder",
+            pluralName: "Reminders",
+            titleField: "title",
+            fields: [
+              { key: "title", label: "Title", type: "text" },
+              { key: "note", label: "Note", type: "text" },
+            ],
+            views: [],
+          },
+        ],
+        rules: [
+          {
+            key: "no_double_booking",
+            trigger: { entity: "appointments", event: "create" },
+            guards: [
+              {
+                type: "noTimeOverlap",
+                resourceField: "pet",
+                startField: "starts_at",
+                endField: "ends_at",
+              },
+            ],
+          },
+          {
+            key: "require_reason",
+            trigger: { entity: "appointments", event: "create" },
+            guards: [
+              {
+                type: "requiredWhen",
+                field: "reason",
+                when: { field: "pet", op: "is_not_empty" },
+                message: "Reason required",
+              },
+            ],
+          },
+          {
+            key: "create_reminder",
+            trigger: { entity: "appointments", event: "create" },
+            effects: [
+              {
+                type: "createRecord",
+                entity: "reminders",
+                values: { title: "$pet", note: { fromField: "reason" } },
+              },
+            ],
+          },
+        ],
+        dashboards: [],
+        navigation: [
+          { label: "Appointments", entity: "appointments" },
+          { label: "Pets", entity: "pets" },
+        ],
+      },
+      setupForm: {
+        sections: [
+          {
+            key: "basics",
+            title: "Basics",
+            questions: [{ key: "note", label: "Note", type: "text" }],
+          },
+        ],
+      },
+    };
+
+    const result = await discoverAppBlueprint(input, async () => JSON.stringify(raw));
+    const appointments = result.spec.entities.find((e) => e.key === "appointments");
+    const status = appointments?.fields.find((f) => f.key === "status");
+    expect(status).toMatchObject({ type: "select", options: ["scheduled", "done"] });
+    expect(appointments?.workflow?.field).toBe("status");
+    expect(result.spec.rules[0].guards?.[0]).toEqual({
+      type: "noTimeOverlap",
+      startField: "starts_at",
+      endField: "ends_at",
+      resourceFields: ["pet"],
+    });
+    expect(result.spec.rules[1].guards?.[0]).toMatchObject({
+      type: "requiredWhen",
+      fields: ["reason"],
+    });
+    expect(result.spec.rules[2].effects?.[0]).toEqual({
+      type: "createRecord",
+      entity: "reminders",
+      data: { title: { fromField: "pet" }, note: { fromField: "reason" } },
+    });
+  });
+
   test("sends the prompt to the injected runner and parses a fenced JSON blueprint", async () => {
     let capturedPrompt = "";
     const blueprint = customBlueprint();

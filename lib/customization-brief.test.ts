@@ -339,6 +339,29 @@ describe("buildSeedRows", () => {
     ]);
   });
 
+  test("merges bound scalar defaults into table rows and skips invalid partial rows", () => {
+    const blueprint = fixtureBlueprint();
+    blueprint.setupForm.sections[0].questions.push({
+      key: "default_quantity",
+      label: "Default quantity",
+      type: "number",
+      default: 5,
+      bind: { entity: "items", field: "quantity" },
+    });
+    const rows = buildSeedRows(blueprint, {
+      starting_items: [{ title: "Lens" }, { title: "Mirror", quantity: 7 }],
+    });
+    // The bound quantity default applies to rows that omit it and never
+    // emits an `items` partial row lacking the required title.
+    expect(rows.filter((r) => r.entity === "items")).toEqual([
+      { entity: "items", key: "starting_items-1", data: { title: "Lens", quantity: 5 } },
+      { entity: "items", key: "starting_items-2", data: { title: "Mirror", quantity: 7 } },
+    ]);
+    // Without any items table rows, the default-only row is omitted because
+    // the entity has another required field (`title`).
+    expect(buildSeedRows(blueprint, {}).filter((r) => r.entity === "items")).toEqual([]);
+  });
+
   test("dedupes deterministic keys", () => {
     const blueprint = fixtureBlueprint();
     blueprint.setupForm.sections[0].questions.push(

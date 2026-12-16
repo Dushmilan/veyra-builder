@@ -64,6 +64,146 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface SeedRelationField {
+  key: string;
+  targetEntity: string;
+}
+
+interface SeedEntityMeta {
+  titleField: string | null;
+  relations: SeedRelationField[];
+}
+
+function seedEntityMeta(spec: unknown): Map<string, SeedEntityMeta> {
+  const meta = new Map<string, SeedEntityMeta>();
+  if (!isRecord(spec) || !Array.isArray(spec.entities)) return meta;
+  for (const rawEntity of spec.entities) {
+    if (!isRecord(rawEntity) || typeof rawEntity.key !== "string") continue;
+    const relations: SeedRelationField[] = [];
+    if (Array.isArray(rawEntity.fields)) {
+      for (const rawField of rawEntity.fields) {
+        if (
+          isRecord(rawField) &&
+          rawField.type === "relation" &&
+          typeof rawField.key === "string" &&
+          isRecord(rawField.relation) &&
+          typeof rawField.relation.entity === "string"
+        ) {
+          relations.push({ key: rawField.key, targetEntity: rawField.relation.entity });
+        }
+      }
+    }
+    meta.set(rawEntity.key, {
+      titleField: typeof rawEntity.titleField === "string" ? rawEntity.titleField : null,
+      relations,
+    });
+  }
+  return meta;
+}
+
+function normalizeRefName(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+/**
+ * Setup form rows reference related records by their display title (e.g.
+ * `pet: "Bella"`, `doctor: "Dr. Maya Chen"`), while the runtime seed
+ * contract expects relation fields to hold the target records' UUIDs. Map
+ * those names onto the deterministic seed-row ids so forward references
+ * between seed rows resolve atomically; UUID values pass through, and
+ * unknown/ambiguous names fail closed before anything is posted.
+ */
+function resolveSeedRelations(
+  spec: unknown,
+  rows: AppSeedRow[],
+  seedNamespace: string,
+  organizationId: string
+): { entity: string; key: string; id: string; data: Record<string, unknown> }[] {
+  const meta = seedEntityMeta(spec);
+  const withIds = rows.map((row) => ({
+    entity: row.entity,
+    key: row.key,
+    id: appSeedId(seedNamespace, row.entity, row.key),
+    data: row.data,
+  }));
+  const byEntity = new Map<string, { entity: string; key: string; id: string; data: Record<string, unknown> }[]>();
+  for (const row of withIds) {
+    const list = byEntity.get(row.entity) ?? [];
+    list.push(row);
+    byEntity.set(row.entity, list);
+  }
+  const targetIndexes = new Map<string, Map<string, Set<string>>>();
+  const indexFor = (entity: string): Map<string, Set<string>> => {
+    let index = targetIndexes.get(entity);
+    if (index) return index;
+    index = new Map<string, Set<string>>();
+    const entityMeta = meta.get(entity);
+    const titleField = entityMeta?.titleField;
+    for (const row of byEntity.get(entity) ?? []) {
+      const refs: string[] = [row.key];
+      if (titleField) {
+        const title = row.data[titleField];
+        if (typeof title === "string" && title.trim().length > 0) refs.push(title);
+      }
+      for (const raw of refs) {
+        const name = normalizeRefName(raw);
+        if (name.length === 0) continue;
+        const ids = index.get(name) ?? new Set<string>();
+        ids.add(row.id);
+        index.set(name, ids);
+      }
+    }
+    targetIndexes.set(entity, index);
+    return index;
+  };
+
+  const resolveValue = (
+    row: (typeof withIds)[number],
+    fieldKey: string,
+    targetEntity: string,
+    value: unknown
+  ): unknown => {
+    const resolveOne = (item: unknown): unknown => {
+      if (typeof item !== "string") return item;
+      const trimmed = item.trim();
+      if (trimmed.length === 0) return item;
+      if (UUID_PATTERN.test(trimmed)) return trimmed;
+      const ids = indexFor(targetEntity).get(normalizeRefName(trimmed));
+      if (!ids || ids.size === 0) {
+        throw new Error(
+          `apply app spec failed for organization ${organizationId}: seed ${row.entity}/${row.key} field ${fieldKey} references unknown ${targetEntity} "${item}"`
+        );
+      }
+      if (ids.size > 1) {
+        throw new Error(
+          `apply app spec failed for organization ${organizationId}: seed ${row.entity}/${row.key} field ${fieldKey} has ambiguous ${targetEntity} "${item}"`
+        );
+      }
+      return [...ids][0];
+    };
+    if (Array.isArray(value)) return value.map(resolveOne);
+    return resolveOne(value);
+  };
+
+  return withIds.map((row) => {
+    const relations = meta.get(row.entity)?.relations ?? [];
+    if (relations.length === 0) return row;
+    let data = row.data;
+    for (const relation of relations) {
+      if (!(relation.key in data)) continue;
+      const current = data[relation.key];
+      if (current === null || current === undefined) continue;
+      if (Array.isArray(current) && current.length === 0) continue;
+      if (typeof current === "string" && current.trim().length === 0) continue;
+      if (data === row.data) data = { ...row.data };
+      data[relation.key] = resolveValue(row, relation.key, relation.targetEntity, current);
+    }
+    return { ...row, data };
+  });
+}
+
 function formatErrorEnvelope(body: unknown, fallback: string): string {
   if (isRecord(body)) {
     const err = body.error;
@@ -143,12 +283,18 @@ export async function applyAppSpecToCandidate(
     typeof input.slug === "string" && input.slug.trim().length > 0
       ? input.slug.trim()
       : input.organizationId.trim();
+  const resolvedSeed = resolveSeedRelations(
+    input.spec,
+    input.seedRows,
+    seedNamespace,
+    input.organizationId.trim()
+  );
   const payload = {
     organizationId: input.organizationId,
     spec: input.spec,
-    seed: input.seedRows.map((row) => ({
+    seed: resolvedSeed.map((row) => ({
       entity: row.entity,
-      id: appSeedId(seedNamespace, row.entity, row.key),
+      id: row.id,
       data: row.data,
     })),
     mode: input.mode,

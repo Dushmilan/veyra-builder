@@ -1994,7 +1994,9 @@ describe("App Spec v1 runtime integration", () => {
     const wt = worktreePathFor(slug);
     mkdirSync(join(wt, "app-spec"), { recursive: true });
     writeFileSync(join(wt, "app-spec", "app.json"), JSON.stringify(SAMPLE_SPEC));
-    const h = harness();
+    const h = harness({
+      contract: contractFixture({ affectedPages: ["dashboard", "clients"] }),
+    });
     const iterationId = createIteration(slug, feedbackIds);
     await runPipeline({
       iterationId,
@@ -2011,6 +2013,7 @@ describe("App Spec v1 runtime integration", () => {
     const artifact = stageArtifact(iterationId, "capture")!;
     expect(artifact.targetSource).toBe("app-spec");
     expect(artifact.targets).toEqual(["dashboard", "entity-clients", "entity-deals"]);
+    expect(artifact.skippedKeys).toEqual([]);
     expect(orgId).toBeTruthy();
   });
 });

@@ -302,6 +302,192 @@ describe("applyAppSpecToCandidate", () => {
     ).rejects.toThrow(/invalid mode/);
   });
 
+  test("resolves relation seed names to deterministic target ids (single, multiple, and UUID passthrough)", async () => {
+    const relationSpec = {
+      specVersion: 1,
+      app: { name: "Clinic", tagline: "Care", timezone: "UTC", currency: "USD" },
+      entities: [
+        {
+          key: "customers",
+          name: "Customer",
+          pluralName: "Customers",
+          titleField: "name",
+          fields: [{ key: "name", label: "Name", type: "text" }],
+          views: [],
+        },
+        {
+          key: "pets",
+          name: "Pet",
+          pluralName: "Pets",
+          titleField: "name",
+          fields: [
+            { key: "name", label: "Name", type: "text" },
+            {
+              key: "customer",
+              label: "Customer",
+              type: "relation",
+              relation: { entity: "customers" },
+            },
+            {
+              key: "pinned_vet",
+              label: "Pinned vet",
+              type: "relation",
+              relation: { entity: "staff" },
+            },
+          ],
+          views: [],
+        },
+        {
+          key: "staff",
+          name: "Staff",
+          pluralName: "Staff",
+          titleField: "name",
+          fields: [{ key: "name", label: "Name", type: "text" }],
+          views: [],
+        },
+        {
+          key: "appointments",
+          name: "Appointment",
+          pluralName: "Appointments",
+          titleField: "reason",
+          fields: [
+            { key: "reason", label: "Reason", type: "text" },
+            { key: "pet", label: "Pet", type: "relation", relation: { entity: "pets" } },
+            { key: "doctor", label: "Doctor", type: "relation", relation: { entity: "staff" } },
+            {
+              key: "care_team",
+              label: "Care team",
+              type: "relation",
+              relation: { entity: "staff", multiple: true },
+            },
+          ],
+          views: [],
+        },
+      ],
+      rules: [],
+      dashboards: [],
+      navigation: [{ label: "Appointments", entity: "appointments" }],
+    };
+    const existingUuid = "11111111-1111-4111-8111-111111111111";
+    const { baseUrl, requests } = await startApplyServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(okResult({ seedCreated: 5 })));
+    });
+    await applyAppSpecToCandidate({
+      apiBaseUrl: baseUrl,
+      internalToken: "tok",
+      organizationId: "org-1",
+      spec: relationSpec,
+      seedRows: [
+        { entity: "customers", key: "c1", data: { name: "Alice Rivera" } },
+        {
+          entity: "pets",
+          key: "p1",
+          data: { name: "Bella", customer: "Alice Rivera", pinned_vet: existingUuid },
+        },
+        { entity: "staff", key: "s1", data: { name: "Dr. Maya Chen" } },
+        { entity: "staff", key: "s2", data: { name: "Sam Lee" } },
+        {
+          entity: "appointments",
+          key: "a1",
+          data: {
+            reason: "Wellness Exam",
+            pet: "bella",
+            doctor: "Dr. Maya Chen",
+            care_team: ["Dr. Maya Chen", "Sam Lee"],
+          },
+        },
+      ],
+      mode: "apply",
+      slug: "pawclinic",
+    });
+    const body = requests[0]!.body as {
+      seed: { entity: string; key?: string; id: string; data: Record<string, unknown> }[];
+    };
+    const byEntity = (entity: string) => body.seed.filter((row) => row.entity === entity);
+    const customerId = appSeedId("pawclinic", "customers", "c1");
+    const petId = appSeedId("pawclinic", "pets", "p1");
+    const doctorId = appSeedId("pawclinic", "staff", "s1");
+    const techId = appSeedId("pawclinic", "staff", "s2");
+    expect(byEntity("pets")[0]!.data).toEqual({
+      name: "Bella",
+      customer: customerId,
+      pinned_vet: existingUuid,
+    });
+    expect(byEntity("appointments")[0]!.data).toEqual({
+      reason: "Wellness Exam",
+      pet: petId,
+      doctor: doctorId,
+      care_team: [doctorId, techId],
+    });
+    expect(byEntity("pets")[0]!.id).toBe(petId);
+  });
+
+  test("fails closed on unknown or ambiguous relation seed names before posting", async () => {
+    const relationSpec = {
+      specVersion: 1,
+      app: { name: "Clinic", tagline: "Care", timezone: "UTC", currency: "USD" },
+      entities: [
+        {
+          key: "staff",
+          name: "Staff",
+          pluralName: "Staff",
+          titleField: "name",
+          fields: [{ key: "name", label: "Name", type: "text" }],
+          views: [],
+        },
+        {
+          key: "appointments",
+          name: "Appointment",
+          pluralName: "Appointments",
+          titleField: "reason",
+          fields: [
+            { key: "reason", label: "Reason", type: "text" },
+            { key: "doctor", label: "Doctor", type: "relation", relation: { entity: "staff" } },
+          ],
+          views: [],
+        },
+      ],
+      rules: [],
+      dashboards: [],
+      navigation: [{ label: "Appointments", entity: "appointments" }],
+    };
+    const { baseUrl, requests } = await startApplyServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(okResult()));
+    });
+    await expect(
+      applyAppSpecToCandidate({
+        apiBaseUrl: baseUrl,
+        internalToken: "tok",
+        organizationId: "org-1",
+        spec: relationSpec,
+        seedRows: [
+          { entity: "staff", key: "s1", data: { name: "Dr. Maya Chen" } },
+          { entity: "appointments", key: "a1", data: { reason: "Exam", doctor: "Dr. Nobody" } },
+        ],
+        mode: "apply",
+        slug: "pawclinic",
+      })
+    ).rejects.toThrow(/references unknown staff "Dr\. Nobody"/);
+    await expect(
+      applyAppSpecToCandidate({
+        apiBaseUrl: baseUrl,
+        internalToken: "tok",
+        organizationId: "org-1",
+        spec: relationSpec,
+        seedRows: [
+          { entity: "staff", key: "s1", data: { name: "Dr. Maya Chen" } },
+          { entity: "staff", key: "s2", data: { name: "Dr. Maya Chen" } },
+          { entity: "appointments", key: "a1", data: { reason: "Exam", doctor: "Dr. Maya Chen" } },
+        ],
+        mode: "apply",
+        slug: "pawclinic",
+      })
+    ).rejects.toThrow(/has ambiguous staff "Dr\. Maya Chen"/);
+    expect(requests).toHaveLength(0);
+  });
+
   test("previewInternalToken defaults deterministically and honors VEYRA_INTERNAL_TOKEN", () => {
     expect(previewInternalToken({})).toBe(DEFAULT_INTERNAL_TOKEN);
     expect(previewInternalToken({ VEYRA_INTERNAL_TOKEN: "custom-token" })).toBe("custom-token");

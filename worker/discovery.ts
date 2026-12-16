@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { hostAuthPath } from "../lib/sandbox";
+import { agentTimeoutMs } from "../lib/models";
 import { assertValidBlueprint, type AppBlueprint } from "../lib/customization-brief";
 import { runAgent } from "./agent";
 
@@ -45,7 +46,11 @@ export type DiscoveryRunner = (
 ) => Promise<DiscoveryRunnerResult> | DiscoveryRunnerResult;
 
 const DISCOVERY_BUDGET = 200_000;
-const DISCOVERY_TIMEOUT_MS = 2 * 60_000;
+
+/** Discovery runs on the planner role, so it must share the planner timeout. */
+export function discoveryTimeoutMs(env: Partial<NodeJS.ProcessEnv> = process.env): number {
+  return agentTimeoutMs("plan", env);
+}
 
 /** Render the discovery prompt. Description/profile are clearly fenced data. */
 export function buildDiscoveryPrompt(input: DiscoverAppBlueprintInput): string {
@@ -67,9 +72,11 @@ export function buildDiscoveryPrompt(input: DiscoverAppBlueprintInput): string {
     "",
     "AppSpec v1 shape:",
     '- {"specVersion": 1, "app": {"name": string, "tagline": string, "timezone": string (IANA e.g. "UTC"), "currency": string (ISO 4217 e.g. "USD")}, "entities": [Entity], "rules": [Rule], "dashboards": [Dashboard], "navigation": [{"label": string, "entity": entityKey, "icon"?: string}]}',
-    '- Entity: {"key": snake_case, "name": string, "pluralName": string, "icon"?: string, "titleField": fieldKey, "fields": [Field], "workflow"?: {"field": string (default "status"), "initial": stateKey, "states": [{"key": snake_case, "label": string, "category": "not_started"|"active"|"done"|"cancelled"}], "transitions": [{"from": stateKey|"*", "to": stateKey, "roles"?: string[]}]}, "views": [{"key": string, "name": string, "type": "table"|"list"|"board"|"calendar", "columns"?: fieldKey[], "groupBy"?: fieldKey, "dateField"?: fieldKey, "filters"?: [{"field": fieldKey, "op": "eq"|"neq"|"gt"|"gte"|"lt"|"lte"|"in"|"contains", "value": unknown}], "sort"?: [{"field": fieldKey, "direction": "asc"|"desc"}]}], "permissions"?: Record<string, string[]>}',
+    '- Entity: {"key": snake_case, "name": string, "pluralName": string, "icon"?: string, "titleField": fieldKey, "fields": [Field], "workflow"?: {"field": "status", "initial": stateKey, "states": [{"key": snake_case, "label": string, "category": "not_started"|"active"|"done"|"cancelled"}], "transitions": [{"from": stateKey|"*", "to": stateKey, "roles"?: string[]}]}, "views": [{"key": string, "name": string, "type": "table"|"list"|"board"|"calendar", "columns"?: fieldKey[], "groupBy"?: fieldKey, "dateField"?: fieldKey, "filters"?: [{"field": fieldKey, "op": "eq"|"neq"|"gt"|"gte"|"lt"|"lte"|"in"|"contains", "value": unknown}], "sort"?: [{"field": fieldKey, "direction": "asc"|"desc"}]}], "permissions"?: Record<string, string[]>}',
     '- Field: {"key": snake_case, "label": string, "type": "text"|"long_text"|"number"|"currency"|"boolean"|"date"|"datetime"|"select"|"multi_select"|"relation"|"user", "required"?: boolean, "options"?: string[], "relation"?: {"entity": entityKey, "multiple"?: boolean}, "default"?: unknown, "constraints"?: {"min"?: number, "max"?: number, "minLength"?: number, "maxLength"?: number, "pattern"?: string}}',
-    "- Rules: {} entries with key, optional name, trigger {entity, event: create|update|delete|transition}, guards (requiredWhen / unique / relationRequired / noTimeOverlap / condition), optional conditions, optional effects (setField / addToField / createRecord / updateRelated / reject).",
+    "- Rules: {} entries with key, optional name, trigger {entity, event: create|update|delete|transition}, guards, optional conditions, optional effects.",
+    "- Guard shapes: {\"type\":\"requiredWhen\",\"fields\":[fieldKey],\"when\"?: Condition,\"message\"?: string}; {\"type\":\"unique\",\"fields\":[fieldKey],\"scopeFields\"?: [fieldKey],\"message\"?: string}; {\"type\":\"relationRequired\",\"field\":fieldKey,\"message\"?: string}; {\"type\":\"noTimeOverlap\",\"startField\":fieldKey,\"endField\":fieldKey,\"resourceFields\"?: [fieldKey],\"message\"?: string}; {\"type\":\"condition\",\"when\":Condition,\"message\":string}.",
+    "- Effect shapes: {\"type\":\"setField\",\"field\":fieldKey,\"value\": literal | fromField}; {\"type\":\"addToField\",\"field\":fieldKey,\"delta\"?: number,\"deltaFromField\"?: fieldKey}; {\"type\":\"createRecord\",\"entity\":entityKey,\"data\":{field: literal | {\"fromField\": fieldKey}}}; {\"type\":\"updateRelated\",\"field\":relationField,\"targetField\":fieldKey,\"setValue\"?: literal}; {\"type\":\"reject\",\"message\":string}.",
     "- Dashboards: {key, name, cards: [{key, title, type: metric|list, entity, aggregate?: count|sum|avg, field?, filter?: Condition, limit?, view?}]}.",
     "- Conditions: leaf {field, op: eq|neq|gt|gte|lt|lte|in|not_in|contains|is_empty|is_not_empty|changed, value?, otherField?} or {all: Condition[]} / {any: Condition[]} / {not: Condition}.",
     "",
@@ -80,6 +87,8 @@ export function buildDiscoveryPrompt(input: DiscoverAppBlueprintInput): string {
     "",
     "Design rules:",
     "- Tailor entities, fields, relations, workflows, rules, views, dashboards and navigation to the described business. Do not use a fixed vertical template.",
+    "- If an entity has a workflow, its fields MUST include a field with key \"status\" of type \"select\" whose options list the workflow's state keys; views and rules reference \"status\" as a normal field.",
+    "- Guards use array properties exactly as listed (\"fields\" for requiredWhen, \"resourceFields\" for noTimeOverlap). createRecord uses \"data\" and {\"fromField\": fieldKey} for dynamic values — never \"values\", \"resourceField\" or \"$field\" shorthand.",
     "- Every entity key and field key must be snake_case and unique within its parent.",
     "- Setup form must let the customer configure the app before generation: include scalar configuration questions (and bind them to entity fields when they configure a concrete field) plus table questions for the seed/master data the business would want loaded (for example products, services, people, suppliers, rooms, or appointments as appropriate to THIS description).",
     "- Every table column's field must exist on the question's entity.",
@@ -319,6 +328,114 @@ export function fallbackBlueprint(input: DiscoverAppBlueprintInput): AppBlueprin
   return assertValidBlueprint(blueprint);
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Canonicalize a handful of common LLM schema synonyms before strict
+ * App Spec validation. This never relaxes validation: the result still goes
+ * through `assertValidBlueprint`, and only unambiguous shape variants are
+ * translated (implicit workflow status field, singular guard field names,
+ * createRecord `values`/`$field` shorthand).
+ */
+export function normalizeDiscoveredBlueprint(raw: unknown): unknown {
+  if (!isPlainRecord(raw)) return raw;
+  let copy: unknown;
+  try {
+    copy = structuredClone(raw);
+  } catch {
+    return raw;
+  }
+  if (!isPlainRecord(copy)) return copy;
+  const spec = copy.spec;
+  if (!isPlainRecord(spec)) return copy;
+
+  if (Array.isArray(spec.entities)) {
+    for (const entity of spec.entities) {
+      if (!isPlainRecord(entity) || !isPlainRecord(entity.workflow)) continue;
+      const workflow = entity.workflow;
+      const fieldKey = typeof workflow.field === "string" ? workflow.field : "status";
+      if (fieldKey !== "status" || !Array.isArray(entity.fields)) continue;
+      const hasStatus = entity.fields.some(
+        (field) => isPlainRecord(field) && field.key === "status"
+      );
+      if (!hasStatus && Array.isArray(workflow.states)) {
+        const options = workflow.states
+          .map((state) => (isPlainRecord(state) ? state.key : undefined))
+          .filter((key): key is string => typeof key === "string");
+        if (options.length > 0) {
+          entity.fields.push({
+            key: "status",
+            label: "Status",
+            type: "select",
+            options,
+            ...(typeof workflow.initial === "string" && options.includes(workflow.initial)
+              ? { default: workflow.initial }
+              : {}),
+          });
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(spec.rules)) {
+    for (const rule of spec.rules) {
+      if (!isPlainRecord(rule)) continue;
+      if (Array.isArray(rule.guards)) {
+        for (const guard of rule.guards) {
+          if (!isPlainRecord(guard)) continue;
+          if (
+            guard.type === "requiredWhen" &&
+            guard.fields === undefined &&
+            typeof guard.field === "string"
+          ) {
+            guard.fields = [guard.field];
+            delete guard.field;
+          }
+          if (
+            guard.type === "noTimeOverlap" &&
+            guard.resourceFields === undefined &&
+            guard.resourceField !== undefined
+          ) {
+            if (typeof guard.resourceField === "string") {
+              guard.resourceFields = [guard.resourceField];
+              delete guard.resourceField;
+            } else if (
+              Array.isArray(guard.resourceField) &&
+              guard.resourceField.every((item) => typeof item === "string")
+            ) {
+              guard.resourceFields = guard.resourceField;
+              delete guard.resourceField;
+            }
+          }
+        }
+      }
+      if (Array.isArray(rule.effects)) {
+        for (const effect of rule.effects) {
+          if (!isPlainRecord(effect) || effect.type !== "createRecord") continue;
+          let data = effect.data;
+          if (data === undefined && isPlainRecord(effect.values)) {
+            data = effect.values;
+            delete effect.values;
+          }
+          if (isPlainRecord(data)) {
+            const normalized: Record<string, unknown> = {};
+            for (const [key, value] of Object.entries(data)) {
+              normalized[key] =
+                typeof value === "string" && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(value)
+                  ? { fromField: value.slice(1) }
+                  : value;
+            }
+            effect.data = normalized;
+          }
+        }
+      }
+    }
+  }
+  return copy;
+}
+
 export async function discoverAppBlueprint(
   input: DiscoverAppBlueprintInput,
   runner?: DiscoveryRunner
@@ -356,14 +473,16 @@ export async function discoverAppBlueprint(
         slug: normalizedInput.slug ?? defaultSlugFor(normalizedInput.profile),
         prompt,
         budget: DISCOVERY_BUDGET,
-        timeoutMs: DISCOVERY_TIMEOUT_MS,
+        timeoutMs: discoveryTimeoutMs(),
         role: "plan",
         stage: "discovery",
       });
       rawOutput = result.finalText;
-    } catch {
-      // No usable sandbox/credential in local dev — keep the UI working.
-      return fallbackBlueprint(normalizedInput);
+    } catch (e) {
+      // Never silently substitute the generic fallback when an LLM is
+      // configured: a failed/timed-out discovery must surface to the caller.
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new Error(`discovery agent failed: ${msg}`);
     }
   }
 
@@ -375,7 +494,7 @@ export async function discoverAppBlueprint(
     !("text" in (rawOutput as Record<string, unknown>))
   ) {
     try {
-      return assertValidBlueprint(rawOutput);
+      return assertValidBlueprint(normalizeDiscoveredBlueprint(rawOutput));
     } catch (e) {
       throw new Error(
         `discovery agent returned an invalid blueprint: ${e instanceof Error ? e.message : String(e)}`
@@ -391,7 +510,7 @@ export async function discoverAppBlueprint(
   }
   const parsed = extractJsonObject(text);
   try {
-    return assertValidBlueprint(parsed);
+    return assertValidBlueprint(normalizeDiscoveredBlueprint(parsed));
   } catch (e) {
     throw new Error(
       `discovery agent returned an invalid blueprint: ${e instanceof Error ? e.message : String(e)}`

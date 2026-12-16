@@ -91,6 +91,35 @@ echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}
 }
 
 /**
+ * Fake `opencode` that records argv and reads the prompt from stdin
+ * (`opencode run` omits the positional message when stdin is piped).
+ */
+function makeStdinCaptureOpencode(): string {
+  const dir = join(tmpdir(), `veyra-fake-opencode-stdin-${process.pid}`);
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, "opencode");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+echo "$@" >> "$HOME/argv.dump"
+if [ "$1" = "run" ]; then
+  cat > "$HOME/stdin.dump"
+fi
+if [ "$1" = "session" ]; then
+  cat <<'EOF'
+${DEFAULT_EXPORT_BODY}
+EOF
+  exit 0
+fi
+echo '{"type": "info", "timestamp": 1, "sessionID": "ses_fake123"}'
+echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}'
+`
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+/**
  * Fake `bwrap` (VEYRA_SANDBOX_BWRAP): logs one line per invocation (the
  * space-joined bwrap argv — the fake opencode never sees bwrap's argv) and
  * then execs the real bwrap. `--version` probes pass straight through.
@@ -619,6 +648,27 @@ describe("agent runner", () => {
       delete process.env.VEYRA_PATH;
       delete process.env.OPENCODE_BIN;
       rmSync(logPath, { force: true });
+    }
+  }, 60_000);
+
+  test("oversized prompts are piped via stdin instead of argv (E2BIG)", async () => {
+    const { repo, head } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    process.env.OPENCODE_BIN = makeStdinCaptureOpencode();
+    try {
+      const prompt = `BEGIN-${"x".repeat(140_000)}-END`;
+      const res = await runAgent({ slug: "plan-big-prompt", prompt, budget: 1_000_000, role: "plan" });
+      expect(res.role).toBe("plan");
+      expect(res.commitSha).toBe(head);
+      expect(res.finalText).toBe("ok");
+      const home = join(process.env.BUILDER_DATA_DIR as string, "agent-home", "plan-big-prompt");
+      const argv = readFileSync(join(home, "argv.dump"), "utf8").trim().split("\n")[0];
+      expect(argv).toContain("--model");
+      expect(argv).not.toContain("BEGIN-");
+      expect(readFileSync(join(home, "stdin.dump"), "utf8")).toBe(prompt);
+    } finally {
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
     }
   }, 60_000);
 

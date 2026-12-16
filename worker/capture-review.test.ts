@@ -716,14 +716,31 @@ describe("chromium resolution (real default factory)", () => {
 
 describe("app-spec derived review targets", () => {
   const sampleSpec = {
-    version: 1,
+    specVersion: 1,
+    app: { name: "Clients & Deals", tagline: "Keep clients close", timezone: "UTC", currency: "USD" },
     entities: [
-      { key: "clients", fields: [{ key: "name", type: "text" }] },
-      { key: "deals", fields: [{ key: "title", type: "text" }] },
+      {
+        key: "clients",
+        name: "Client",
+        pluralName: "Clients",
+        titleField: "name",
+        fields: [{ key: "name", label: "Name", type: "text" }],
+        views: [],
+      },
+      {
+        key: "deals",
+        name: "Deal",
+        pluralName: "Deals",
+        titleField: "title",
+        fields: [{ key: "title", label: "Title", type: "text" }],
+        views: [],
+      },
     ],
+    rules: [],
+    dashboards: [],
     navigation: [
       { label: "Clients", entity: "clients" },
-      { label: "Deals", entityKey: "deals" },
+      { label: "Deals", entity: "deals" },
     ],
   };
 

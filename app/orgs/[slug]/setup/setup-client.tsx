@@ -302,16 +302,10 @@ export default function SetupClient({
                     <span style={{ color: "#5b6577" }}>
                       {" "}
                       · workflow states:{" "}
-                      {Array.isArray((entity.workflow as Record<string, unknown>).states)
-                        ? (
-                            (entity.workflow as Record<string, unknown>).states as Array<{
-                              key?: string;
-                            }>
-                          )
-                            .map((s) => s.key)
-                            .filter(Boolean)
-                            .join(", ")
-                        : "—"}
+                      {entity.workflow.states
+                        .map((s) => s.key)
+                        .filter(Boolean)
+                        .join(", ") || "—"}
                     </span>
                   ) : null}
                 </div>

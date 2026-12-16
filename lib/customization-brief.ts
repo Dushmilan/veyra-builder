@@ -1,4 +1,5 @@
 import { getDb, runMigrations } from "./db";
+import { validateAppSpec, type AppSpec } from "./app-spec";
 
 /**
  * Builder-side customization brief domain: the canonical App Spec v1
@@ -35,43 +36,6 @@ export const SETUP_SCALAR_TYPES = [
   "select",
 ] as const;
 export type SetupScalarType = (typeof SETUP_SCALAR_TYPES)[number];
-
-export interface AppSpecEntityLike {
-  key: string;
-  name?: string;
-  pluralName?: string;
-  icon?: string;
-  titleField?: string;
-  fields: Array<{
-    key: string;
-    label?: string;
-    type: FieldType | string;
-    required?: boolean;
-    options?: string[];
-    relation?: { entity: string; multiple?: boolean };
-    default?: unknown;
-    constraints?: Record<string, unknown>;
-  }>;
-  workflow?: Record<string, unknown>;
-  views?: Array<Record<string, unknown>>;
-  permissions?: Record<string, string[]>;
-  [key: string]: unknown;
-}
-
-export interface AppSpecLike {
-  specVersion: 1;
-  app: {
-    name: string;
-    tagline: string;
-    timezone: string;
-    currency: string;
-  };
-  entities: AppSpecEntityLike[];
-  rules?: Array<Record<string, unknown>>;
-  dashboards?: Array<Record<string, unknown>>;
-  navigation?: Array<Record<string, unknown>>;
-  [key: string]: unknown;
-}
 
 export interface SetupScalarQuestion {
   key: string;
@@ -119,7 +83,7 @@ export interface SetupForm {
 }
 
 export interface AppBlueprint {
-  spec: AppSpecLike;
+  spec: AppSpec;
   setupForm: SetupForm;
 }
 
@@ -344,25 +308,34 @@ export function assertValidBlueprint(value: unknown): AppBlueprint {
 
   const spec = specRaw as Record<string, unknown>;
   const setup = setupRaw as Record<string, unknown>;
-  const normalized: AppBlueprint = {
-    spec: {
-      ...(spec as unknown as AppSpecLike),
-      specVersion: SPEC_VERSION,
-      app: {
-        name: (spec.app as Record<string, unknown>).name as string,
-        tagline: ((spec.app as Record<string, unknown>).tagline as string | undefined) ?? "",
-        timezone: ((spec.app as Record<string, unknown>).timezone as string | undefined) ?? "UTC",
-        currency: ((spec.app as Record<string, unknown>).currency as string | undefined) ?? "USD",
-      },
-      entities: spec.entities as AppSpecEntityLike[],
-      rules: Array.isArray(spec.rules) ? (spec.rules as Array<Record<string, unknown>>) : [],
-      dashboards: Array.isArray(spec.dashboards)
-        ? (spec.dashboards as Array<Record<string, unknown>>)
-        : [],
-      navigation: Array.isArray(spec.navigation)
-        ? (spec.navigation as Array<Record<string, unknown>>)
-        : [],
+  const normalizedSpec = {
+    ...spec,
+    specVersion: SPEC_VERSION,
+    app: {
+      name: (spec.app as Record<string, unknown>).name as string,
+      tagline: ((spec.app as Record<string, unknown>).tagline as string | undefined) ?? "",
+      timezone: ((spec.app as Record<string, unknown>).timezone as string | undefined) ?? "UTC",
+      currency: ((spec.app as Record<string, unknown>).currency as string | undefined) ?? "USD",
     },
+    entities: spec.entities as unknown as AppSpec["entities"],
+    rules: Array.isArray(spec.rules) ? (spec.rules as AppSpec["rules"]) : [],
+    dashboards: Array.isArray(spec.dashboards)
+      ? (spec.dashboards as AppSpec["dashboards"])
+      : [],
+    navigation: Array.isArray(spec.navigation)
+      ? (spec.navigation as AppSpec["navigation"])
+      : [],
+  };
+  const validated = validateAppSpec(normalizedSpec);
+  if (!validated.ok) {
+    const details = validated.errors
+      .slice(0, 20)
+      .map((e) => `blueprint.spec${e.path ? `.${e.path.replace(/^\./, "")}` : ""}: ${e.message}`)
+      .join("; ");
+    throw new Error(`invalid blueprint: ${details}`);
+  }
+  const normalized: AppBlueprint = {
+    spec: validated.spec,
     setupForm: {
       sections: setup.sections as SetupFormSection[],
     },

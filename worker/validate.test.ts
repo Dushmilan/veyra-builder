@@ -432,8 +432,20 @@ describe("validation gates", () => {
 
 describe("App Spec v1 validation gate", () => {
   const validSpec = {
-    version: 1,
-    entities: [{ key: "clients", fields: [{ key: "name", type: "text" }] }],
+    specVersion: 1,
+    app: { name: "Clients", tagline: "Keep clients close", timezone: "UTC", currency: "USD" },
+    entities: [
+      {
+        key: "clients",
+        name: "Client",
+        pluralName: "Clients",
+        titleField: "name",
+        fields: [{ key: "name", label: "Name", type: "text" }],
+        views: [],
+      },
+    ],
+    rules: [],
+    dashboards: [],
     navigation: [{ label: "Clients", entity: "clients" }],
   };
 

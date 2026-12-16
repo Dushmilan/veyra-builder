@@ -61,6 +61,7 @@ function fixtureBlueprint(overrides?: Partial<AppBlueprint>): AppBlueprint {
             { key: "title", label: "Title", type: "text", required: true },
             { key: "quantity", label: "Quantity", type: "number" },
             { key: "active", label: "Active", type: "boolean" },
+            { key: "status", label: "Status", type: "select", options: ["new", "done"] },
           ],
           workflow: {
             field: "status",
@@ -82,6 +83,7 @@ function fixtureBlueprint(overrides?: Partial<AppBlueprint>): AppBlueprint {
             { key: "currency", label: "Currency", type: "text" },
             { key: "rate", label: "Rate", type: "number" },
           ],
+          views: [],
         },
       ],
       rules: [],

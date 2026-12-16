@@ -6,6 +6,7 @@ import {
   validateTaskContract,
   type TaskContract,
 } from "./contracts";
+import type { AppSpec } from "./app-spec";
 
 function base(patch: Partial<TaskContract> = {}): TaskContract {
   return {
@@ -65,8 +66,20 @@ describe("validateTaskContract", () => {
 
   test("accepts optional appSpec, validates it, and omits it when absent", () => {
     const sample = {
-      version: 1,
-      entities: [{ key: "deals", fields: [{ key: "name", type: "text" }] }],
+      specVersion: 1,
+      app: { name: "Deals", tagline: "Close deals", timezone: "UTC", currency: "USD" },
+      entities: [
+        {
+          key: "deals",
+          name: "Deal",
+          pluralName: "Deals",
+          titleField: "name",
+          fields: [{ key: "name", label: "Name", type: "text" }],
+          views: [],
+        },
+      ],
+      rules: [],
+      dashboards: [],
       navigation: [{ label: "Deals", entity: "deals" }],
     };
     const out = validateTaskContract({ ...base(), appSpec: sample });
@@ -195,7 +208,23 @@ describe("clampTaskContract", () => {
   });
 
   test("allows app-spec paths alongside frontend and preserves appSpec", () => {
-    const appSpec = { version: 1, entities: [{ key: "clients" }] };
+    const appSpec: AppSpec = {
+      specVersion: 1,
+      app: { name: "Clients", tagline: "Keep clients close", timezone: "UTC", currency: "USD" },
+      entities: [
+        {
+          key: "clients",
+          name: "Client",
+          pluralName: "Clients",
+          titleField: "name",
+          fields: [{ key: "name", label: "Name", type: "text" }],
+          views: [],
+        },
+      ],
+      rules: [],
+      dashboards: [],
+      navigation: [{ label: "Clients", entity: "clients" }],
+    };
     const c = clampTaskContract(
       base({
         allowedPaths: ["frontend/**", "app-spec/app.json", "app-spec/**", "backend/**"],

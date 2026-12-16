@@ -98,7 +98,8 @@ function safeJson(value: unknown): string {
 
 function parseResponseResult(value: unknown): ApplyAppSpecResult | null {
   if (!isRecord(value)) return null;
-  const { specVersion, specHash, specChanged, seedCreated, seedUpdated, seedSkipped } = value;
+  const payload = isRecord(value.data) ? value.data : value;
+  const { specVersion, specHash, specChanged, seedCreated, seedUpdated, seedSkipped } = payload;
   if (!(typeof specVersion === "string" && specVersion.length > 0) && !(typeof specVersion === "number" && Number.isFinite(specVersion))) {
     return null;
   }

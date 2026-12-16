@@ -12,7 +12,19 @@ function blueprintWith(questions: AppBlueprint["setupForm"]["sections"][number][
     spec: {
       specVersion: 1,
       app: { name: "X", tagline: "Y", timezone: "UTC", currency: "USD" },
-      entities: [{ key: "items", fields: [{ key: "title", type: "text" }] }],
+      entities: [
+        {
+          key: "items",
+          name: "Item",
+          pluralName: "Items",
+          titleField: "title",
+          fields: [{ key: "title", label: "Title", type: "text" }],
+          views: [],
+        },
+      ],
+      rules: [],
+      dashboards: [],
+      navigation: [{ label: "Items", entity: "items" }],
     },
     setupForm: {
       sections: [{ key: "main", title: "Main", questions }],

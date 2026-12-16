@@ -56,8 +56,20 @@ async function startApplyServer(
 }
 
 const SAMPLE_SPEC = {
-  version: 1,
-  entities: [{ key: "clients", fields: [{ key: "name", type: "text" }] }],
+  specVersion: 1,
+  app: { name: "Clients", tagline: "Keep clients close", timezone: "UTC", currency: "USD" },
+  entities: [
+    {
+      key: "clients",
+      name: "Client",
+      pluralName: "Clients",
+      titleField: "name",
+      fields: [{ key: "name", label: "Name", type: "text" }],
+      views: [],
+    },
+  ],
+  rules: [],
+  dashboards: [],
   navigation: [{ label: "Clients", entity: "clients" }],
 };
 
@@ -68,13 +80,15 @@ const SEED_ROWS = [
 
 function okResult(overrides: Record<string, unknown> = {}) {
   return {
-    specVersion: "1.0.0",
-    specHash: "a".repeat(64),
-    specChanged: true,
-    seedCreated: 2,
-    seedUpdated: 0,
-    seedSkipped: 0,
-    ...overrides,
+    data: {
+      specVersion: 1,
+      specHash: "a".repeat(64),
+      specChanged: true,
+      seedCreated: 2,
+      seedUpdated: 0,
+      seedSkipped: 0,
+      ...overrides,
+    },
   };
 }
 
@@ -95,7 +109,7 @@ describe("applyAppSpecToCandidate", () => {
     });
 
     expect(result).toEqual({
-      specVersion: "1.0.0",
+      specVersion: 1,
       specHash: "a".repeat(64),
       specChanged: true,
       seedCreated: 2,

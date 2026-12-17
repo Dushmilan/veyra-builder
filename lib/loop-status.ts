@@ -1,6 +1,10 @@
 import { getDb, runMigrations } from "./db";
 import { getOrganization } from "./orgs";
 import { ITERATION_STAGES } from "./pipeline-state";
+import {
+  buildIterationProgress,
+  type PipelineProgress,
+} from "./pipeline-progress";
 import { getGenerationStatus } from "../worker/generate";
 import { listVersions } from "../worker/iterations";
 import {
@@ -29,6 +33,12 @@ export interface LoopIterationStatus {
   escalated: boolean;
   /** True while the iteration is paused after an infrastructure failure. */
   paused: boolean;
+  /**
+   * Live pipeline diagnostics derived from iteration/stage/agent/version
+   * rows: current stage/attempt, last activity, elapsed vs timeout budget,
+   * pause reason, candidate state and explicit resume state.
+   */
+  progress: PipelineProgress;
 }
 
 export interface OrgLoopStatus {
@@ -37,10 +47,10 @@ export interface OrgLoopStatus {
   activeVersion: number | null;
 }
 
-type LoopIterationRow = LoopIterationStatus & { escalated?: unknown; paused?: unknown };
+type LoopIterationRow = Omit<LoopIterationStatus, "progress"> & { escalated?: unknown; paused?: unknown };
 
 function toLoopIterationStatus(row: LoopIterationRow): LoopIterationStatus {
-  return {
+  const base = {
     id: row.id,
     status: row.status,
     versionId: row.versionId,
@@ -49,6 +59,10 @@ function toLoopIterationStatus(row: LoopIterationRow): LoopIterationStatus {
     attempt: typeof row.attempt === "number" ? row.attempt : 0,
     escalated: row.status === "escalated",
     paused: row.status === "paused",
+  };
+  return {
+    ...base,
+    progress: buildIterationProgress(base),
   };
 }
 
@@ -134,6 +148,8 @@ export interface IterationOperatorDetail {
   /** Set when a stored review report exists but cannot be parsed/validated. */
   defectError: string | null;
   overrideEligible: boolean;
+  /** Live pipeline progress / pause-resume diagnostics (issue #5). */
+  progress: PipelineProgress;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

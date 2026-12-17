@@ -6,12 +6,18 @@ import { orgLoopStatus } from "../../../../../lib/loop-status";
 /**
  * Task 4: per-org loop status for dashboard polling.
  *
- * Returns `{ generation, iteration, budget: { total, budget, exhausted },
- * activeVersion }`. Generation/iteration/active-version come from the
- * control-plane SQLite rows (job + iteration tables, active version
- * pointer); `budget.total` is the session ledger total against the open
- * session's `token_budget`. 404 on unknown slugs. Localhost only, no auth.
+ * Returns `{ generation, iteration, progress, budget: { total, budget,
+ * exhausted }, activeVersion }`. Generation/iteration/active-version come
+ * from the control-plane SQLite rows (job + iteration tables, active version
+ * pointer); `iteration.progress` (mirrored at top-level `progress`) carries
+ * live pipeline diagnostics — current stage/attempt, last agent/stage
+ * activity, elapsed vs timeout budget, pause reason, candidate version state
+ * and resume state — recomputed on every request. `budget.total` is the
+ * session ledger total against the open session's `token_budget`. 404 on
+ * unknown slugs. Localhost only, no auth.
  */
+
+export const dynamic = "force-dynamic";
 
 export async function GET(
   _request: Request,
@@ -27,6 +33,7 @@ export async function GET(
   return Response.json({
     generation,
     iteration,
+    progress: iteration?.progress ?? null,
     budget: {
       total,
       budget: org.session?.token_budget ?? 0,

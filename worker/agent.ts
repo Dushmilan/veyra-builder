@@ -657,10 +657,25 @@ export function ensureDbSession(slug: string, budget: number): number {
 }
 
 /**
+ * Persist the run's latest stream/event activity timestamp while it is
+ * running (best-effort: telemetry must never fail the agent turn).
+ */
+function touchAgentRunActivity(runId: number): void {
+  try {
+    getDb()
+      .prepare("UPDATE agent_runs SET last_activity_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), runId);
+  } catch {
+    // Best-effort live telemetry; the finish stamp below still records completion.
+  }
+}
+
+/**
  * Insert the agent_runs row for one turn. The pipeline columns
  * (stage/model/attempt) ship with migration 000009, and ensureDbSession's
  * runMigrations() above guarantees the schema before this runs — so the
  * insert is static (nullable columns are NULL when not supplied).
+ * Migration 000012 adds last_activity_at + timeout_ms for live progress.
  */
 function insertAgentRun(args: {
   sessionId: number;
@@ -668,18 +683,27 @@ function insertAgentRun(args: {
   model: string;
   attempt?: number;
   iterationId?: number;
+  timeoutMs: number;
 }): number {
   const row = getDb()
     .prepare(
-      "INSERT INTO agent_runs (session_id, stage, model, attempt, iteration_id, status) VALUES (?, ?, ?, ?, ?, 'running') RETURNING id"
+      `INSERT INTO agent_runs
+         (session_id, stage, model, attempt, iteration_id, status, last_activity_at, timeout_ms)
+       VALUES (?, ?, ?, ?, ?, 'running', ?, ?) RETURNING id`
     )
-    .get(args.sessionId, args.stage, args.model, args.attempt ?? null, args.iterationId ?? null) as {
-    id: number;
-  };
+    .get(
+      args.sessionId,
+      args.stage,
+      args.model,
+      args.attempt ?? null,
+      args.iterationId ?? null,
+      new Date().toISOString(),
+      args.timeoutMs
+    ) as { id: number };
   return row.id;
 }
 
-/** Persist finish telemetry for one agent_runs row (migration 000010). */
+/** Persist finish telemetry for one agent_runs row (migrations 000010/000012). */
 function finishAgentRun(
   runId: number,
   fields: {
@@ -694,18 +718,23 @@ function finishAgentRun(
     errorMessage =
       fields.error instanceof Error ? fields.error.message : String(fields.error);
   }
+  const finishedAt = new Date().toISOString();
   getDb()
     .prepare(
-      "UPDATE agent_runs SET finished_at = ?, duration_ms = ?, status = ?, tool_calls = ?, edit_calls = ?, first_edit_ms = ?, error = ? WHERE id = ?"
+      `UPDATE agent_runs
+       SET finished_at = ?, duration_ms = ?, status = ?, tool_calls = ?,
+           edit_calls = ?, first_edit_ms = ?, error = ?, last_activity_at = ?
+       WHERE id = ?`
     )
     .run(
-      new Date().toISOString(),
+      finishedAt,
       Math.max(0, Date.now() - fields.startedAt),
       fields.status,
       fields.stats.toolCalls,
       fields.stats.editCalls,
       fields.stats.firstEditMs,
       errorMessage,
+      finishedAt,
       runId
     );
 }
@@ -944,6 +973,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     model,
     attempt: args.attempt,
     iterationId: args.iterationId,
+    timeoutMs,
   });
 
   const cli: string[] = ["run", "--auto", "--format", "json", "--standalone", "--model", model];
@@ -968,6 +998,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   const reviewIdleBudgetMs = reviewIdleTimeoutMs(process.env);
   const pollMs = usagePollIntervalMs(process.env);
   let polledTotal = 0;
+  let lastActivityWrite = 0;
 
   let stagnationError: Error | null = null;
   let reviewIdleError: Error | null = null;
@@ -1091,6 +1122,14 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
         return;
       }
       if (!event || typeof event !== "object") return;
+      // Any parsed OpenCode JSON event proves liveness. Persist it as the
+      // live activity timestamp (throttled to avoid a write per token event);
+      // finishAgentRun stamps the terminal timestamp.
+      const activityNow = Date.now();
+      if (activityNow - lastActivityWrite >= 250) {
+        lastActivityWrite = activityNow;
+        touchAgentRunActivity(runId);
+      }
       // Review stall watchdog: any parsed OpenCode JSON event proves liveness.
       if (role === "review") armReviewIdleTimer();
       if (!stats.sessionId) {

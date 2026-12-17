@@ -1106,6 +1106,101 @@ describe("agent stream parser and guard config", () => {
 });
 
 describe("agent guardrails and telemetry", () => {
+  test("persists live activity and timeout budget while the agent turn is still running", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeTimedScriptedOpencode({
+          steps: [
+            { delayMs: 400, line: scriptedInfo("ses_live_activity") },
+            { delayMs: 400, line: scriptedText("ok", "ses_live_activity") },
+          ],
+        }),
+        BUILDER_STAGNATION_MS: "0",
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+      },
+      async () => {
+        ensureDbSession("live-activity", 100_000);
+        const orgId = (
+          getDb().prepare("SELECT id FROM organizations WHERE slug = ?").get("live-activity") as {
+            id: number;
+          }
+        ).id;
+        const iterationId = (
+          getDb()
+            .prepare("INSERT INTO customization_iterations (organization_id) VALUES (?) RETURNING id")
+            .get(orgId) as { id: number }
+        ).id;
+        const readLive = () =>
+          getDb()
+            .prepare(
+              `SELECT status, created_at, last_activity_at, timeout_ms
+               FROM agent_runs WHERE iteration_id = ? ORDER BY id DESC LIMIT 1`
+            )
+            .get(iterationId) as
+            | {
+                status: string | null;
+                created_at: string;
+                last_activity_at: string | null;
+                timeout_ms: number | null;
+              }
+            | undefined;
+
+        const runPromise = runAgent({
+          slug: "live-activity",
+          prompt: "edit it",
+          budget: 100_000,
+          role: "plan",
+          iterationId,
+          attempt: 2,
+          timeoutMs: 123_456,
+        });
+        try {
+          let initial: ReturnType<typeof readLive>;
+          for (let i = 0; i < 100; i++) {
+            initial = readLive();
+            if (initial) break;
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          expect(initial?.status).toBe("running");
+          expect(initial?.timeout_ms).toBe(123_456);
+          expect(initial?.last_activity_at).toMatch(/Z$/);
+
+          // The first streamed JSONL event arrives ~400ms after spawn while
+          // the process is still running; the activity stamp must advance.
+          let live: ReturnType<typeof readLive>;
+          for (let i = 0; i < 100; i++) {
+            live = readLive();
+            if (
+              live?.status === "running" &&
+              live.last_activity_at &&
+              Date.parse(live.last_activity_at) > Date.parse(initial!.last_activity_at!)
+            ) {
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+          expect(live?.status).toBe("running");
+          expect(Date.parse(live!.last_activity_at!)).toBeGreaterThan(
+            Date.parse(initial!.last_activity_at!)
+          );
+
+          const res = await runPromise;
+          expect(res.role).toBe("plan");
+          const done = readLive();
+          expect(done).toMatchObject({
+            status: "success",
+            timeout_ms: 123_456,
+          });
+          expect(done?.last_activity_at).toMatch(/Z$/);
+        } finally {
+          await runPromise.catch(() => {});
+        }
+      }
+    );
+  }, 60_000);
+
   test("records success telemetry and counts tools/edits from streamed JSONL", async () => {
     const { repo, head } = makeFixtureRepo();
     const before = Date.now();

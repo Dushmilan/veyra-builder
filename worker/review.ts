@@ -3,6 +3,11 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { TaskContract } from "../lib/contracts";
 import { dataDir } from "../lib/git";
 import { runAgent, type AgentResult, type RunAgentArgs } from "./agent";
+import {
+  applyContextDedup,
+  type ContextDedupVariant,
+  type PromptDedupMetadata,
+} from "./context-dedup";
 
 /**
  * Vision review stage (pipeline `review`): a read-only DeepSeek turn
@@ -415,6 +420,23 @@ export interface RunReviewArgs {
   budget?: number;
   /** Agent runner (default: the real sandboxed `runAgent`). */
   runAgentFn?: (args: RunAgentArgs) => Promise<AgentResult>;
+  /**
+   * Context dedup experiment variant for prompt assembly. Defaults to
+   * "baseline" (byte-identical production prompt).
+   */
+  contextDedup?: ContextDedupVariant;
+  /**
+   * Optional experiment measurement callback, invoked once per review agent
+   * turn with prompt-assembly metadata, duration, and normalized usage.
+   */
+  onMeasure?: (measurement: ReviewTurnMeasurement) => void;
+}
+
+export interface ReviewTurnMeasurement {
+  stage: "review";
+  prompt: PromptDedupMetadata;
+  durationMs: number;
+  usage: AgentResult["usage"];
 }
 
 function resolveReviewBudget(
@@ -444,20 +466,34 @@ export async function runReview(args: RunReviewArgs): Promise<ReviewReport> {
   const budget = resolveReviewBudget(args.budget);
   const evidenceSummary = summarizeCaptureEvidence(args.candidateShots);
 
+  const variant = args.contextDedup ?? "baseline";
   let lastError: Error | null = null;
   for (let call = 0; call < 2; call++) {
-    const prompt = buildReviewPrompt(args, referenceFiles, candidateFiles, lastError, evidenceSummary);
-    const result = await runAgentFn({
-      slug: args.slug,
-      prompt,
-      budget,
-      role: "review",
-      files,
-      iterationId: args.iterationId,
-      attempt: args.attempt,
-      stage: "review",
-    });
+    const basePrompt = buildReviewPrompt(args, referenceFiles, candidateFiles, lastError, evidenceSummary);
+    const assembled = applyContextDedup(basePrompt, variant);
+    const startedAt = Date.now();
+    let result: AgentResult | null = null;
     try {
+      result = await runAgentFn({
+        slug: args.slug,
+        prompt: assembled.prompt,
+        budget,
+        role: "review",
+        files,
+        iterationId: args.iterationId,
+        attempt: args.attempt,
+        stage: "review",
+      });
+    } finally {
+      args.onMeasure?.({
+        stage: "review",
+        prompt: assembled.metadata,
+        durationMs: Date.now() - startedAt,
+        usage: result?.usage ?? { input: 0, output: 0, total: 0 },
+      });
+    }
+    try {
+      if (!result) throw new Error("review agent returned no result");
       return validateReviewReport(extractJsonObject(result.finalText ?? ""));
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));

@@ -70,6 +70,12 @@ export interface AgentResult {
 /** Default guardrail limits for implement-role turns. Env 0 disables a guard. */
 export const DEFAULT_MAX_TOOL_CALLS_BEFORE_EDIT = 25;
 export const DEFAULT_STAGNATION_MS = 3 * 60_000;
+/**
+ * Default review-stream inactivity budget (4 minutes). Review normally emits
+ * model steps / tool events every few seconds to ~90s; a gap longer than this
+ * means the run is stalled. Env 0 disables the watchdog.
+ */
+export const DEFAULT_REVIEW_IDLE_TIMEOUT_MS = 4 * 60_000;
 /** Grace between SIGTERM and SIGKILL when a stagnation guard fires. */
 export const STAGNATION_TERM_GRACE_MS = 1_000;
 export const DEFAULT_USAGE_POLL_MS = 15_000;
@@ -100,12 +106,28 @@ export function maxToolCallsBeforeEdit(env: Partial<NodeJS.ProcessEnv> = process
 }
 
 /**
- * Time budget for the first edit in an implement turn (`BUILDER_STAGNATION_MS`,
- * default 3 minutes = 180_000 ms). 0 disables the guard; invalid values fall
- * back to the default.
+ * Idle/no-progress budget before the first edit in an implement turn
+ * (`BUILDER_STAGNATION_MS`, default 3 minutes = 180_000 ms). The deadline is
+ * refreshed by each new deduplicated tool event; it fires only when the
+ * agent makes no new tool progress for this long without editing. 0 disables
+ * the guard; invalid values fall back to the default.
  */
 export function stagnationMs(env: Partial<NodeJS.ProcessEnv> = process.env): number {
   return parseNonNegativeEnvInt(env, "BUILDER_STAGNATION_MS") ?? DEFAULT_STAGNATION_MS;
+}
+
+/**
+ * Review-role stream inactivity budget (`BUILDER_REVIEW_IDLE_TIMEOUT_MS`,
+ * default 4 minutes = 240_000 ms). If no OpenCode JSON event arrives for
+ * this long during a review turn, the process group is terminated and the
+ * turn fails as a timeout. 0 disables the watchdog; invalid values fall back
+ * to the default. Applies only to role `review`.
+ */
+export function reviewIdleTimeoutMs(env: Partial<NodeJS.ProcessEnv> = process.env): number {
+  return (
+    parseNonNegativeEnvInt(env, "BUILDER_REVIEW_IDLE_TIMEOUT_MS") ??
+    DEFAULT_REVIEW_IDLE_TIMEOUT_MS
+  );
 }
 
 /** Usage-poll cadence (`BUILDER_USAGE_POLL_MS`, default 15s). */
@@ -825,10 +847,21 @@ export function stageAgentAttachments(home: string, files: string[]): string[] {
  * Implement-role guardrails: the stdout JSONL stream is parsed incrementally
  * for tool events. If the agent makes more than
  * `BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT` (default 25) tool calls without an
- * edit, or no edit/write/patch tool runs within `BUILDER_STAGNATION_MS`
- * (default 3m), the process group gets SIGTERM then SIGKILL and the run fails
- * fast with `agent stagnation: ...`. Env 0 disables a guard. Plan/review are
- * legitimately read-only and are never stagnation-killed.
+ * edit, or makes no new deduplicated tool progress (and no edit) for
+ * `BUILDER_STAGNATION_MS` (default 3m), the process group gets SIGTERM then
+ * SIGKILL and the run fails fast with `agent stagnation: ...`. Each new
+ * tool event refreshes the stagnation deadline, so healthy long exploration
+ * is not killed; the hard tool-call cap still applies. Env 0 disables a
+ * guard. Plan/review are legitimately read-only and are never
+ * stagnation-killed.
+ *
+ * Review-role stall watchdog: if no OpenCode JSON event arrives for
+ * `BUILDER_REVIEW_IDLE_TIMEOUT_MS` (default 4m, 0 disables), the process
+ * group is terminated and the turn fails with a timeout-class error (status
+ * `timeout`, error containing `review idle timeout`), which the pipeline
+ * handles as an infrastructure failure (pause / retry). Only role `review`
+ * gets this watchdog; implement turns can run long silent tool/build steps.
+ * The overall per-role wall timeout still applies to every role.
  *
  * Reserves a pre-run estimate (prompt bytes + rolling average), then
  * records actuals parsed from `session export` (subagents rolled in) and
@@ -923,16 +956,19 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   const seenToolIds = new Set<string>();
   const maxBeforeEdit = maxToolCallsBeforeEdit(process.env);
   const noEditBudgetMs = stagnationMs(process.env);
+  const reviewIdleBudgetMs = reviewIdleTimeoutMs(process.env);
   const pollMs = usagePollIntervalMs(process.env);
   let polledTotal = 0;
 
   let stagnationError: Error | null = null;
+  let reviewIdleError: Error | null = null;
   let timedOut = false;
   let childClosed = false;
   let spawned: Spawned | null = null;
   let stopPoll: (() => void) | null = null;
   let stopRss: (() => void) | null = null;
   let stagnationTimer: NodeJS.Timeout | null = null;
+  let reviewIdleTimer: NodeJS.Timeout | null = null;
   let wallTimer: NodeJS.Timeout | null = null;
   let escalationTimer: NodeJS.Timeout | null = null;
 
@@ -957,6 +993,61 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
         if (!childClosed) killProcessGroup(pid, "SIGKILL");
       }, STAGNATION_TERM_GRACE_MS);
     }
+  };
+
+  const clearReviewIdleTimer = (): void => {
+    if (reviewIdleTimer) {
+      clearTimeout(reviewIdleTimer);
+      reviewIdleTimer = null;
+    }
+  };
+
+  const failReviewIdle = (): void => {
+    if (reviewIdleError || timedOut || childClosed) return;
+    const elapsed = Date.now() - startedAt;
+    reviewIdleError = new Error(
+      `review idle timeout: no OpenCode event for ${reviewIdleBudgetMs}ms (BUILDER_REVIEW_IDLE_TIMEOUT_MS, elapsed_ms=${elapsed})`
+    );
+    clearReviewIdleTimer();
+    if (wallTimer) {
+      clearTimeout(wallTimer);
+      wallTimer = null;
+    }
+    const pid = spawned?.child.pid;
+    if (pid && !childClosed) {
+      killProcessGroup(pid, "SIGTERM");
+      escalationTimer = setTimeout(() => {
+        if (!childClosed) killProcessGroup(pid, "SIGKILL");
+      }, STAGNATION_TERM_GRACE_MS);
+    }
+  };
+
+  const armReviewIdleTimer = (): void => {
+    if (role !== "review" || reviewIdleBudgetMs <= 0) return;
+    if (reviewIdleError || timedOut || childClosed) return;
+    clearReviewIdleTimer();
+    reviewIdleTimer = setTimeout(() => {
+      reviewIdleTimer = null;
+      failReviewIdle();
+    }, reviewIdleBudgetMs);
+    reviewIdleTimer.unref?.();
+  };
+
+  const armImplementStagnationTimer = (delayMs: number): void => {
+    if (role !== "implement" || noEditBudgetMs <= 0) return;
+    if (stagnationError || stats.firstEditMs !== null || childClosed) return;
+    if (stagnationTimer) {
+      clearTimeout(stagnationTimer);
+      stagnationTimer = null;
+    }
+    stagnationTimer = setTimeout(() => {
+      stagnationTimer = null;
+      if (stats.firstEditMs !== null) return;
+      failStagnation(
+        `agent stagnation: no edit within ${noEditBudgetMs}ms without new tool progress (BUILDER_STAGNATION_MS)`
+      );
+    }, Math.max(0, delayMs));
+    stagnationTimer.unref?.();
   };
 
   try {
@@ -991,6 +1082,8 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
         return;
       }
       if (!event || typeof event !== "object") return;
+      // Review stall watchdog: any parsed OpenCode JSON event proves liveness.
+      if (role === "review") armReviewIdleTimer();
       if (!stats.sessionId) {
         const id = eventSessionId(event);
         if (id) stats.sessionId = id;
@@ -1012,6 +1105,17 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
           }
         }
         return;
+      }
+      // Progress-aware implement guard: each NEW deduplicated tool event
+      // refreshes the no-edit idle deadline. Duplicate tool ids returned
+      // above and never count as progress.
+      if (
+        role === "implement" &&
+        stats.firstEditMs === null &&
+        !stagnationError &&
+        noEditBudgetMs > 0
+      ) {
+        armImplementStagnationTimer(noEditBudgetMs);
       }
       if (
         role === "implement" &&
@@ -1061,23 +1165,25 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       5000
     );
 
-    // Implement-only no-first-edit budget. Timer starts at run start; cleared
-    // as soon as an edit tool event arrives or the child exits.
+    // Implement-only no-first-edit idle budget. Starts at run start and is
+    // refreshed on each new deduplicated tool event; cleared as soon as an
+    // edit tool event arrives or the child exits. Progress never bypasses
+    // the hard tool-call cap above.
     if (role === "implement" && noEditBudgetMs > 0) {
       const remaining = Math.max(0, noEditBudgetMs - (Date.now() - startedAt));
-      stagnationTimer = setTimeout(() => {
-        if (stats.firstEditMs !== null) return;
-        failStagnation(
-          `agent stagnation: no edit within ${noEditBudgetMs}ms (BUILDER_STAGNATION_MS)`
-        );
-      }, remaining);
-      stagnationTimer.unref?.();
+      armImplementStagnationTimer(remaining);
+    }
+    // Review-only stream inactivity watchdog: armed at spawn, refreshed on
+    // every parsed OpenCode JSON event in processLine.
+    if (role === "review" && reviewIdleBudgetMs > 0) {
+      armReviewIdleTimer();
     }
 
     let sessionId: string;
     let finalText = "";
     wallTimer = setTimeout(() => {
       timedOut = true;
+      clearReviewIdleTimer();
       killProcessGroup(spawnedRun.child.pid as number, "SIGKILL");
     }, timeoutMs);
     // Timer must not hold the loop if the caller moves on; cleared below.
@@ -1098,11 +1204,13 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       clearTimeout(stagnationTimer);
       stagnationTimer = null;
     }
+    clearReviewIdleTimer();
     if (escalationTimer) {
       clearTimeout(escalationTimer);
       escalationTimer = null;
     }
     if (stagnationError) throw stagnationError;
+    if (reviewIdleError) throw reviewIdleError;
     if (code !== 0) {
       const why = timedOut ? ` (wall-clock timeout ${Math.round(timeoutMs / 1000)}s)` : " (SIGKILL: budget kill? see ledger)";
       throw new Error(`opencode run exited ${code}${why}: ${stderr.slice(-2000) || stdout.slice(-2000)}`);
@@ -1142,8 +1250,14 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       killProcessGroup(spawned.child.pid as number, "SIGKILL");
       await spawned.done.catch(() => {});
     }
-    const status = stagnationError ? "stagnation" : timedOut ? "timeout" : "failed";
-    const reported = stagnationError ?? err;
+    const status = stagnationError
+      ? "stagnation"
+      : reviewIdleError
+        ? "timeout"
+        : timedOut
+          ? "timeout"
+          : "failed";
+    const reported = stagnationError ?? reviewIdleError ?? err;
     try {
       finishAgentRun(runId, { status, startedAt, stats, error: reported });
     } catch {
@@ -1153,6 +1267,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   } finally {
     if (wallTimer) clearTimeout(wallTimer);
     if (stagnationTimer) clearTimeout(stagnationTimer);
+    if (reviewIdleTimer) clearTimeout(reviewIdleTimer);
     if (escalationTimer) clearTimeout(escalationTimer);
     stopPoll?.();
     stopRss?.();

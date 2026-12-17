@@ -19,6 +19,7 @@ import {
   parseRunOutputText,
   parseSessionExport,
   parseToolCallEvent,
+  reviewIdleTimeoutMs,
   runAgent,
   stagnationMs,
   usagePollIntervalMs,
@@ -206,6 +207,76 @@ echo $$ > "$HOME/opencode.pid"
 cat <<'EOF'
 ${body}
 EOF
+${opts.after ?? ""}
+`
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Fake `opencode` that emits scripted JSONL events on `run` with optional
+ * per-step delays (for progress-aware / inactivity-watchdog tests), then an
+ * optional shell tail. `session export` serves the default export body.
+ */
+function makeTimedScriptedOpencode(opts: {
+  steps: {
+    delayMs?: number;
+    line?: Record<string, unknown>;
+    repeat?: { line: Record<string, unknown>; count: number; delayMs: number };
+  }[];
+  after?: string;
+  ignoreTerm?: boolean;
+}): string {
+  const dir = join(
+    tmpdir(),
+    `veyra-fake-opencode-timed-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
+  );
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, "opencode");
+  const emitLine = (line: Record<string, unknown>): string =>
+    `printf '%s\\n' ${shellSingleQuote(JSON.stringify(line))}`;
+  const body = opts.steps
+    .map((step) => {
+      const parts: string[] = [];
+      if (step.delayMs && step.delayMs > 0) {
+        parts.push(`sleep ${(step.delayMs / 1000).toFixed(3)}`);
+      }
+      if (step.line) {
+        parts.push(emitLine(step.line));
+      }
+      if (step.repeat) {
+        parts.push(
+          `i=0
+while [ "$i" -lt ${step.repeat.count} ]; do
+  sleep ${(step.repeat.delayMs / 1000).toFixed(3)}
+  ${emitLine(step.repeat.line)}
+  i=$((i + 1))
+done`
+        );
+      }
+      return parts.join("\n");
+    })
+    .filter(Boolean)
+    .join("\n");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+env > "$HOME/env.dump"
+echo "$@" >> "$HOME/argv.dump"
+if [ "$1" = "session" ]; then
+  cat <<'EOF'
+${DEFAULT_EXPORT_BODY}
+EOF
+  exit 0
+fi
+${opts.ignoreTerm ? "trap '' TERM" : ""}
+echo $$ > "$HOME/opencode.pid"
+${body}
 ${opts.after ?? ""}
 `
   );
@@ -920,6 +991,11 @@ describe("agent stream parser and guard config", () => {
     expect(usagePollIntervalMs({ BUILDER_USAGE_POLL_MS: "0" })).toBe(15_000);
     expect(usagePollIntervalMs({ BUILDER_USAGE_POLL_MS: "-1" })).toBe(15_000);
     expect(usagePollIntervalMs({ BUILDER_USAGE_POLL_MS: "abc" })).toBe(15_000);
+    expect(reviewIdleTimeoutMs({})).toBe(240_000);
+    expect(reviewIdleTimeoutMs({ BUILDER_REVIEW_IDLE_TIMEOUT_MS: "1234" })).toBe(1234);
+    expect(reviewIdleTimeoutMs({ BUILDER_REVIEW_IDLE_TIMEOUT_MS: "0" })).toBe(0);
+    expect(reviewIdleTimeoutMs({ BUILDER_REVIEW_IDLE_TIMEOUT_MS: "-1" })).toBe(240_000);
+    expect(reviewIdleTimeoutMs({ BUILDER_REVIEW_IDLE_TIMEOUT_MS: "abc" })).toBe(240_000);
   });
 });
 
@@ -1041,6 +1117,333 @@ describe("agent guardrails and telemetry", () => {
         expect(row?.edit_calls).toBe(0);
         expect(row?.first_edit_ms).toBeNull();
         expect(row?.error).toMatch(/^agent stagnation: no edit within 250ms/);
+      }
+    );
+  }, 60_000);
+
+  test("implement stagnation guard is progress-aware: new tool events refresh the no-edit deadline", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeTimedScriptedOpencode({
+          steps: [
+            { line: scriptedInfo("ses_progress") },
+            { line: scriptedTool("c1", "bash", "ses_progress") },
+            { delayMs: 120, line: scriptedTool("c2", "read", "ses_progress") },
+            { delayMs: 120, line: scriptedTool("c3", "grep", "ses_progress") },
+            { delayMs: 120, line: scriptedTool("c4", "bash", "ses_progress") },
+            { delayMs: 120, line: scriptedTool("c5", "read", "ses_progress") },
+            { delayMs: 120, line: scriptedTool("c6", "write", "ses_progress") },
+            { line: scriptedText("ok", "ses_progress") },
+          ],
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "350",
+      },
+      async () => {
+        const started = Date.now();
+        const res = await runAgent({
+          slug: "stagnation-progress",
+          prompt: "edit it",
+          budget: 100_000,
+          timeoutMs: 10_000,
+        });
+        expect(Date.now() - started).toBeGreaterThan(350);
+        expect(res.sessionId).toBe("ses_progress");
+        expect(res.finalText).toBe("ok");
+        const row = readRunTelemetry("stagnation-progress");
+        expect(row?.status).toBe("success");
+        expect(row?.tool_calls).toBe(6);
+        expect(row?.edit_calls).toBe(1);
+        expect(row?.first_edit_ms).not.toBeNull();
+        expect(row?.first_edit_ms as number).toBeGreaterThanOrEqual(500);
+      }
+    );
+  }, 60_000);
+
+  test("implement no-edit guard still kills after progress stops", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeTimedScriptedOpencode({
+          steps: [
+            { line: scriptedInfo("ses_stall_after") },
+            { line: scriptedTool("c1", "bash", "ses_stall_after") },
+            { delayMs: 200, line: scriptedTool("c2", "read", "ses_stall_after") },
+          ],
+          after: "sleep 30",
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "350",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({
+            slug: "stagnation-stall-after",
+            prompt: "edit it",
+            budget: 100_000,
+            timeoutMs: 10_000,
+          })
+        ).rejects.toThrow(
+          /^agent stagnation: no edit within 350ms.*tool_calls=\d+.*edit_calls=0.*elapsed_ms=\d+/
+        );
+        const elapsed = Date.now() - started;
+        // The second tool call arrived ~200ms in and refreshed the 350ms
+        // deadline; killing at ~550ms proves the reset (old fixed-from-start
+        // timer killed at ~350ms).
+        expect(elapsed).toBeGreaterThanOrEqual(450);
+        expect(elapsed).toBeLessThan(5_000);
+        const row = readRunTelemetry("stagnation-stall-after");
+        expect(row?.status).toBe("stagnation");
+        expect(row?.tool_calls).toBe(2);
+        expect(row?.edit_calls).toBe(0);
+        expect(row?.first_edit_ms).toBeNull();
+        expect(row?.error).toMatch(/^agent stagnation: no edit within 350ms/);
+      }
+    );
+  }, 60_000);
+
+  test("implement stagnation guard ignores duplicate tool-call IDs (no progress refresh)", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeTimedScriptedOpencode({
+          steps: [
+            { line: scriptedInfo("ses_dup_id") },
+            { line: scriptedTool("dup-1", "bash", "ses_dup_id") },
+            // Keep re-sending the same tool-call id faster than the budget.
+            // Only a NEW deduplicated tool event may refresh the deadline, so
+            // the run must still stagnation-kill instead of reaching wall timeout.
+            {
+              repeat: {
+                line: scriptedTool("dup-1", "bash", "ses_dup_id"),
+                count: 20,
+                delayMs: 100,
+              },
+            },
+          ],
+          after: "sleep 30",
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "300",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({
+            slug: "stagnation-duplicate-id",
+            prompt: "edit it",
+            budget: 100_000,
+            timeoutMs: 2_500,
+          })
+        ).rejects.toThrow(
+          /^agent stagnation: no edit within 300ms.*tool_calls=1.*edit_calls=0.*elapsed_ms=\d+/
+        );
+        const elapsed = Date.now() - started;
+        expect(elapsed).toBeGreaterThanOrEqual(200);
+        expect(elapsed).toBeLessThan(2_000);
+        const row = readRunTelemetry("stagnation-duplicate-id");
+        expect(row?.status).toBe("stagnation");
+        expect(row?.tool_calls).toBe(1);
+        expect(row?.edit_calls).toBe(0);
+        expect(row?.first_edit_ms).toBeNull();
+        expect(row?.error).toMatch(/^agent stagnation: no edit within 300ms/);
+      }
+    );
+  }, 60_000);
+
+  test("implement stagnation guard ignores non-tool JSON events (no progress refresh)", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeTimedScriptedOpencode({
+          steps: [
+            { line: scriptedInfo("ses_non_tool") },
+            { line: scriptedTool("real-1", "read", "ses_non_tool") },
+            // Non-tool events (text/info/step boundaries) are not tool
+            // progress and must not keep the no-edit deadline alive.
+            {
+              repeat: {
+                line: {
+                  type: "text",
+                  timestamp: 5,
+                  sessionID: "ses_non_tool",
+                  part: { type: "text", text: "still exploring, no edit yet" },
+                },
+                count: 20,
+                delayMs: 100,
+              },
+            },
+          ],
+          after: "sleep 30",
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "300",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({
+            slug: "stagnation-non-tool",
+            prompt: "edit it",
+            budget: 100_000,
+            timeoutMs: 2_500,
+          })
+        ).rejects.toThrow(
+          /^agent stagnation: no edit within 300ms.*tool_calls=1.*edit_calls=0.*elapsed_ms=\d+/
+        );
+        const elapsed = Date.now() - started;
+        expect(elapsed).toBeGreaterThanOrEqual(200);
+        expect(elapsed).toBeLessThan(2_000);
+        const row = readRunTelemetry("stagnation-non-tool");
+        expect(row?.status).toBe("stagnation");
+        expect(row?.tool_calls).toBe(1);
+        expect(row?.edit_calls).toBe(0);
+        expect(row?.first_edit_ms).toBeNull();
+        expect(row?.error).toMatch(/^agent stagnation: no edit within 300ms/);
+      }
+    );
+  }, 60_000);
+
+  test("review inactivity watchdog kills a silent review as a timeout", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeTimedScriptedOpencode({
+          steps: [{ line: scriptedInfo("ses_review_silent") }],
+          after: "sleep 30",
+        }),
+        BUILDER_REVIEW_IDLE_TIMEOUT_MS: "300",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({
+            slug: "review-idle-silent",
+            prompt: "review it",
+            budget: 100_000,
+            role: "review",
+            timeoutMs: 2_500,
+          })
+        ).rejects.toThrow(/^review idle timeout: no OpenCode event for 300ms/);
+        const elapsed = Date.now() - started;
+        expect(elapsed).toBeGreaterThanOrEqual(150);
+        expect(elapsed).toBeLessThan(1_800);
+        const row = readRunTelemetry("review-idle-silent");
+        expect(row?.status).toBe("timeout");
+        expect(row?.error).toMatch(/^review idle timeout: no OpenCode event for 300ms/);
+        expect(row?.tool_calls).toBe(0);
+        expect(row?.edit_calls).toBe(0);
+        expect(row?.first_edit_ms).toBeNull();
+        expect(row?.finished_at).toMatch(/Z$/);
+      }
+    );
+  }, 60_000);
+
+  test("review inactivity watchdog is refreshed by periodic OpenCode events (and ignores implement guards)", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeTimedScriptedOpencode({
+          steps: [
+            { line: scriptedInfo("ses_review_alive") },
+            { delayMs: 120, line: scriptedTool("r1", "bash", "ses_review_alive") },
+            { delayMs: 120, line: scriptedTool("r2", "read", "ses_review_alive") },
+            { delayMs: 120, line: scriptedTool("r3", "grep", "ses_review_alive") },
+            { delayMs: 120, line: scriptedText("review done", "ses_review_alive") },
+          ],
+        }),
+        BUILDER_REVIEW_IDLE_TIMEOUT_MS: "350",
+        // Plan/review stay read-only: implement stagnation guards must not fire.
+        BUILDER_STAGNATION_MS: "100",
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "1",
+      },
+      async () => {
+        const started = Date.now();
+        const res = await runAgent({
+          slug: "review-idle-periodic",
+          prompt: "review it",
+          budget: 100_000,
+          role: "review",
+          timeoutMs: 10_000,
+        });
+        expect(Date.now() - started).toBeGreaterThan(350);
+        expect(res.role).toBe("review");
+        expect(res.finalText).toBe("review done");
+        const row = readRunTelemetry("review-idle-periodic");
+        expect(row?.status).toBe("success");
+        expect(row?.tool_calls).toBe(3);
+        expect(row?.edit_calls).toBe(0);
+      }
+    );
+  }, 60_000);
+
+  test("implement is not killed by the review inactivity watchdog", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeTimedScriptedOpencode({
+          steps: [
+            { line: scriptedInfo("ses_impl_slow") },
+            { line: scriptedTool("c1", "bash", "ses_impl_slow") },
+            { delayMs: 500, line: scriptedTool("c2", "write", "ses_impl_slow") },
+            { line: scriptedText("ok", "ses_impl_slow") },
+          ],
+        }),
+        BUILDER_REVIEW_IDLE_TIMEOUT_MS: "100",
+        BUILDER_STAGNATION_MS: "0",
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+      },
+      async () => {
+        const res = await runAgent({
+          slug: "review-watchdog-not-implement",
+          prompt: "edit it",
+          budget: 100_000,
+          timeoutMs: 10_000,
+        });
+        expect(res.sessionId).toBe("ses_impl_slow");
+        expect(res.finalText).toBe("ok");
+        const row = readRunTelemetry("review-watchdog-not-implement");
+        expect(row?.status).toBe("success");
+        expect(row?.edit_calls).toBe(1);
+      }
+    );
+  }, 60_000);
+
+  test("review idle timeout env 0 disables watchdog and keeps wall-clock timeout", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeTimedScriptedOpencode({
+          steps: [{ line: scriptedInfo("ses_review_wall") }],
+          after: "sleep 30",
+        }),
+        BUILDER_REVIEW_IDLE_TIMEOUT_MS: "0",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({
+            slug: "review-idle-disabled",
+            prompt: "review it",
+            budget: 100_000,
+            role: "review",
+            timeoutMs: 250,
+          })
+        ).rejects.toThrow(/wall-clock timeout/);
+        expect(Date.now() - started).toBeLessThan(4_000);
+        const row = readRunTelemetry("review-idle-disabled");
+        expect(row?.status).toBe("timeout");
+        expect(row?.error).toMatch(/wall-clock timeout/);
       }
     );
   }, 60_000);

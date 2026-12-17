@@ -1,5 +1,10 @@
 import type { AppSpec } from "./app-spec";
 import { seedUuid } from "./seed";
+import {
+  evaluateSeedRowsForCreate,
+  projectSeedRowsForSpec,
+  type SeedValidationIssue,
+} from "./app-seed";
 
 /**
  * Candidate runtime app-spec application (App Spec v1).
@@ -115,11 +120,12 @@ function normalizeRefName(value: string): string {
  * between seed rows resolve atomically; UUID values pass through, and
  * unknown/ambiguous names fail closed before anything is posted.
  */
-function resolveSeedRelations(
+export function resolveSeedRelations(
   spec: unknown,
   rows: AppSeedRow[],
   seedNamespace: string,
-  organizationId: string
+  organizationId: string,
+  errorPrefix = `apply app spec failed for organization ${organizationId}`
 ): { entity: string; key: string; id: string; data: Record<string, unknown> }[] {
   const meta = seedEntityMeta(spec);
   const withIds = rows.map((row) => ({
@@ -173,12 +179,12 @@ function resolveSeedRelations(
       const ids = indexFor(targetEntity).get(normalizeRefName(trimmed));
       if (!ids || ids.size === 0) {
         throw new Error(
-          `apply app spec failed for organization ${organizationId}: seed ${row.entity}/${row.key} field ${fieldKey} references unknown ${targetEntity} "${item}"`
+          `${errorPrefix}: seed ${row.entity}/${row.key} field ${fieldKey} references unknown ${targetEntity} "${item}"`
         );
       }
       if (ids.size > 1) {
         throw new Error(
-          `apply app spec failed for organization ${organizationId}: seed ${row.entity}/${row.key} field ${fieldKey} has ambiguous ${targetEntity} "${item}"`
+          `${errorPrefix}: seed ${row.entity}/${row.key} field ${fieldKey} has ambiguous ${targetEntity} "${item}"`
         );
       }
       return [...ids][0];
@@ -202,6 +208,64 @@ function resolveSeedRelations(
     }
     return { ...row, data };
   });
+}
+
+export interface PreparedSeedRow {
+  entity: string;
+  key: string;
+  id: string;
+  data: Record<string, unknown>;
+}
+
+export function formatSeedValidationIssues(issues: SeedValidationIssue[]): string {
+  return issues
+    .slice(0, 20)
+    .map((issue) => `${issue.path}: ${issue.message}`)
+    .join("; ");
+}
+
+/**
+ * Single source of truth for the seed rows sent to the runtime apply endpoint
+ * (and represented in `app-spec/seed.json`): project brief rows onto the
+ * effective spec, resolve relation names to deterministic seed ids, then
+ * evaluate create rules/defaults so derived fields match the runtime create
+ * path. Fails closed with actionable diagnostics on invalid rows/rejections.
+ */
+export function prepareSeedRowsForSpec(input: {
+  spec: AppSpec | unknown;
+  seedRows: AppSeedRow[];
+  /** Slug (or organization id fallback) used for deterministic seed UUIDs. */
+  namespace: string;
+  organizationId?: string;
+  /** Project raw brief rows onto the spec first (drop removed entities/fields). */
+  project?: boolean;
+  errorPrefix?: string;
+}): PreparedSeedRow[] {
+  const orgId = input.organizationId ?? input.namespace;
+  const errorPrefix =
+    input.errorPrefix ?? `apply app spec failed for organization ${orgId}`;
+  const specRows = input.project
+    ? projectSeedRowsForSpec(input.seedRows, input.spec as AppSpec)
+    : input.seedRows;
+  const resolved = resolveSeedRelations(
+    input.spec,
+    specRows,
+    input.namespace,
+    orgId,
+    errorPrefix
+  );
+  const evaluated = evaluateSeedRowsForCreate(input.spec as AppSpec, resolved);
+  if (evaluated.issues.length > 0) {
+    throw new Error(
+      `${errorPrefix}: seed validation failed: ${formatSeedValidationIssues(evaluated.issues)}`
+    );
+  }
+  return evaluated.rows.map((row) => ({
+    entity: row.entity,
+    key: row.key,
+    id: row.id,
+    data: row.data,
+  }));
 }
 
 function formatErrorEnvelope(body: unknown, fallback: string): string {
@@ -283,12 +347,12 @@ export async function applyAppSpecToCandidate(
     typeof input.slug === "string" && input.slug.trim().length > 0
       ? input.slug.trim()
       : input.organizationId.trim();
-  const resolvedSeed = resolveSeedRelations(
-    input.spec,
-    input.seedRows,
-    seedNamespace,
-    input.organizationId.trim()
-  );
+  const resolvedSeed = prepareSeedRowsForSpec({
+    spec: input.spec,
+    seedRows: input.seedRows,
+    namespace: seedNamespace,
+    organizationId: input.organizationId.trim(),
+  });
   const payload = {
     organizationId: input.organizationId,
     spec: input.spec,

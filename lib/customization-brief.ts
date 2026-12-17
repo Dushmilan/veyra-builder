@@ -1,5 +1,6 @@
 import { getDb, runMigrations } from "./db";
 import { validateAppSpec, type AppSpec } from "./app-spec";
+import { evaluateSeedRowsForCreate, projectSeedRowsForSpec } from "./app-seed";
 
 /**
  * Builder-side customization brief domain: the canonical App Spec v1
@@ -442,6 +443,31 @@ function assertSeedRows(value: unknown): SeedRow[] {
 }
 
 /**
+ * Normalize brief seed rows from the single source of truth: project onto
+ * the blueprint spec, apply create rules/defaults, and fail closed with
+ * actionable row diagnostics. Used by both setup-time row derivation and
+ * explicit revision saves so brief `seedRows` already contain derived fields.
+ */
+function normalizeBriefSeedRows(spec: AppSpec, rows: SeedRow[]): SeedRow[] {
+  const projected = projectSeedRowsForSpec(rows, spec);
+  const evaluated = evaluateSeedRowsForCreate(spec, projected, {
+    allowUnresolvedRelations: true,
+  });
+  if (evaluated.issues.length > 0) {
+    const details = evaluated.issues
+      .slice(0, 20)
+      .map((issue) => `${issue.path}: ${issue.message}`)
+      .join("; ");
+    throw new Error(`invalid seedRows for blueprint spec: ${details}`);
+  }
+  return evaluated.rows.map((row) => ({
+    entity: row.entity,
+    key: row.key,
+    data: row.data,
+  }));
+}
+
+/**
  * Append a new immutable brief revision for an org. The revision number is
  * computed as MAX(revision)+1 inside a single transaction. Omitted optional
  * fields inherit from the latest revision (so saving blueprint edits never
@@ -468,7 +494,7 @@ export function saveBriefRevision(input: SaveBriefRevisionInput): BriefRevision 
     if (!isRecord(setupData)) throw new Error("invalid setupData: expected an object");
     const seedRows =
       input.seedRows !== undefined
-        ? assertSeedRows(input.seedRows)
+        ? normalizeBriefSeedRows(blueprint.spec, assertSeedRows(input.seedRows))
         : input.setupData !== undefined
           ? buildSeedRows(blueprint, setupData)
           : (prev?.seedRows ?? []);
@@ -663,5 +689,5 @@ export function buildSeedRows(blueprint: AppBlueprint, setupData: SetupData): Se
       });
     }
   }
-  return rows;
+  return normalizeBriefSeedRows(blueprintShape.spec, rows);
 }

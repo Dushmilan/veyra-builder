@@ -61,6 +61,16 @@ function parsePositiveTimeoutMs(raw: string | undefined): number | null {
   return ms > 0 ? ms : null;
 }
 
+function parsePositiveTimeoutNumber(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    const ms = Math.floor(raw);
+    return ms > 0 ? ms : null;
+  }
+  if (typeof raw === "string") return parsePositiveTimeoutMs(raw);
+  return null;
+}
+
 /**
  * Resolve the wall-clock timeout for one agent role. Precedence:
  *   1. BUILDER_PLAN_TIMEOUT_MS / BUILDER_IMPLEMENT_TIMEOUT_MS / BUILDER_REVIEW_TIMEOUT_MS
@@ -77,5 +87,36 @@ export function agentTimeoutMs(
     parsePositiveTimeoutMs(env[TIMEOUT_ENV_KEYS[role]]) ??
     parsePositiveTimeoutMs(env[FALLBACK_TIMEOUT_ENV_KEY]) ??
     DEFAULT_AGENT_TIMEOUT_MS[role]
+  );
+}
+
+/** Optional per-stage timeout context carried by the pipeline. */
+export interface StageTimeoutContext {
+  /** Pipeline-wide wall-clock fallback forwarded to every agent role. */
+  timeoutMs?: number;
+  /** Per-role overrides (plan / implement / review); win over timeoutMs. */
+  stageTimeouts?: Partial<Record<AgentRole, number>>;
+}
+
+/**
+ * Resolve the concrete wall-clock budget for one pipeline stage turn.
+ * Precedence:
+ *   1. explicit per-role `stageTimeouts[role]` (positive finite number)
+ *   2. explicit pipeline-wide `timeoutMs`
+ *   3. the role env/default resolver `agentTimeoutMs(role, env)`
+ *
+ * Invalid values are ignored at each level rather than silently becoming an
+ * immediate timeout. The pipeline resolves a concrete number once so plan,
+ * implement, and review all receive the same coherent budget context.
+ */
+export function resolveStageTimeoutMs(
+  role: AgentRole,
+  context: StageTimeoutContext = {},
+  env: Partial<NodeJS.ProcessEnv> = process.env,
+): number {
+  return (
+    parsePositiveTimeoutNumber(context.stageTimeouts?.[role]) ??
+    parsePositiveTimeoutNumber(context.timeoutMs) ??
+    agentTimeoutMs(role, env)
   );
 }

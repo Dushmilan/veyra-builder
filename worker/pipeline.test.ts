@@ -409,7 +409,7 @@ function harness(
     promote: [] as number[],
     discard: [] as number[],
     capture: [] as Array<{ versionId: number; attempt: number; token: string; targets: string[] }>,
-    review: [] as Array<{ candidateShots: string[]; referenceShots: string[]; attempt: number }>,
+    review: [] as Array<{ candidateShots: string[]; referenceShots: string[]; attempt: number; timeoutMs?: number }>,
     health: [] as number[],
   };
   let planIdx = 0;
@@ -499,6 +499,7 @@ function harness(
         candidateShots: [...rargs.candidateShots],
         referenceShots: [...rargs.referenceShots],
         attempt: rargs.attempt,
+        timeoutMs: rargs.timeoutMs,
       });
       const report = state.reports[Math.min(reportIdx++, state.reports.length - 1)] ?? { verdict: "pass", defects: [] } as ReviewReport;
       return report;
@@ -1511,6 +1512,24 @@ describe("worktree reset for retries and corrections", () => {
     expect(gitIn(wt, ["status", "--porcelain"])).toBe("");
     expect(existsSync(join(wt, "leftover.test.ts"))).toBe(false);
 
+    // The discarded uncommitted edits are preserved in a durable snapshot ref
+    // and exposed on the failed stage artifact, including untracked files.
+    const failedArtifact = stageArtifact(iterationId, "implement")!;
+    expect(failedArtifact.failure).toMatchObject({ kind: "timeout" });
+    expect(failedArtifact.timeout).toBe(true);
+    expect(failedArtifact.resume).toEqual({ attempt: 0, stage: "implement" });
+    const snapshot = failedArtifact.worktreeSnapshot as {
+      ref: string;
+      commitSha: string;
+      baseSha: string;
+    };
+    expect(snapshot.ref).toMatch(/^refs\/veyra\/snapshots\//);
+    expect(snapshot.baseSha).toBe(baseSha);
+    expect(gitIn(wt, ["rev-parse", snapshot.ref])).toBe(snapshot.commitSha);
+    expect(gitIn(wt, ["show", `${snapshot.ref}:app.txt`])).toBe("partial timed-out edit");
+    expect(gitIn(wt, ["show", `${snapshot.ref}:leftover.test.ts`])).toBe("dirty");
+    expect(iterationRow(iterationId).error).toContain(snapshot.ref);
+
     // Simulate dirty leftovers surviving a crash before resume.
     writeFileSync(join(wt, "app.txt"), "leftover from failed attempt\n");
     writeFileSync(join(wt, "late-leftover.test.ts"), "dirty\n");
@@ -1523,6 +1542,44 @@ describe("worktree reset for retries and corrections", () => {
     expect(observed[0].porcelain).toBe("");
     expect(existsSync(join(wt, "late-leftover.test.ts"))).toBe(false);
     expect(readFileSync(join(wt, "app.txt"), "utf8")).toBe("fixed after timeout\n");
+  });
+
+  test("pipeline timeout context propagates to plan, implement, and review; per-stage overrides win", async () => {
+    const slug = "wt-timeout-context";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness();
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      deps: { ...h.deps, timeoutMs: 1_800_000 },
+    });
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.plan.map((c) => c.timeoutMs)).toEqual([1_800_000]);
+    expect(h.calls.implement.map((c) => c.timeoutMs)).toEqual([1_800_000]);
+    expect(h.calls.review.map((c) => c.timeoutMs)).toEqual([1_800_000]);
+
+    const slug2 = "wt-timeout-stages";
+    const seeded2 = await seedOrg(slug2);
+    const h2 = harness();
+    const iterationId2 = createIteration(slug2, seeded2.feedbackIds);
+    await runPipeline({
+      iterationId: iterationId2,
+      slug: slug2,
+      kind: "iteration",
+      feedbackIds: seeded2.feedbackIds,
+      deps: {
+        ...h2.deps,
+        timeoutMs: 1_800_000,
+        stageTimeouts: { plan: 600_000, review: 3_600_000 },
+      },
+    });
+    expect(iterationRow(iterationId2).status).toBe("completed");
+    expect(h2.calls.plan.map((c) => c.timeoutMs)).toEqual([600_000]);
+    expect(h2.calls.implement.map((c) => c.timeoutMs)).toEqual([1_800_000]);
+    expect(h2.calls.review.map((c) => c.timeoutMs)).toEqual([3_600_000]);
   });
 });
 

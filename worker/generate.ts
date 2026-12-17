@@ -59,6 +59,8 @@ export interface GenerateDeps {
   isBudgetExhausted?: (slug: string) => boolean;
   /** Wall-clock cap for pipeline agent turns (default: 30 min — first builds are long). */
   timeoutMs?: number;
+  /** Optional per-stage wall-clock overrides (plan/implement/review); win over timeoutMs. */
+  stageTimeouts?: PipelineDeps["stageTimeouts"];
   /** Ledger reserve (default: real reserveTokens). */
   reserveTokens?: (sessionId: number, n: number) => number;
   /** Pre-run estimate (default: real estimateTokens). */
@@ -173,6 +175,7 @@ function buildPipelineDeps(
   out.validateCommit ??= deps.validateCommit ?? ((sha: string) => defaultValidateCommit(sha, { recordRun: false }));
   out.recordVersion ??= deps.recordVersion;
   out.timeoutMs ??= deps.timeoutMs ?? 30 * 60_000;
+  out.stageTimeouts ??= deps.stageTimeouts;
   out.latestBrief ??= deps.getLatestBriefRevision ?? deps.pipeline?.latestBrief ?? defaultGetLatestBriefRevision;
   out.applyAppSpec ??= deps.applyAppSpec;
   out.prepareCandidate ??= async () => {

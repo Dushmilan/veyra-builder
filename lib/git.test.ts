@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeEach, afterEach } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
   branchFor,
@@ -10,6 +10,7 @@ import {
   mirrorPath,
   resolveSourceSha,
   sourceRef,
+  snapshotWorktree,
   sourceRepo,
   syncMirror,
 } from "./git";
@@ -139,5 +140,44 @@ describe("worktree baselines", () => {
     // But a NEW org branches from the new SHA.
     const b = ensureWorktree("globex");
     expect(git(["rev-parse", "HEAD"], b.path)).toBe(sha2);
+  });
+});
+
+describe("snapshotWorktree", () => {
+  test("captures tracked modifications/deletions/untracked files without moving HEAD, index, or worktree", () => {
+    const repo = join(dir, "snap-repo");
+    mkdirSync(repo, { recursive: true });
+    git(["init", "-q"], repo);
+    git(["config", "user.email", "test@example.com"], repo);
+    git(["config", "user.name", "Test"], repo);
+    writeFileSync(join(repo, "keep.txt"), "base\n");
+    writeFileSync(join(repo, "delete-me.txt"), "gone soon\n");
+    git(["add", "-A"], repo);
+    git(["commit", "-qm", "baseline"], repo);
+    const head = git(["rev-parse", "HEAD"], repo);
+
+    // Clean tree -> null (nothing to preserve), no ref created.
+    expect(snapshotWorktree(repo, { ref: "refs/veyra/snapshots/clean" })).toBeNull();
+
+    writeFileSync(join(repo, "keep.txt"), "modified\n");
+    writeFileSync(join(repo, "untracked.txt"), "new file\n");
+    git(["rm", "-q", "delete-me.txt"], repo);
+
+    const snap = snapshotWorktree(repo, {
+      ref: "refs/veyra/snapshots/test/attempt-0",
+      message: "test snapshot",
+    });
+    expect(snap).not.toBeNull();
+    expect(snap!.baseSha).toBe(head);
+    expect(snap!.commitSha).not.toBe(head);
+    // Ref points at snapshot commit; contents are the working tree state.
+    expect(git(["rev-parse", snap!.ref], repo)).toBe(snap!.commitSha);
+    expect(git(["show", `${snap!.ref}:keep.txt`], repo)).toBe("modified");
+    expect(git(["show", `${snap!.ref}:untracked.txt`], repo)).toBe("new file");
+    expect(() => git(["show", `${snap!.ref}:delete-me.txt`], repo)).toThrow();
+    // HEAD and working tree/index remain untouched (still dirty on the branch).
+    expect(git(["rev-parse", "HEAD"], repo)).toBe(head);
+    expect(readFileSync(join(repo, "keep.txt"), "utf8")).toBe("modified\n");
+    expect(git(["status", "--porcelain"], repo)).toContain(" M keep.txt");
   });
 });

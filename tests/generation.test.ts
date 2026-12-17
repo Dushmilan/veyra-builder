@@ -280,35 +280,39 @@ describe("front door: create org → generate → iterate → approve → releas
     });
     const seen: { role?: string; timeoutMs?: number }[] = [];
     const base = greenGenerateDeps({ head: SHA_V1 });
-    const capturing = {
-      ...base,
-      pipeline: {
-        ...(base.pipeline ?? {}),
-        runAgent: (async (args: { role?: string; timeoutMs?: number }) => {
-          seen.push({ role: args.role, timeoutMs: args.timeoutMs });
-          if (args.role === "plan") {
-            return { commitSha: "0".repeat(40), sessionId: "ses_plan", usage: { input: 1, output: 1, total: 2 }, finalText: planContractJson(), role: "plan" };
-          }
-          if (args.role === "review") {
-            return { commitSha: SHA_V1, sessionId: "ses_review", usage: { input: 1, output: 1, total: 2 }, finalText: JSON.stringify({ verdict: "pass", defects: [] }), role: "review" };
-          }
-          return {
-            commitSha: SHA_V1,
-            sessionId: "ses_test",
-            usage: { input: 1, output: 1, total: 2 },
-            finalText: "ok",
-            role: "implement",
-          };
-        }) as PipelineDeps["runAgent"],
-      },
+    const pipeline: PipelineDeps = {
+      ...(base.pipeline ?? {}),
+      runAgent: (async (args: { role?: string; timeoutMs?: number }) => {
+        seen.push({ role: args.role, timeoutMs: args.timeoutMs });
+        if (args.role === "plan") {
+          return { commitSha: "0".repeat(40), sessionId: "ses_plan", usage: { input: 1, output: 1, total: 2 }, finalText: planContractJson(), role: "plan" };
+        }
+        if (args.role === "review") {
+          return { commitSha: SHA_V1, sessionId: "ses_review", usage: { input: 1, output: 1, total: 2 }, finalText: JSON.stringify({ verdict: "pass", defects: [] }), role: "review" };
+        }
+        return {
+          commitSha: SHA_V1,
+          sessionId: "ses_test",
+          usage: { input: 1, output: 1, total: 2 },
+          finalText: "ok",
+          role: "implement",
+        };
+      }) as PipelineDeps["runAgent"],
     };
+    // Exercise the real review wrapper: review must receive the pipeline's
+    // 30-minute budget instead of falling back to the 5-minute role default.
+    delete pipeline.runReview;
+    const capturing = { ...base, pipeline };
     await generateInitialVersion("timeout", capturing);
-    // Pipeline semantics (fix round 1, I3): plan+implement turns run (the
-    // review is faked at runReview level), so assert on implement turns.
-    const implementTimeouts = () => seen.filter((s) => s.role === "implement").map((s) => s.timeoutMs);
-    expect(implementTimeouts()).toEqual([30 * 60_000]);
+    const timeoutsFor = (role: string) =>
+      seen.filter((s) => s.role === role).map((s) => s.timeoutMs);
+    expect(timeoutsFor("plan")).toEqual([30 * 60_000]);
+    expect(timeoutsFor("implement")).toEqual([30 * 60_000]);
+    expect(timeoutsFor("review")).toEqual([30 * 60_000]);
     await generateInitialVersion("timeout", { ...capturing, timeoutMs: 12345 });
-    expect(implementTimeouts()).toEqual([30 * 60_000, 12345]);
+    expect(timeoutsFor("plan")).toEqual([30 * 60_000, 12345]);
+    expect(timeoutsFor("implement")).toEqual([30 * 60_000, 12345]);
+    expect(timeoutsFor("review")).toEqual([30 * 60_000, 12345]);
   });
 
   test("credential preflight fails the job before provisioning anything", async () => {    createOrganization({

@@ -88,11 +88,23 @@ export function latestIterationByStatusFor(
   return row ? toLoopIterationStatus(row) : null;
 }
 
+/** Preserved worktree snapshot metadata recorded on a failed implement stage. */
+export interface OperatorStageSnapshot {
+  ref: string;
+  commitSha: string;
+  baseSha: string;
+  createdAt?: string;
+}
+
 /** One stage of an iteration's current attempt (latest row per stage). */
 export interface OperatorStageRow {
   stage: string;
   status: string;
   error: string | null;
+  /** Present when a failed implement stage preserved uncommitted edits. */
+  snapshot?: OperatorStageSnapshot;
+  /** Failure classification from the stage artifact (timeout/stagnation/failed). */
+  failureKind?: string;
 }
 
 /**
@@ -124,13 +136,16 @@ export interface IterationOperatorDetail {
   overrideEligible: boolean;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
 function parseArtifactRecord(raw: string | null): Record<string, unknown> | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
+    return asRecord(JSON.parse(raw) as unknown);
   } catch {
     return null;
   }
@@ -209,7 +224,25 @@ function buildOperatorDetail(row: OperatorIterationRow): IterationOperatorDetail
   ];
   const stages: OperatorStageRow[] = orderedStages.map((stage) => {
     const latest = latestByStage.get(stage)!;
-    return { stage, status: latest.status, error: latest.error };
+    const row: OperatorStageRow = { stage, status: latest.status, error: latest.error };
+    const artifact = parseArtifactRecord(latest.artifactJson ?? null);
+    const snap = asRecord(artifact?.worktreeSnapshot);
+    if (
+      snap &&
+      typeof snap.ref === "string" &&
+      typeof snap.commitSha === "string" &&
+      typeof snap.baseSha === "string"
+    ) {
+      row.snapshot = {
+        ref: snap.ref,
+        commitSha: snap.commitSha,
+        baseSha: snap.baseSha,
+        ...(typeof snap.createdAt === "string" ? { createdAt: snap.createdAt } : {}),
+      };
+    }
+    const failure = asRecord(artifact?.failure);
+    if (failure && typeof failure.kind === "string") row.failureKind = failure.kind;
+    return row;
   });
 
   const { report, defectError } = loadOperatorReport(

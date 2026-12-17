@@ -200,6 +200,30 @@ describe("stage persistence", () => {
     expect(row.finished_at).not.toBeNull();
   });
 
+  test("failStage stores an optional failure artifact and leaves an existing artifact untouched when omitted", () => {
+    const id = seedIteration("running");
+    const withArtifact = startStage(id, 0, "implement");
+    failStage(withArtifact, "wall-clock timeout", {
+      failure: { kind: "timeout" },
+      worktreeSnapshot: { ref: "refs/veyra/snapshots/x", commitSha: "a".repeat(40) },
+    });
+    const row = stageRow(withArtifact);
+    expect(row.status).toBe("failed");
+    expect(row.error).toBe("wall-clock timeout");
+    expect(JSON.parse(row.artifact_json!)).toMatchObject({
+      failure: { kind: "timeout" },
+      worktreeSnapshot: { ref: "refs/veyra/snapshots/x" },
+    });
+
+    // A pre-existing artifact (override write-ahead) survives a fail without artifact.
+    const existing = startStage(id, 0, "implement");
+    getDb()
+      .prepare("UPDATE iteration_stages SET artifact_json = ? WHERE id = ?")
+      .run(JSON.stringify({ actor: "operator" }), existing);
+    failStage(existing, "failed later");
+    expect(JSON.parse(stageRow(existing).artifact_json!)).toEqual({ actor: "operator" });
+  });
+
   test("passStage/failStage reject unknown stage ids", () => {
     expect(() => passStage(999_999, {})).toThrow(/unknown iteration stage id/);
     expect(() => failStage(999_999, "x")).toThrow(/unknown iteration stage id/);

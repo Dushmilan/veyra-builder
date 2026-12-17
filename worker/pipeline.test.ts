@@ -2342,4 +2342,185 @@ describe("App Spec v1 runtime integration", () => {
     expect(artifact.skippedKeys).toEqual([]);
     expect(orgId).toBeTruthy();
   });
+
+  test("agent prompts include bounded applied-runtime diagnostics with derived seed coverage and recent apply state", async () => {
+    const slug = "brief-diagnostics-org";
+    const { feedbackIds } = await seedOrg(slug, ["fix the reorder flag"]);
+    const stockSpec: AppSpec = {
+      specVersion: 1,
+      app: {
+        name: "Pharmacy stock",
+        tagline: "Keep shelves stocked",
+        timezone: "UTC",
+        currency: "USD",
+      },
+      entities: [
+        {
+          key: "stock_items",
+          name: "Stock item",
+          pluralName: "Stock items",
+          titleField: "name",
+          fields: [
+            { key: "name", label: "Name", type: "text", required: true },
+            { key: "quantity", label: "Quantity", type: "number", required: true },
+            { key: "reorder_level", label: "Reorder level", type: "number", default: 5 },
+            {
+              key: "reorder_needed",
+              label: "Reorder needed",
+              type: "boolean",
+              default: false,
+            },
+          ],
+          views: [
+            {
+              key: "stock_table",
+              name: "Stock",
+              type: "table",
+              columns: ["name", "quantity", "reorder_needed"],
+            },
+          ],
+        },
+      ],
+      rules: [
+        {
+          key: "flag_reorder_on_create",
+          trigger: { entity: "stock_items", event: "create" },
+          effects: [{ type: "setField", field: "reorder_needed", value: true }],
+        },
+      ],
+      dashboards: [],
+      navigation: [{ label: "Stock", entity: "stock_items" }],
+    };
+    const brief: BriefRevision = {
+      ...briefFixture(),
+      blueprint: { spec: stockSpec, setupForm: { sections: [] } },
+      seedRows: [
+        {
+          entity: "stock_items",
+          key: "amoxicillin-250",
+          data: { name: "Amoxicillin 250mg", quantity: 3, reorder_level: 5 },
+        },
+        {
+          entity: "stock_items",
+          key: "ibuprofen-200",
+          data: {
+            name: "Ibuprofen 200mg",
+            quantity: 20,
+            reorder_level: 5,
+            reorder_needed: false,
+          },
+        },
+      ],
+    };
+    const wt = worktreePathFor(slug);
+    mkdirSync(join(wt, "app-spec"), { recursive: true });
+    writeFileSync(join(wt, "app-spec", "app.json"), JSON.stringify(stockSpec));
+
+    const h = harness({
+      contract: contractFixture({
+        allowedPaths: ["frontend/**", "app-spec/app.json"],
+        appSpec: stockSpec,
+      }),
+    });
+    h.state.reports = [
+      { verdict: "correction", defects: [defect("D9", "high")] },
+      { verdict: "pass", defects: [] },
+    ];
+    const applyCalls: PipelineAppApplyInput[] = [];
+    h.deps.applyAppSpec = async (input) => {
+      applyCalls.push(input);
+      return applyResult({
+        specChanged: false,
+        seedCreated: 1,
+        seedUpdated: 1,
+        seedSkipped: 0,
+      });
+    };
+
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      brief,
+      deps: h.deps,
+    });
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(applyCalls).toHaveLength(2);
+
+    const extractDiagnostics = (prompt: string): Record<string, any> => {
+      const match = prompt.match(
+        /=== APPLIED RUNTIME DIAGNOSTICS \(read-only snapshot\) ===[\s\S]*?```json\n([\s\S]*?)\n```\n=== END APPLIED RUNTIME DIAGNOSTICS ===/
+      );
+      expect(match).not.toBeNull();
+      return JSON.parse(match![1]!) as Record<string, any>;
+    };
+
+    const planDiag = extractDiagnostics(h.calls.plan[0]!.prompt);
+    const firstImplDiag = extractDiagnostics(h.calls.implementPrompts[0]!);
+    const secondImplDiag = extractDiagnostics(h.calls.implementPrompts[h.calls.implementPrompts.length - 1]!);
+
+    for (const diag of [planDiag, firstImplDiag, secondImplDiag]) {
+      expect(diag.appliedSpec.source).toBe("committed-app-spec");
+      expect(diag.appliedSpec.entities[0].fields).toContain("reorder_needed:boolean");
+      expect(diag.appliedSpec.rules[0].effects).toContain("setField:reorder_needed");
+      expect(diag.derivedFields).toHaveLength(1);
+      expect(diag.derivedFields[0]).toMatchObject({
+        entity: "stock_items",
+        field: "reorder_needed",
+        inSpec: true,
+        seed: {
+          rowCount: 2,
+          present: 1,
+          missing: 1,
+          status: "missing",
+          samples: [
+            { key: "amoxicillin-250", present: false, value: null },
+            { key: "ibuprofen-200", present: true, value: false },
+          ],
+        },
+      });
+      expect(diag.seedSummary.entities).toEqual([
+        {
+          entity: "stock_items",
+          count: 2,
+          keys: ["amoxicillin-250", "ibuprofen-200"],
+        },
+      ]);
+      expect(diag.capabilities.spec).toContain("app-spec-v1");
+      expect(diag.capabilities.runtime).toContain("internal-app-apply");
+      expect(diag.endpoints.readyz).toBe("/api/v1/readyz");
+      expect(diag.endpoints.apply).toBe("/api/v1/internal/app/apply");
+      expect(diag.endpoints.previewUrl).toBe(`http://org-${slug}.localhost`);
+      expect(diag.ports.active.apiPort).not.toBeNull();
+      const paths = diag.inspectionPaths.map((p: { path: string }) => p.path);
+      expect(paths).toContain("app-spec/app.json");
+      expect(paths).toContain("app-spec/seed.json");
+      expect(paths).toContain(`/orgs/${seedUuid(slug, "org")}/app/stock_items`);
+      // Never leak runtime credentials/tokens into prompt diagnostics.
+      const rawDiag = JSON.stringify(diag);
+      expect(rawDiag).not.toContain("local-dev-internal-token");
+      expect(rawDiag).not.toMatch(/internalToken|DATABASE_URL|password/i);
+      expect(rawDiag).not.toContain("postgres://");
+    }
+
+    // First attempt has no prior apply; the correction attempt sees the
+    // attempt-0 apply result without any DB/file exploration.
+    expect(planDiag.recentApply).toEqual([]);
+    expect(firstImplDiag.recentApply).toEqual([]);
+    expect(secondImplDiag.recentApply).toEqual([
+      expect.objectContaining({
+        iterationId,
+        attempt: 0,
+        stage: "stage",
+        specVersion: 1,
+        specChanged: false,
+        seedCreated: 1,
+        seedUpdated: 1,
+        seedSkipped: 0,
+      }),
+    ]);
+    expect(secondImplDiag.recentDeploy.activeVersion).not.toBeNull();
+  });
 });

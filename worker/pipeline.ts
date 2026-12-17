@@ -56,6 +56,12 @@ import {
 import { isIterationCancelled } from "./cancel";
 import { buildProjectContext } from "./project-context";
 import {
+  buildRuntimeDiagnostics,
+  formatRuntimeDiagnosticsBlock,
+  loadRuntimeDiagnosticsState,
+  type RuntimeDiagnosticsSpecSource,
+} from "../lib/runtime-diagnostics";
+import {
   recordVersion as realRecordVersion,
   validateCommit as realValidateCommit,
   type RecordVersionInput,
@@ -475,12 +481,51 @@ function formatProjectContext(context: string | undefined): string[] {
   ];
 }
 
+/**
+ * Compact applied-runtime diagnostics for agent prompts. Best-effort: any
+ * read/parse/DB failure returns "" so diagnostics can never fail a stage.
+ */
+function runtimeDiagnosticsBlockFor(ctx: ExecContext, attempt: number): string {
+  try {
+    const committed = parseValidAppSpec(readWorktreeAppSpecText(ctx.slug));
+    const briefSpec = ctx.brief?.blueprint?.spec ?? null;
+    const briefValidated = briefSpec ? parseValidAppSpec(JSON.stringify(briefSpec)) : null;
+    const spec = committed ?? briefValidated;
+    const source: RuntimeDiagnosticsSpecSource = committed
+      ? "committed-app-spec"
+      : briefValidated
+        ? "brief-blueprint"
+        : "none";
+    const rawSeedRows =
+      ctx.brief && Array.isArray(ctx.brief.seedRows) ? ctx.brief.seedRows : [];
+    const seedRows = spec ? projectSeedRowsForSpec(rawSeedRows, spec) : [];
+    const state = loadRuntimeDiagnosticsState(ctx.slug, {
+      candidateVersionId: ctx.versionId,
+      candidateApiPort: ctx.apiPort,
+    });
+    const diagnostics = buildRuntimeDiagnostics({
+      slug: ctx.slug,
+      kind: ctx.kind,
+      iterationId: ctx.iterationId,
+      attempt,
+      spec,
+      specSource: source,
+      seedRows,
+      state,
+    });
+    return formatRuntimeDiagnosticsBlock(diagnostics);
+  } catch {
+    return "";
+  }
+}
+
 function buildPlanPrompt(args: {
   slug: string;
   kind: PipelineKind;
   items: FeedbackRow[];
   profile?: unknown;
   projectContext?: string;
+  runtimeDiagnostics?: string;
   brief?: BriefRevision | null;
   currentAppSpec?: string | null;
 }): string {
@@ -493,6 +538,11 @@ function buildPlanPrompt(args: {
   const projectLines = formatProjectContext(args.projectContext);
   if (projectLines.length > 0) {
     lines.push(...projectLines);
+    lines.push("");
+  }
+  const runtimeDiagnostics = (args.runtimeDiagnostics ?? "").trim();
+  if (runtimeDiagnostics) {
+    lines.push(runtimeDiagnostics);
     lines.push("");
   }
   if (args.brief) {
@@ -671,6 +721,7 @@ function buildImplementPrompt(args: {
   correction?: CorrectionContext;
   evidence?: EvidenceAttachment[];
   projectContext?: string;
+  runtimeDiagnostics?: string;
   brief?: BriefRevision | null;
   currentAppSpec?: string | null;
 }): string {
@@ -717,6 +768,8 @@ function buildImplementPrompt(args: {
   parts.push(RECONCILIATION_RULES);
   const projectLines = formatProjectContext(args.projectContext);
   if (projectLines.length > 0) parts.push(projectLines.join("\n"));
+  const runtimeDiagnostics = (args.runtimeDiagnostics ?? "").trim();
+  if (runtimeDiagnostics) parts.push(runtimeDiagnostics);
   parts.push(
     [
       "TASK CONTRACT (scope is a gate: touching paths outside allowedPaths, or any protected/excluded path, fails validation):",
@@ -1551,6 +1604,7 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
     items,
     profile: ctx.profile,
     projectContext: projectContextFor(ctx.slug),
+    runtimeDiagnostics: runtimeDiagnosticsBlockFor(ctx, attempt),
     brief: ctx.brief,
     currentAppSpec: ctx.kind === "iteration" ? readWorktreeAppSpecText(ctx.slug) : null,
   });
@@ -1630,6 +1684,7 @@ async function runImplementStage(
     correction,
     evidence,
     projectContext: projectContextFor(ctx.slug),
+    runtimeDiagnostics: runtimeDiagnosticsBlockFor(ctx, attempt),
     brief: ctx.brief,
     currentAppSpec: ctx.kind === "iteration" ? readWorktreeAppSpecText(ctx.slug) : null,
   });

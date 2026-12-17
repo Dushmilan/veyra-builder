@@ -7,6 +7,7 @@ import { listFeedback } from "../../../lib/feedback";
 import { isBudgetExhausted } from "../../../worker/release";
 import { getGenerationStatus } from "../../../worker/generate";
 import { iterationOperatorDetailFor } from "../../../lib/loop-status";
+import { PipelineProgressLive } from "./pipeline-progress-live";
 import { loadApprovalDisplays } from "../../releases/page";
 import {
   generateAction,
@@ -259,6 +260,14 @@ export default async function OrgDashboardPage({
                 phase {pipeline.phase ?? "—"} · attempt {pipeline.attempt}
               </span>
             </p>
+            <PipelineProgressLive
+              slug={slug}
+              initialProgress={pipeline.progress}
+              initialIterationId={pipeline.id}
+              initialStatus={pipeline.status}
+              initialStage={pipeline.phase}
+              initialAttempt={pipeline.attempt}
+            />
             {pipeline.error ? (
               <p style={{ fontSize: 13, color: "#b91c1c" }} data-testid="iteration-error">
                 {pipeline.error}

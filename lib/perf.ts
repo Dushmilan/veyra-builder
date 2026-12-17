@@ -82,19 +82,59 @@ export interface ModelAgentStats {
   firstEditAvgMs: number | null;
 }
 
+export interface AgentTokenTotals {
+  input: number;
+  output: number;
+  total: number;
+}
+
 export interface AgentRunsPerf {
   count: number;
   byStage: Record<string, number>;
   byModel: Record<string, ModelAgentStats>;
   byStatus: Record<string, number>;
+  /** Runs with a usable duration (known, never fabricated for missing rows). */
   runsWithDuration: number;
+  runsMissingDuration: number;
+  /** Runs with parseable non-empty usage_json telemetry. */
+  runsWithUsage: number;
+  runsMissingUsage: number;
+  /** Runs with persisted tool/edit counts (coverage for activity metrics). */
+  runsWithToolCalls: number;
+  runsMissingToolCalls: number;
+  runsWithEditCalls: number;
+  runsMissingEditCalls: number;
   durationMs: number | null;
   avgDurationMs: number | null;
   toolCalls: number | null;
   editCalls: number | null;
   toolCallsPerEdit: number | null;
   firstEdit: FirstEditStats | null;
-  tokens: { input: number; output: number; total: number } | null;
+  tokens: AgentTokenTotals | null;
+  /**
+   * Failed/timed-out/stagnant runs are kept in the totals above and also
+   * broken out here so their cost/time is visible rather than lost inside
+   * mixed averages. Missing telemetry stays null (runsWithUsage shows how
+   * many failed runs actually contributed token data).
+   */
+  failedRuns: number;
+  failedByStatus: Record<string, number>;
+  failedRunsWithUsage: number;
+  failedDurationMs: number | null;
+  failedAvgDurationMs: number | null;
+  failedToolCalls: number | null;
+  failedEditCalls: number | null;
+  failedTokens: AgentTokenTotals | null;
+  /** Successful runs broken out separately for non-distorted averages. */
+  succeededRuns: number;
+  succeededRunsWithUsage: number;
+  succeededDurationMs: number | null;
+  succeededAvgDurationMs: number | null;
+  succeededToolCalls: number | null;
+  succeededEditCalls: number | null;
+  succeededTokens: AgentTokenTotals | null;
+  /** Rows whose status is missing/unrecognized (e.g. legacy/active rows). */
+  otherStatusRuns: number;
 }
 
 export interface ValidationCheckPerf {
@@ -491,6 +531,13 @@ function emptyAgentRuns(): AgentRunsPerf {
     byModel: {},
     byStatus: {},
     runsWithDuration: 0,
+    runsMissingDuration: 0,
+    runsWithUsage: 0,
+    runsMissingUsage: 0,
+    runsWithToolCalls: 0,
+    runsMissingToolCalls: 0,
+    runsWithEditCalls: 0,
+    runsMissingEditCalls: 0,
     durationMs: null,
     avgDurationMs: null,
     toolCalls: null,
@@ -498,6 +545,107 @@ function emptyAgentRuns(): AgentRunsPerf {
     toolCallsPerEdit: null,
     firstEdit: null,
     tokens: null,
+    failedRuns: 0,
+    failedByStatus: {},
+    failedRunsWithUsage: 0,
+    failedDurationMs: null,
+    failedAvgDurationMs: null,
+    failedToolCalls: null,
+    failedEditCalls: null,
+    failedTokens: null,
+    succeededRuns: 0,
+    succeededRunsWithUsage: 0,
+    succeededDurationMs: null,
+    succeededAvgDurationMs: null,
+    succeededToolCalls: null,
+    succeededEditCalls: null,
+    succeededTokens: null,
+    otherStatusRuns: 0,
+  };
+}
+
+const FAILED_RUN_STATUSES = new Set([
+  "failed",
+  "timeout",
+  "timed_out",
+  "stagnation",
+  "stagnant",
+  "error",
+  "cancelled",
+  "canceled",
+]);
+const SUCCEEDED_RUN_STATUSES = new Set(["success", "ok", "passed", "completed"]);
+
+function normalizedRunStatus(row: Row, cols: Set<string>): string | null {
+  if (!cols.has("status")) return null;
+  const raw = row.status;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function countFiniteMetric(rows: Row[], cols: Set<string>, column: string): number {
+  if (!cols.has(column)) return 0;
+  let count = 0;
+  for (const row of rows) {
+    if (toFiniteNumber(row[column]) !== null) count += 1;
+  }
+  return count;
+}
+
+function summarizeTokenUsage(
+  rows: Row[],
+  cols: Set<string>
+): { tokens: AgentTokenTotals | null; runsWithUsage: number } {
+  if (!cols.has("usage_json")) return { tokens: null, runsWithUsage: 0 };
+  let input = 0;
+  let output = 0;
+  let total = 0;
+  let runsWithUsage = 0;
+  for (const row of rows) {
+    const usage = parseJsonObject(row.usage_json);
+    if (!usage) continue;
+    const i = toFiniteNumber(usage.input);
+    const o = toFiniteNumber(usage.output);
+    const t = toFiniteNumber(usage.total);
+    if (i === null && o === null && t === null) continue;
+    runsWithUsage += 1;
+    input += i ?? 0;
+    output += o ?? 0;
+    total += t ?? (i ?? 0) + (o ?? 0);
+  }
+  return {
+    tokens: runsWithUsage > 0 ? { input, output, total } : null,
+    runsWithUsage,
+  };
+}
+
+function summarizeRunOutcome(
+  rows: Row[],
+  cols: Set<string>
+): {
+  runs: number;
+  runsWithUsage: number;
+  durationMs: number | null;
+  avgDurationMs: number | null;
+  toolCalls: number | null;
+  editCalls: number | null;
+  tokens: AgentTokenTotals | null;
+} {
+  const durations: number[] = [];
+  for (const row of rows) {
+    const d = runDuration(row, cols);
+    if (d !== null) durations.push(d);
+  }
+  const tokenSummary = summarizeTokenUsage(rows, cols);
+  return {
+    runs: rows.length,
+    runsWithUsage: tokenSummary.runsWithUsage,
+    durationMs: sumNullable(durations),
+    avgDurationMs: average(durations),
+    toolCalls: sumOptionalMetric(rows, cols, "tool_calls"),
+    editCalls: sumOptionalMetric(rows, cols, "edit_calls"),
+    tokens: tokenSummary.tokens,
   };
 }
 
@@ -572,27 +720,26 @@ function summarizeAgentRuns(rows: Row[], cols: Set<string>): AgentRunsPerf {
         }
       : null;
 
-  let tokens: AgentRunsPerf["tokens"] = null;
-  if (cols.has("usage_json")) {
-    let input = 0;
-    let output = 0;
-    let total = 0;
-    let any = false;
-    for (const row of sorted) {
-      const usage = parseJsonObject(row.usage_json);
-      if (!usage) continue;
-      const i = toFiniteNumber(usage.input);
-      const o = toFiniteNumber(usage.output);
-      const t = toFiniteNumber(usage.total);
-      if (i !== null || o !== null || t !== null) {
-        any = true;
-        input += i ?? 0;
-        output += o ?? 0;
-        total += t ?? (i ?? 0) + (o ?? 0);
-      }
+  const tokenSummary = summarizeTokenUsage(sorted, cols);
+  const runsWithToolCalls = countFiniteMetric(sorted, cols, "tool_calls");
+  const runsWithEditCalls = countFiniteMetric(sorted, cols, "edit_calls");
+
+  const failedRows: Row[] = [];
+  const succeededRows: Row[] = [];
+  const failedStatusCounts = new Map<string, number>();
+  for (const row of sorted) {
+    const status = normalizedRunStatus(row, cols);
+    if (!status) continue;
+    const key = status.toLowerCase();
+    if (FAILED_RUN_STATUSES.has(key)) {
+      failedRows.push(row);
+      failedStatusCounts.set(status, (failedStatusCounts.get(status) ?? 0) + 1);
+    } else if (SUCCEEDED_RUN_STATUSES.has(key)) {
+      succeededRows.push(row);
     }
-    if (any) tokens = { input, output, total };
   }
+  const failed = summarizeRunOutcome(failedRows, cols);
+  const succeeded = summarizeRunOutcome(succeededRows, cols);
 
   return {
     count: sorted.length,
@@ -600,13 +747,36 @@ function summarizeAgentRuns(rows: Row[], cols: Set<string>): AgentRunsPerf {
     byModel,
     byStatus: sortedRecord(statusCounts),
     runsWithDuration: durations.length,
+    runsMissingDuration: sorted.length - durations.length,
+    runsWithUsage: tokenSummary.runsWithUsage,
+    runsMissingUsage: sorted.length - tokenSummary.runsWithUsage,
+    runsWithToolCalls,
+    runsMissingToolCalls: sorted.length - runsWithToolCalls,
+    runsWithEditCalls,
+    runsMissingEditCalls: sorted.length - runsWithEditCalls,
     durationMs: sumNullable(durations),
     avgDurationMs: average(durations),
     toolCalls,
     editCalls,
     toolCallsPerEdit,
     firstEdit,
-    tokens,
+    tokens: tokenSummary.tokens,
+    failedRuns: failed.runs,
+    failedByStatus: sortedRecord(failedStatusCounts),
+    failedRunsWithUsage: failed.runsWithUsage,
+    failedDurationMs: failed.durationMs,
+    failedAvgDurationMs: failed.avgDurationMs,
+    failedToolCalls: failed.toolCalls,
+    failedEditCalls: failed.editCalls,
+    failedTokens: failed.tokens,
+    succeededRuns: succeeded.runs,
+    succeededRunsWithUsage: succeeded.runsWithUsage,
+    succeededDurationMs: succeeded.durationMs,
+    succeededAvgDurationMs: succeeded.avgDurationMs,
+    succeededToolCalls: succeeded.toolCalls,
+    succeededEditCalls: succeeded.editCalls,
+    succeededTokens: succeeded.tokens,
+    otherStatusRuns: sorted.length - failed.runs - succeeded.runs,
   };
 }
 
@@ -1372,6 +1542,32 @@ function fmtValidation(validation: ValidationPerf | null): string {
   )}${checks ? ` [${checks}]` : ""}`;
 }
 
+function fmtTokens(tokens: AgentTokenTotals | null): string {
+  if (!tokens) return "null";
+  return `${tokens.total} total (in ${tokens.input}, out ${tokens.output})`;
+}
+
+function fmtOutcomeCost(
+  runs: number,
+  runsWithUsage: number,
+  durationMs: number | null,
+  avgDurationMs: number | null,
+  toolCalls: number | null,
+  editCalls: number | null,
+  tokens: AgentTokenTotals | null
+): string {
+  return `${runs} run(s): duration ${fmtMs(durationMs)} (avg ${fmtMs(
+    avgDurationMs
+  )}), tools ${fmtNumber(toolCalls, 0)}, edits ${fmtNumber(
+    editCalls,
+    0
+  )}, tokens ${fmtTokens(tokens)} (usage ${runsWithUsage}/${runs})`;
+}
+
+function fmtAgentCoverage(agent: AgentRunsPerf): string {
+  return `duration ${agent.runsWithDuration}/${agent.count} (missing ${agent.runsMissingDuration}), usage ${agent.runsWithUsage}/${agent.count} (missing ${agent.runsMissingUsage}), tools ${agent.runsWithToolCalls}/${agent.count} (missing ${agent.runsMissingToolCalls}), edits ${agent.runsWithEditCalls}/${agent.count} (missing ${agent.runsMissingEditCalls})`;
+}
+
 function fmtAgentRuns(agent: AgentRunsPerf): string {
   const models =
     Object.keys(agent.byModel).length > 0
@@ -1394,7 +1590,20 @@ function fmtAgentRuns(agent: AgentRunsPerf): string {
     : "null";
   return `${agent.count} run(s), duration ${fmtMs(agent.durationMs)} (avg ${fmtMs(
     agent.avgDurationMs
-  )}); stages ${stages}; models ${models}; ${tools}; first edit ${firstEdit}`;
+  )}); stages ${stages}; models ${models}; ${tools}; first edit ${firstEdit}; tokens ${fmtTokens(
+    agent.tokens
+  )}; failed ${agent.failedRuns} (${fmtRecord(
+    agent.failedByStatus
+  )}): duration ${fmtMs(agent.failedDurationMs)} (avg ${fmtMs(
+    agent.failedAvgDurationMs
+  )}), tools ${fmtNumber(agent.failedToolCalls, 0)}, edits ${fmtNumber(
+    agent.failedEditCalls,
+    0
+  )}, tokens ${fmtTokens(agent.failedTokens)} (usage ${agent.failedRunsWithUsage}/${
+    agent.failedRuns
+  }); succeeded ${agent.succeededRuns} (avg ${fmtMs(
+    agent.succeededAvgDurationMs
+  )}, tokens ${fmtTokens(agent.succeededTokens)}); other status ${agent.otherStatusRuns}; coverage ${fmtAgentCoverage(agent)}`;
 }
 
 /** Format a computed report as compact markdown tables + per-iteration bullets. */
@@ -1445,12 +1654,38 @@ export function formatPerfReport(report: PerfReport): string {
     )} |`
   );
   lines.push(`| Agent runs | ${s.agentRuns.count} |`);
-  lines.push(`| Agent duration | ${fmtMs(s.agentRuns.durationMs)} |`);
+  lines.push(`| Agent run outcomes | succeeded ${s.agentRuns.succeededRuns}, failed ${s.agentRuns.failedRuns} (${fmtRecord(s.agentRuns.failedByStatus)}), other status ${s.agentRuns.otherStatusRuns} |`);
+  lines.push(`| Agent duration | ${fmtMs(s.agentRuns.durationMs)} (avg ${fmtMs(s.agentRuns.avgDurationMs)}) |`);
+  lines.push(
+    `| Agent telemetry coverage | ${fmtAgentCoverage(s.agentRuns)} |`
+  );
+  lines.push(
+    `| Failed agent run cost/time | ${fmtOutcomeCost(
+      s.agentRuns.failedRuns,
+      s.agentRuns.failedRunsWithUsage,
+      s.agentRuns.failedDurationMs,
+      s.agentRuns.failedAvgDurationMs,
+      s.agentRuns.failedToolCalls,
+      s.agentRuns.failedEditCalls,
+      s.agentRuns.failedTokens
+    )} |`
+  );
+  lines.push(
+    `| Succeeded agent run cost/time | ${fmtOutcomeCost(
+      s.agentRuns.succeededRuns,
+      s.agentRuns.succeededRunsWithUsage,
+      s.agentRuns.succeededDurationMs,
+      s.agentRuns.succeededAvgDurationMs,
+      s.agentRuns.succeededToolCalls,
+      s.agentRuns.succeededEditCalls,
+      s.agentRuns.succeededTokens
+    )} |`
+  );
   lines.push(
     `| Tool calls / edit | ${fmtNumber(s.agentRuns.toolCallsPerEdit)} (tools ${fmtNumber(
       s.agentRuns.toolCalls,
       0
-    )}, edits ${fmtNumber(s.agentRuns.editCalls, 0)}) |`
+    )}, edits ${fmtNumber(s.agentRuns.editCalls, 0)}, tokens ${fmtTokens(s.agentRuns.tokens)}) |`
   );
   lines.push(
     `| First edit | ${

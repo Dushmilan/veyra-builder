@@ -2108,35 +2108,36 @@ describe("single-flight with paused/escalated (000001 index stays on running)", 
 });
 
 
+const SAMPLE_SPEC: AppSpec = {
+  specVersion: 1,
+  app: { name: "Clients & Deals", tagline: "Keep clients close", timezone: "UTC", currency: "USD" },
+  entities: [
+    {
+      key: "clients",
+      name: "Client",
+      pluralName: "Clients",
+      titleField: "name",
+      fields: [{ key: "name", label: "Name", type: "text" }],
+      views: [],
+    },
+    {
+      key: "deals",
+      name: "Deal",
+      pluralName: "Deals",
+      titleField: "title",
+      fields: [{ key: "title", label: "Title", type: "text" }],
+      views: [],
+    },
+  ],
+  rules: [],
+  dashboards: [],
+  navigation: [
+    { label: "Clients", entity: "clients" },
+    { label: "Deals", entity: "deals" },
+  ],
+};
+
 describe("App Spec v1 runtime integration", () => {
-  const SAMPLE_SPEC: AppSpec = {
-    specVersion: 1,
-    app: { name: "Clients & Deals", tagline: "Keep clients close", timezone: "UTC", currency: "USD" },
-    entities: [
-      {
-        key: "clients",
-        name: "Client",
-        pluralName: "Clients",
-        titleField: "name",
-        fields: [{ key: "name", label: "Name", type: "text" }],
-        views: [],
-      },
-      {
-        key: "deals",
-        name: "Deal",
-        pluralName: "Deals",
-        titleField: "title",
-        fields: [{ key: "title", label: "Title", type: "text" }],
-        views: [],
-      },
-    ],
-    rules: [],
-    dashboards: [],
-    navigation: [
-      { label: "Clients", entity: "clients" },
-      { label: "Deals", entity: "deals" },
-    ],
-  };
   const UPDATED_SPEC: AppSpec = {
     specVersion: 1,
     app: { name: "Clients & Deals", tagline: "Keep clients close", timezone: "UTC", currency: "USD" },
@@ -3137,7 +3138,7 @@ describe("deterministic acceptance checks in the review stage", () => {
     );
     const brief = briefFor([
       { entity: "widgets", key: "sprocket", data: { name: "Sprocket", stage: "Ready", qty: 3 } },
-      { entity: "widgets", key: "old", data: { name: "Old Widget", stage: "Retired", qty: 1 } },
+      { entity: "widgets", key: "old", data: { name: "Old Widget", stage: "Done", qty: 1 } },
     ]);
     const iterationId = createIteration(slug, feedbackIds);
 
@@ -3166,7 +3167,7 @@ describe("deterministic acceptance checks in the review stage", () => {
     expect(artifact.acceptanceFailed).toBe(true);
     const messages = artifact.acceptanceChecks.failures.map((f) => f.message).join("\n");
     expect(messages).toMatch(/Retired/);
-    expect(messages).toMatch(/Old Widget/);
+    expect(messages).toMatch(/obsolete value/i);
     expect(messages).toMatch(/Status column/i);
     // Failure summary carries the actionable expectation into the escalation note.
     const fb = getFeedback(feedbackIds[0]!);

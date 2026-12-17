@@ -6,6 +6,12 @@ import { closeDb } from "../lib/db";
 import { recordVersion } from "./validate";
 import { captureReviewSet, type ReviewPage } from "./capture-review";
 
+const preflightOkFetch = (async () =>
+  new Response(JSON.stringify({ ok: true }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  })) as unknown as typeof fetch;
+
 process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-capture-accept-${process.pid}.db`);
 process.env.BUILDER_DATA_DIR = join(tmpdir(), `veyra-builder-capture-accept-${process.pid}`);
 
@@ -119,6 +125,7 @@ describe("capture evidence snapshots for acceptance checks", () => {
       targets: [{ key: "dashboard", path: "/orgs/org-1/app" }],
       token: "tok",
       login: async () => {},
+      preflightFetch: preflightOkFetch,
       browserFactory: fakeBrowser({ status: 200, evaluate: () => snapshot }),
     });
     const dir = join(process.env.BUILDER_DATA_DIR as string, "reviews", String(versionId), "attempt-0");
@@ -154,6 +161,7 @@ describe("capture evidence snapshots for acceptance checks", () => {
       targets: [{ key: "entity-tools", path: "/orgs/org-1/app/tools" }],
       token: "tok",
       login: async () => {},
+      preflightFetch: preflightOkFetch,
       browserFactory: fakeBrowser({ evaluate: () => "Tools\nWrench\nReady" }),
     });
     const dir = join(process.env.BUILDER_DATA_DIR as string, "reviews", String(versionId), "attempt-0");
@@ -171,6 +179,7 @@ describe("capture evidence snapshots for acceptance checks", () => {
       targets: [{ key: "entity-tools", path: "/orgs/org-1/app/tools" }],
       token: "tok",
       login: async () => {},
+      preflightFetch: preflightOkFetch,
       browserFactory: fakeBrowser({
         status: 500,
         evaluate: () => {
@@ -199,6 +208,7 @@ describe("capture evidence snapshots for acceptance checks", () => {
       targets: [{ key: "dashboard", path: "/orgs/org-1/app" }],
       token: "tok",
       login: async () => {},
+      preflightFetch: preflightOkFetch,
       browserFactory: fakeBrowser({ status: null }),
     });
     const dir = join(process.env.BUILDER_DATA_DIR as string, "reviews", String(versionId), "attempt-0");

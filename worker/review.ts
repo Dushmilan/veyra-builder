@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { TaskContract } from "../lib/contracts";
 import { dataDir } from "../lib/git";
+import type { AcceptanceReport } from "../lib/acceptance-checks";
 import { runAgent, type AgentResult, type RunAgentArgs } from "./agent";
 
 /**
@@ -41,6 +42,14 @@ export interface ReviewDefect {
 export interface ReviewReport {
   verdict: "pass" | "correction";
   defects: ReviewDefect[];
+  /**
+   * Present only when deterministic acceptance checks failed and were merged
+   * into the report as blocking defects. Kept on the persisted report so a
+   * resume/override cannot treat non-visual acceptance failures as visual-only
+   * defects.
+   */
+  acceptanceFailed?: boolean;
+  acceptanceChecks?: AcceptanceReport;
 }
 
 const SEVERITIES = new Set(["critical", "high", "medium", "low"]);

@@ -6,6 +6,10 @@ import { getDb, runMigrations } from "../lib/db";
 import { dataDir } from "../lib/git";
 import type { TaskContract } from "../lib/contracts";
 import { validateAppSpec, type AppSpec } from "../lib/app-spec";
+import {
+  normalizePageSnapshot,
+  type CapturePageSnapshot,
+} from "../lib/acceptance-checks";
 import { recordCapture } from "../lib/review-captures";
 import { SEED_DEV_PASSWORD, SEED_USER_EMAIL } from "../lib/dev-seed-credential";
 import { getOrganization } from "../lib/orgs";
@@ -239,18 +243,15 @@ function entityContainerCandidates(spec: Record<string, unknown>): unknown[] {
 
 function entityKeysFromSpec(spec: unknown): string[] {
   if (!isRecord(spec)) return [];
-  const navKeys: string[] = [];
-  const navSeen = new Set<string>();
+  const out: string[] = [];
+  const seen = new Set<string>();
   for (const candidate of navContainerCandidates(spec)) {
-    collectNavEntries(candidate, navKeys, navSeen);
+    collectNavEntries(candidate, out, seen);
   }
-  if (navKeys.length > 0) return navKeys;
-  const entityKeys: string[] = [];
-  const entitySeen = new Set<string>();
   for (const candidate of entityContainerCandidates(spec)) {
-    collectEntityKeys(candidate, entityKeys, entitySeen);
+    collectEntityKeys(candidate, out, seen);
   }
-  return entityKeys;
+  return out;
 }
 
 function readWorktreeSpec(worktree: string): AppSpec | null {
@@ -414,6 +415,8 @@ export interface CapturePageEvidence {
   path: string;
   url: string;
   finalUrl?: string;
+  /** HTTP status of the navigation response when the browser exposes it. */
+  httpStatus?: number;
   viewport: { width: number; height: number };
   status: "ok" | "failed";
   ready: boolean;
@@ -422,6 +425,10 @@ export interface CapturePageEvidence {
   console: CaptureConsoleEntry[];
   pageErrors: string[];
   failedRequests: CaptureFailedRequest[];
+  /** Structured rendered-page snapshot used by deterministic acceptance checks. */
+  snapshot?: CapturePageSnapshot;
+  /** Non-fatal snapshot extraction failure (acceptance checks fail closed on missing snapshots). */
+  snapshotError?: string;
   screenshot?: string;
   error?: string;
   /** True when the page failed readiness/loading-state confirmation. */
@@ -507,6 +514,86 @@ export const CAPTURE_READINESS_EXPRESSION = `(() => {
   if (document.querySelector('[data-loading]')) return false;
   return true;
 })()`;
+
+/**
+ * Browser expression that extracts a structured, serializable snapshot of the
+ * rendered page (body text, tables, selects/options, links, headings, tabs,
+ * labels, record nodes). Deterministic acceptance checks consume this instead
+ * of relying on the LLM to notice stale rows/options/status UI in screenshots.
+ */
+export const CAPTURE_SNAPSHOT_EXPRESSION = `(() => {
+  if (typeof document === "undefined") return null;
+  const norm = (value) => String(value == null ? "" : value).replace(/\\s+/g, " ").trim();
+  const limit = (value, max) => value.length > max ? value.slice(0, max) : value;
+  const body = document.body;
+  const text = limit(body ? (body.innerText || body.textContent || "") : "", 200000);
+  const labelFor = (el) => {
+    try {
+      if (el.labels && el.labels.length) {
+        return Array.from(el.labels).map((label) => norm(label.innerText || label.textContent)).filter(Boolean).join(" ");
+      }
+    } catch (err) {}
+    const aria = el.getAttribute && el.getAttribute("aria-label");
+    if (aria) return norm(aria);
+    const name = el.getAttribute && el.getAttribute("name");
+    return norm(name || "");
+  };
+  const tables = [];
+  for (const table of Array.from(document.querySelectorAll("table")).slice(0, 20)) {
+    const headers = Array.from(table.querySelectorAll("thead th")).map((th) => norm(th.innerText || th.textContent));
+    let rows = Array.from(table.querySelectorAll("tbody tr"));
+    if (rows.length === 0) {
+      rows = Array.from(table.querySelectorAll("tr")).filter((row) => !row.closest("thead"));
+    }
+    const cells = rows.slice(0, 500).map((row) =>
+      Array.from(row.querySelectorAll("td")).map((cell) => norm(cell.innerText || cell.textContent))
+    );
+    tables.push({ label: norm(table.getAttribute("aria-label") || ""), headers, rows: cells });
+  }
+  const selects = Array.from(document.querySelectorAll("select")).slice(0, 80).map((select) => ({
+    label: labelFor(select),
+    name: norm(select.getAttribute("name") || ""),
+    value: String(select.value == null ? "" : select.value),
+    options: Array.from(select.options || []).slice(0, 200).map((option) => ({
+      value: String(option.value == null ? "" : option.value),
+      text: norm(option.textContent || option.innerText || ""),
+    })),
+  }));
+  const links = Array.from(document.querySelectorAll("a[href]")).slice(0, 300).map((link) => ({
+    text: norm(link.innerText || link.textContent || ""),
+    href: link.getAttribute("href") || "",
+  })).filter((link) => link.text || link.href);
+  const headings = Array.from(document.querySelectorAll("h1,h2,h3,h4,h5,h6")).slice(0, 100)
+    .map((heading) => norm(heading.innerText || heading.textContent)).filter(Boolean);
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]')).slice(0, 50).map((tab) => ({
+    text: norm(tab.innerText || tab.textContent),
+    selected: tab.getAttribute("aria-selected") === "true",
+  })).filter((tab) => tab.text);
+  const labels = Array.from(document.querySelectorAll("label")).slice(0, 200)
+    .map((label) => norm(label.innerText || label.textContent)).filter(Boolean);
+  const recordNodes = Array.from(document.querySelectorAll('[data-testid="app-record-row"]')).slice(0, 500).map((node) => ({
+    tag: node.tagName ? node.tagName.toLowerCase() : "",
+    text: limit(norm(node.innerText || node.textContent || ""), 4000),
+  })).filter((node) => node.text);
+  return { text, headings, tables, selects, links, tabs, labels, recordNodes };
+})()`;
+
+function navigationResponseStatus(response: unknown): number | null {
+  if (response === null || response === undefined) return null;
+  if (typeof response === "number" && Number.isFinite(response)) return response;
+  if (typeof response !== "object") return null;
+  const candidate = response as { status?: unknown };
+  if (typeof candidate.status === "number" && Number.isFinite(candidate.status)) return candidate.status;
+  if (typeof candidate.status === "function") {
+    try {
+      const value = (candidate.status as () => unknown)();
+      return typeof value === "number" && Number.isFinite(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 async function waitForReadiness(
   page: ReviewPage,
@@ -761,9 +848,13 @@ export async function captureReviewSet(opts: CaptureReviewSetOptions): Promise<s
         ev.attempts = attempt + 1;
         ev.ready = false;
         ev.readinessFailure = false;
+        ev.snapshot = undefined;
+        ev.snapshotError = undefined;
         try {
           const navStart = Date.now();
-          await page.goto(url, { waitUntil: "domcontentloaded", timeout: tuning.gotoTimeoutMs });
+          const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: tuning.gotoTimeoutMs });
+          const httpStatus = navigationResponseStatus(response);
+          if (httpStatus !== null) ev.httpStatus = httpStatus;
           ev.timing.navigationMs += Date.now() - navStart;
           const finalUrl = page.url();
           ev.finalUrl = finalUrl;
@@ -791,6 +882,16 @@ export async function captureReviewSet(opts: CaptureReviewSetOptions): Promise<s
           }
           ev.timing.readinessMs += readyInfo.readinessMs;
           ev.timing.settleMs += readyInfo.settleMs;
+          if (typeof page.evaluate === "function") {
+            try {
+              const raw = await page.evaluate(CAPTURE_SNAPSHOT_EXPRESSION);
+              const snapshot = normalizePageSnapshot(raw);
+              if (snapshot) ev.snapshot = snapshot;
+              else ev.snapshotError = "page snapshot evaluation returned no content";
+            } catch (err) {
+              ev.snapshotError = `page snapshot evaluation failed: ${(err as Error).message ?? String(err)}`;
+            }
+          }
           const shotStart = Date.now();
           const png = await page.screenshot({ timeout: tuning.screenshotTimeoutMs });
           ev.timing.screenshotMs += Date.now() - shotStart;

@@ -42,6 +42,7 @@ import { runAgent as realRunAgent, type AgentResult, type RunAgentArgs } from ".
 import { buildSeedPlan, seedPreviewDb, seedUuid } from "../lib/seed";
 import type { BusinessProfile } from "../lib/seed-templates/types";
 import { validateAppSpec, type AppSpec } from "../lib/app-spec";
+import type { AcceptanceFailure } from "../lib/acceptance-checks";
 import {
   getLatestBriefRevision,
   type BriefRevision,
@@ -75,6 +76,11 @@ import {
   resolveReviewTargets,
   type CaptureReviewSetOptions,
 } from "./capture-review";
+import {
+  runCandidateAcceptanceChecks as realRunCandidateAcceptanceChecks,
+  type CandidateAcceptanceInput,
+  type CandidateAcceptanceOutcome,
+} from "./acceptance-checks";
 import {
   blockingDefects,
   runReview as realRunReview,
@@ -136,6 +142,8 @@ export interface PipelineDeps {
   captureReviewSet?: (opts: CaptureReviewSetOptions) => Promise<string[]>;
   /** Vision review (default: real runReview over the resolved runAgent). */
   runReview?: (args: RunReviewArgs) => Promise<ReviewReport>;
+  /** Deterministic acceptance checks (default: real runCandidateAcceptanceChecks). */
+  runAcceptanceChecks?: (input: CandidateAcceptanceInput) => CandidateAcceptanceOutcome;
   /** Diff text for the implement commit (default: git show in the worktree). */
   diffStat?: (slug: string, sha: string) => string;
   /** Changed paths for the scope gate (default: changedPathsForSha, then diffStat). */
@@ -1037,6 +1045,7 @@ interface ResolvedDeps {
   candidateReady: (versionId: number) => Promise<boolean>;
   captureReviewSet: (opts: CaptureReviewSetOptions) => Promise<string[]>;
   runReview: (args: RunReviewArgs) => Promise<ReviewReport>;
+  runAcceptanceChecks: (input: CandidateAcceptanceInput) => CandidateAcceptanceOutcome;
   diffStat: (slug: string, sha: string) => string;
   changedPaths?: (sha: string) => string[];
   checkDiff?: (sha: string) => DiffResult;
@@ -1062,6 +1071,9 @@ function resolveDeps(deps: PipelineDeps = {}): ResolvedDeps {
     runReview:
       deps.runReview ??
       ((args: RunReviewArgs) => realRunReview({ ...args, runAgentFn: args.runAgentFn ?? (deps.runAgent ?? realRunAgent) })),
+    runAcceptanceChecks:
+      deps.runAcceptanceChecks ??
+      ((input: CandidateAcceptanceInput) => realRunCandidateAcceptanceChecks(input)),
     diffStat: deps.diffStat ?? diffStatFor,
     changedPaths: deps.changedPaths,
     checkDiff: deps.checkDiff,
@@ -2027,6 +2039,53 @@ function alignShots(ctx: ExecContext, attempt: number): AlignedShots {
   };
 }
 
+function acceptanceSpecsForReview(ctx: ExecContext): {
+  spec: AppSpec | null;
+  requiredSpec: AppSpec | null;
+  previousSpec: AppSpec | null;
+} {
+  const committedSpec = parseValidAppSpec(readCommittedAppSpecText(ctx.slug, ctx.commitSha));
+  const briefSpec = ctx.brief?.blueprint?.spec ?? null;
+  const effectiveSpec = committedSpec ?? briefSpec ?? ctx.contract?.appSpec ?? null;
+  const requiredSpec =
+    ctx.kind === "generate"
+      ? briefSpec ?? ctx.contract?.appSpec ?? effectiveSpec
+      : ctx.contract?.appSpec ?? effectiveSpec;
+  return {
+    spec: effectiveSpec ?? requiredSpec,
+    requiredSpec: requiredSpec ?? effectiveSpec,
+    previousSpec: briefSpec,
+  };
+}
+
+function acceptanceFailureScreenshot(failure: AcceptanceFailure, candidateShots: string[]): string {
+  const pageKey = failure.pageKey;
+  if (pageKey) {
+    const match = candidateShots.find((shot) => basename(shot).startsWith(`${pageKey}-`));
+    if (match) return basename(match);
+  }
+  if (candidateShots.length > 0) return basename(candidateShots[0]!);
+  return "capture.png";
+}
+
+function acceptanceFailuresToDefects(
+  failures: AcceptanceFailure[],
+  candidateShots: string[]
+): ReviewDefect[] {
+  return failures.map((failure, index) => ({
+    id: `A${index + 1}`,
+    screenshot: acceptanceFailureScreenshot(failure, candidateShots),
+    component:
+      failure.component ??
+      `Acceptance check ${failure.kind}${failure.target ? `: ${failure.target}` : ""}`,
+    severity: "high" as const,
+    description: failure.message,
+    expected: failure.expected,
+    recommendation: failure.recommendation,
+    verification: failure.verification,
+  }));
+}
+
 async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
   const stageId = startStage(ctx.iterationId, attempt, "review");
   if (!ctx.contract) throw new Error(`iteration ${ctx.iterationId} has no task contract for review stage`);
@@ -2039,6 +2098,24 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
     };
   }
   ctx.candidateShots = candidateShots;
+
+  // Deterministic acceptance checks run alongside the vision review; a
+  // failure is merged into the review report as blocking defects even when
+  // the LLM returns a passing verdict.
+  const specs = acceptanceSpecsForReview(ctx);
+  let acceptance: CandidateAcceptanceOutcome;
+  try {
+    acceptance = ctx.deps.runAcceptanceChecks({
+      spec: specs.spec,
+      requiredSpec: specs.requiredSpec,
+      previousSpec: specs.previousSpec,
+      seedRows: ctx.brief?.seedRows ?? [],
+      candidateShots,
+    });
+  } catch (err) {
+    return { type: "infra", stageId, error: `acceptance checks crashed: ${errMessage(err)}` };
+  }
+
   let report: ReviewReport;
   try {
     report = await ctx.deps.runReview({
@@ -2053,6 +2130,17 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
     });
   } catch (err) {
     return { type: "infra", stageId, error: errMessage(err) };
+  }
+
+  const acceptanceFailed = acceptance.applicable && !acceptance.ok;
+  if (acceptanceFailed) {
+    const synthetic = acceptanceFailuresToDefects(acceptance.failures, candidateShots);
+    report = {
+      verdict: "correction",
+      defects: [...report.defects, ...synthetic],
+      acceptanceFailed: true,
+      acceptanceChecks: acceptance,
+    };
   }
   ctx.report = report;
   updateIterationColumns(ctx.iterationId, { reviewJson: report });
@@ -2069,6 +2157,8 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
     blockingDefectIds: blocking.map((d) => d.id),
     alignment,
     verdictMismatch,
+    acceptanceChecks: acceptance,
+    acceptanceFailed,
   };
   if (blocking.length === 0) {
     passStage(stageId, artifact);
@@ -2092,8 +2182,15 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
   return {
     type: "correction",
     context: { defects: blocking, changedPaths: attemptChangedPaths(ctx.iterationId, attempt) },
-    summary,
+    summary: acceptanceFailed && acceptance.failures.length > 0
+      ? `deterministic acceptance checks failed: ${failureSummary(acceptance.failures)}; ${summary}`
+      : summary,
   };
+}
+
+function failureSummary(failures: AcceptanceFailure[]): string {
+  const messages = failures.slice(0, 5).map((failure) => failure.message);
+  return `${messages.join("; ")}${failures.length > messages.length ? `; +${failures.length - messages.length} more` : ""}`;
 }
 
 /** Discard a version unless its row already says discarded (crash-window safe). */
@@ -2160,14 +2257,32 @@ async function runPromoteStage(ctx: ExecContext, attempt: number): Promise<Stage
   // Defense in depth (fix round 1, Critical): a blocking review report
   // must never reach promote — e.g. a resume that loaded a persisted
   // blocking report whose correction/escalation transition was lost in
-  // a crash. Convert to the same correction outcome the review stage
-  // produces; the caller loops or escalates exactly like the live path.
-  if (ctx.report && blockingDefects(ctx.report).length > 0) {
-    const blocking = blockingDefects(ctx.report);
+  // a crash. Deterministic acceptance failures are always blocking and can
+  // never be promoted past. Convert to the same correction outcome the
+  // review stage produces; the caller loops or escalates exactly like the
+  // live path.
+  const promoteBlocking = ctx.report ? blockingDefects(ctx.report) : [];
+  const promoteAcceptanceFailed =
+    ctx.report?.acceptanceFailed === true ||
+    ctx.report?.acceptanceChecks?.ok === false;
+  if (ctx.report && (promoteBlocking.length > 0 || promoteAcceptanceFailed)) {
+    const blocking =
+      promoteBlocking.length > 0
+        ? promoteBlocking
+        : acceptanceFailuresToDefects(
+            ctx.report.acceptanceChecks?.failures ?? [],
+            ctx.candidateShots
+          );
+    const acceptanceSummary =
+      promoteAcceptanceFailed && ctx.report.acceptanceChecks
+        ? `deterministic acceptance checks failed: ${failureSummary(
+            ctx.report.acceptanceChecks.failures
+          )}; `
+        : "";
     return {
       type: "correction",
       context: { defects: blocking, changedPaths: attemptChangedPaths(ctx.iterationId, attempt) },
-      summary: `blocking visual defects: ${blocking.map(defectLine).join("; ")}`,
+      summary: `${acceptanceSummary}blocking visual defects: ${blocking.map(defectLine).join("; ")}`,
     };
   }
   const stageId = startStage(ctx.iterationId, attempt, "promote");
@@ -2474,8 +2589,18 @@ async function executePipeline(
       // discarded, before the correction/escalation transition landed)
       // must take the exact live correction/escalation path — never
       // fall through to promote. runPromoteStage guards this too.
-      if (ctx.report && blockingDefects(ctx.report).length > 0) {
-        const blocking = blockingDefects(ctx.report);
+      const resumeBlocking = ctx.report ? blockingDefects(ctx.report) : [];
+      const resumeAcceptanceFailed =
+        ctx.report?.acceptanceFailed === true ||
+        ctx.report?.acceptanceChecks?.ok === false;
+      if (ctx.report && (resumeBlocking.length > 0 || resumeAcceptanceFailed)) {
+        const blocking =
+          resumeBlocking.length > 0
+            ? resumeBlocking
+            : acceptanceFailuresToDefects(
+                ctx.report.acceptanceChecks?.failures ?? [],
+                ctx.candidateShots
+              );
         if (ctx.versionId !== null) {
           try {
             await discardCandidateIfStaged(ctx, ctx.versionId);
@@ -2492,7 +2617,12 @@ async function executePipeline(
         const correctionOut: Extract<StageOutcome, { type: "correction" }> = {
           type: "correction",
           context: { defects: blocking, changedPaths: attemptChangedPaths(ctx.iterationId, attempt) },
-          summary: `blocking visual defects: ${blocking.map(defectLine).join("; ")}`,
+          summary:
+            resumeAcceptanceFailed && ctx.report.acceptanceChecks
+              ? `deterministic acceptance checks failed: ${failureSummary(
+                  ctx.report.acceptanceChecks.failures
+                )}; blocking visual defects: ${blocking.map(defectLine).join("; ")}`
+              : `blocking visual defects: ${blocking.map(defectLine).join("; ")}`,
         };
         if (applyCorrection(correctionOut)) return;
         continue;
@@ -2843,9 +2973,20 @@ export async function overrideEscalation(
       report = null;
     }
   }
+  const reviewArtifact = latestStageArtifact(iterationId, "review", row.attempt);
   if (!report) {
-    const artifact = latestStageArtifact(iterationId, "review", row.attempt);
-    report = (artifact?.report as ReviewReport | undefined) ?? null;
+    report = (reviewArtifact?.report as ReviewReport | undefined) ?? null;
+  }
+  const acceptanceFailed =
+    report?.acceptanceFailed === true ||
+    report?.acceptanceChecks?.ok === false ||
+    (reviewArtifact?.acceptanceChecks as { ok?: unknown } | undefined)?.ok === false ||
+    reviewArtifact?.acceptanceFailed === true;
+  if (acceptanceFailed) {
+    throw new Error(
+      "override is only allowed for escalations caused by blocking visual defects (critical/high review defects); " +
+        "deterministic acceptance check failures are gate-like and cannot be overridden"
+    );
   }
   const blocking = report ? blockingDefects(report) : [];
   const gates = latestStageArtifact(iterationId, "gates", row.attempt);

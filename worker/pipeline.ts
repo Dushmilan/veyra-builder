@@ -71,9 +71,9 @@ import {
 } from "./publish";
 import {
   captureReviewSet as realCaptureReviewSet,
-  resolveAppSpecReviewTargets,
-  resolveReviewTargets,
+  resolveReviewTargetsDetailed,
   type CaptureReviewSetOptions,
+  type ReviewTargetResolution,
 } from "./capture-review";
 import {
   blockingDefects,
@@ -291,7 +291,7 @@ const CONTRACT_SCHEMA_LINES = [
   "Respond with ONLY a single JSON object (no prose, no markdown fences) matching this task-contract schema:",
   '{"objective":"string","requirements":["string"],"affectedPages":["string"],"reuseComponents":["string"],"allowedPaths":["string"],"protectedPaths":["string"],"exclusions":["string"],"acceptanceCriteria":["string"],"testRequirements":["string"],"appSpec":{} }',
   "Rules:",
-  '- affectedPages: canonical page keys or entity views touched (dashboard, my-tasks, reports, first-list, settings), or [] when unclear.',
+  '- affectedPages: canonical page keys or entity views touched (dashboard, my-tasks, reports, first-list, settings) or App Spec entity keys/routes (e.g. clients, /orgs/[orgId]/app/clients, /orgs/[orgId]/app), or [] when unclear.',
   '- allowedPaths: paths/patterns the implementer may touch — only under frontend/ or app-spec/ (include "app-spec/app.json" plus the frontend paths needed for the integration; never protected paths such as Makefile, .github/, deploy/, scripts/, next.config.ts, .opencode/, backend/migrations/).',
   "- protectedPaths: paths the implementer must never touch.",
   "- exclusions: explicit out-of-scope items.",
@@ -1850,29 +1850,15 @@ async function runStageStage(ctx: ExecContext, attempt: number): Promise<StageOu
   return { type: "passed" };
 }
 
-function computeSkippedKeys(
-  contract: TaskContract,
-  slug: string,
-  capturedKeys: string[],
-  rowsExist: boolean
-): string[] {
-  const affected = [...new Set(contract.affectedPages.map((p) => p.trim()).filter((p) => p.length > 0))];
-  const skipped: string[] = [];
-  for (const page of affected) {
-    // App-spec capture targets entity pages as `entity-<safeKey>` while the
-    // contract's affectedPages often names the entity directly (e.g.
-    // "appointments"). Treat that page as covered when its entity target
-    // was captured instead of requiring a legacy canonical page key.
-    const entityKey = `entity-${page.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "")}`;
-    if (rowsExist && capturedKeys.includes(entityKey)) continue;
-    const resolved = resolveReviewTargets({ ...contract, affectedPages: [page] }, slug);
-    if (resolved.length === 0) {
-      skipped.push(page);
-      continue;
-    }
-    if (rowsExist && !capturedKeys.includes(resolved[0].key)) skipped.push(page);
-  }
-  return skipped;
+function rejectionSummary(resolution: ReviewTargetResolution, slug: string): string {
+  return resolution.rejected
+    .map((item) => `${JSON.stringify(item.raw)} (${item.reason})`)
+    .join("; ") || `unsupported review target(s) for ${slug}`;
+}
+
+function missingRequiredTargets(resolution: ReviewTargetResolution, capturedKeys: string[]): string[] {
+  const captured = new Set(capturedKeys);
+  return resolution.targets.map((target) => target.key).filter((key) => !captured.has(key));
 }
 
 async function runCaptureStage(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
@@ -1882,6 +1868,33 @@ async function runCaptureStage(ctx: ExecContext, attempt: number): Promise<Stage
   const token = ctx.token ?? tokenForVersion(ctx.versionId);
   if (!token) {
     return { type: "infra", stageId, error: `capture: missing candidate token for version ${ctx.versionId}` };
+  }
+  // Resolve contract/App Spec review targets before expensive candidate
+  // preparation/apply/capture. Unsupported required targets fail the stage
+  // visibly (naming the offending key); App Spec targets are always merged
+  // with canonicalized contract pages so prose formatting cannot drop
+  // required coverage.
+  const committedSpec = parseValidAppSpec(readCommittedAppSpecText(ctx.slug, ctx.commitSha));
+  const effectiveSpec = committedSpec ?? ctx.contract.appSpec ?? null;
+  const resolution = resolveReviewTargetsDetailed(ctx.contract, ctx.slug, { spec: effectiveSpec });
+  if (resolution.rejected.length > 0) {
+    return {
+      type: "infra",
+      stageId,
+      error:
+        `capture: unsupported review target(s) for ${ctx.slug}: ` +
+        `${rejectionSummary(resolution, ctx.slug)}; use canonical page keys ` +
+        `(dashboard, my-tasks, reports, first-list, settings) or App Spec entity keys/routes`,
+    };
+  }
+  const targets = resolution.targets;
+  const appSpecTargets = resolution.source === "app-spec";
+  if (targets.length === 0) {
+    return {
+      type: "infra",
+      stageId,
+      error: `capture: no review targets resolved for ${ctx.slug} (version ${ctx.versionId}): missing seed or unresolved affectedPages`,
+    };
   }
   // Generate-kind candidates need a seeded preview DB before the seeded
   // login can succeed. The stage stage runs prepareCandidate on the fresh
@@ -1907,12 +1920,6 @@ async function runCaptureStage(ctx: ExecContext, attempt: number): Promise<Stage
     }
     if (applied.applied) captureApply = applied.result;
   }
-  const committedSpec = parseValidAppSpec(readCommittedAppSpecText(ctx.slug, ctx.commitSha));
-  const specTargets = committedSpec
-    ? resolveAppSpecReviewTargets(worktreePathFor(ctx.slug), ctx.slug, committedSpec)
-    : [];
-  const appSpecTargets = specTargets.length > 0;
-  const targets = appSpecTargets ? specTargets : resolveReviewTargets(ctx.contract, ctx.slug);
   let paths: string[];
   try {
     paths = await ctx.deps.captureReviewSet({
@@ -1939,7 +1946,16 @@ async function runCaptureStage(ctx: ExecContext, attempt: number): Promise<Stage
   const rows = capturesForVersion(ctx.versionId, { attempt, kind: "candidate" });
   const capturedKeys =
     rows.length > 0 ? [...new Set(rows.map((r) => r.page_key))] : targets.map((t) => t.key);
-  const skippedKeys = computeSkippedKeys(ctx.contract, ctx.slug, capturedKeys, rows.length > 0);
+  const missingKeys = rows.length > 0 ? missingRequiredTargets(resolution, capturedKeys) : [];
+  if (missingKeys.length > 0) {
+    return {
+      type: "infra",
+      stageId,
+      error:
+        `capture: required review targets missing from captured rows for ${ctx.slug} ` +
+        `(version ${ctx.versionId} attempt ${attempt}): ${missingKeys.map((k) => JSON.stringify(k)).join(", ")}`,
+    };
+  }
   passStage(stageId, {
     versionId: ctx.versionId,
     attempt,
@@ -1947,7 +1963,12 @@ async function runCaptureStage(ctx: ExecContext, attempt: number): Promise<Stage
     targets: targets.map((t) => t.key),
     targetSource: appSpecTargets ? "app-spec" : "contract",
     capturedKeys,
-    skippedKeys,
+    skippedKeys: [],
+    targetResolution: {
+      source: resolution.source,
+      normalized: resolution.normalized,
+      rejected: resolution.rejected,
+    },
     count: paths.length,
     ...(captureApply ? { appSpecApply: captureApply } : {}),
   });

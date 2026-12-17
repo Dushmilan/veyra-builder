@@ -12,12 +12,17 @@ import type { TaskContract } from "../lib/contracts";
 import { SEED_DEV_PASSWORD, SEED_USER_EMAIL } from "../lib/dev-seed-credential";
 import { capturesForVersion, recordCapture, referenceCapturesFor } from "../lib/review-captures";
 import {
+  CapturePreflightError,
   DEFAULT_VIEWPORTS,
+  ReviewTargetError,
+  capturePreflight,
   captureReviewSet,
+  captureTuning,
   defaultReviewTargets,
   findInstalledChromium,
   resolveAppSpecReviewTargets,
   resolveReviewTargets,
+  resolveReviewTargetsDetailed,
 } from "./capture-review";
 
 // Isolated sqlite + data root (same pattern as worker/screenshots.test.ts).
@@ -30,8 +35,13 @@ beforeAll(() => {
   rmSync(process.env.BUILDER_DATA_DIR as string, { recursive: true, force: true });
 });
 
+const okPreflightFetch = (async () => new Response("ok", { status: 200 })) as unknown as typeof fetch;
+
 beforeEach(() => {
   runMigrations();
+  // Most capture tests use fake browsers; stub the preflight transport so
+  // they stay hermetic (preflight-specific tests inject their own fetch).
+  vi.stubGlobal("fetch", okPreflightFetch);
   // Keep mock-page tests fast by default; readiness/retry tests tune their own.
   process.env.REVIEW_CAPTURE_SETTLE_MS = "0";
   process.env.REVIEW_CAPTURE_RETRY_BACKOFF_MS = "0";
@@ -41,6 +51,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   delete process.env.REVIEW_CAPTURE_SETTLE_MS;
   delete process.env.REVIEW_CAPTURE_RETRY_BACKOFF_MS;
   delete process.env.REVIEW_CAPTURE_RETRIES;
@@ -207,12 +218,312 @@ describe("review targets", () => {
     ]);
   });
 
-  test("unknown page keys are skipped with a warning", () => {
+  test("unknown page keys fail closed with an actionable error naming the key", () => {
     seededVersion("acme");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const targets = resolveReviewTargets(contractWith(["settings", "nope-page", "dashboard"]), "acme");
-    expect(targets.map((t) => t.key)).toEqual(["settings", "dashboard"]);
-    expect(warn.mock.calls.flat().join(" ")).toMatch(/nope-page/);
+    expect(() => resolveReviewTargets(contractWith(["settings", "nope-page", "dashboard"]), "acme")).toThrow(
+      ReviewTargetError
+    );
+    expect(() => resolveReviewTargets(contractWith(["settings", "nope-page", "dashboard"]), "acme")).toThrow(
+      /nope-page/
+    );
+    expect(warn.mock.calls.flat().join(" ")).not.toMatch(/unknown review page key/);
+  });
+});
+
+describe("review target canonicalization", () => {
+  const sampleSpec = {
+    specVersion: 1,
+    app: { name: "Pawclinic", tagline: "Care for pets", timezone: "UTC", currency: "USD" },
+    entities: [
+      {
+        key: "orgs",
+        name: "Organization",
+        pluralName: "Organizations",
+        titleField: "name",
+        fields: [{ key: "name", label: "Name", type: "text" }],
+        views: [],
+      },
+      {
+        key: "pets",
+        name: "Pet",
+        pluralName: "Pets",
+        titleField: "name",
+        fields: [{ key: "name", label: "Name", type: "text" }],
+        views: [],
+      },
+    ],
+    rules: [],
+    dashboards: [],
+    navigation: [
+      { label: "Orgs", entity: "orgs" },
+      { label: "Pets", entity: "pets" },
+    ],
+  };
+
+  test("planner route prose from iteration resume resolves to canonical spec targets with zero warnings", () => {
+    const orgId = seedUuid("pawclinic", "org");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const contract = contractWith([
+      "orgs/[orgId]/app (dashboard metric counts and list cards)",
+      "orgs/[orgId]/app/[entityKey] (entity table/list/board/calendar views...)",
+      "orgs/[orgId]/app/[entityKey]/[recordId] (record detail state and edit-form relation lookups)",
+    ]);
+    const targets = resolveReviewTargets(contract, "pawclinic", { spec: sampleSpec });
+    expect(targets).toEqual([
+      { key: "dashboard", path: `/orgs/${orgId}/app` },
+      { key: "entity-orgs", path: `/orgs/${orgId}/app/orgs` },
+      { key: "entity-pets", path: `/orgs/${orgId}/app/pets` },
+    ]);
+    expect(warn.mock.calls.flat().join(" ")).not.toMatch(/unknown review page key/);
+    const detailed = resolveReviewTargetsDetailed(contract, "pawclinic", { spec: sampleSpec });
+    expect(detailed.rejected).toEqual([]);
+    expect(detailed.source).toBe("app-spec");
+  });
+
+  test("common planner prose/aliases normalize to canonical legacy targets", () => {
+    const orgId = seedUuid("acme", "org");
+    const cases: [string, string][] = [
+      ["My Tasks page", "my-tasks"],
+      ["Reports & analytics", "reports"],
+      ["First seeded list", "first-list"],
+      ["Settings page", "settings"],
+      ["Dashboard route page (src/app/dashboard/page.tsx or app/dashboard/page.tsx)", "dashboard"],
+      ["/orgs/[orgId]/reports", "reports"],
+    ];
+    for (const [raw, key] of cases) {
+      const targets = resolveReviewTargets(contractWith([raw]), "acme");
+      expect(targets.map((t) => t.key)).toEqual([key]);
+    }
+    expect(resolveReviewTargets(contractWith(["my_tasks"]), "acme")).toEqual([
+      { key: "my-tasks", path: `/orgs/${orgId}/my-tasks` },
+    ]);
+  });
+
+  test("entity keys, entity prose, and explicit app entity routes resolve against App Spec", () => {
+    const orgId = seedUuid("clinic", "org");
+    for (const raw of [
+      "pets",
+      "Pet entity table/list/board/calendar views",
+      "entity-pets",
+      "entity: pets",
+      "/orgs/[orgId]/app/pets",
+      "orgs/[orgId]/app/pets/[recordId] (record detail)",
+    ]) {
+      const targets = resolveReviewTargets(contractWith([raw]), "clinic", { spec: sampleSpec });
+      expect(targets).toContainEqual({ key: "entity-pets", path: `/orgs/${orgId}/app/pets` });
+    }
+  });
+
+  test("spec targets merge with requested legacy pages instead of being replaced", () => {
+    const orgId = seedUuid("merge-org", "org");
+    const targets = resolveReviewTargets(contractWith(["settings"]), "merge-org", { spec: sampleSpec });
+    expect(targets.map((t) => t.key)).toEqual(["dashboard", "entity-orgs", "entity-pets", "settings"]);
+    expect(targets[3]).toEqual({ key: "settings", path: `/orgs/${orgId}/settings` });
+  });
+
+  test("unsupported keys and undeclared spec entities fail closed naming the offending key", () => {
+    expect(() => resolveReviewTargets(contractWith(["settings", "bogus-page"]), "acme")).toThrow(ReviewTargetError);
+    expect(() => resolveReviewTargets(contractWith(["settings", "bogus-page"]), "acme")).toThrow(/bogus-page/);
+    expect(() =>
+      resolveReviewTargets(contractWith(["/orgs/[orgId]/app/unknown_entity"]), "clinic", { spec: sampleSpec })
+    ).toThrow(/unknown_entity/);
+    const detailed = resolveReviewTargetsDetailed(contractWith(["not a real page"]), "acme");
+    expect(detailed.rejected).toHaveLength(1);
+    expect(detailed.rejected[0]!.raw).toBe("not a real page");
+    expect(detailed.rejected[0]!.reason).toMatch(/no canonical page key/);
+  });
+});
+
+describe("capture preflight", () => {
+  const target = { key: "dashboard", path: "/orgs/O/dashboard" };
+
+  function baseOpts(overrides: Partial<Parameters<typeof capturePreflight>[0]> = {}) {
+    return {
+      slug: "acme",
+      versionId: seededVersion("acme"),
+      attempt: 1,
+      targets: [target],
+      token: "tok-preflight",
+      baseUrl: "http://org-acme.localhost:4000",
+      ...overrides,
+    };
+  }
+
+  test("sends candidate header to readyz and targets and reports successful checks", async () => {
+    const versionId = seededVersion("acme");
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push({ url: String(input), headers: (init?.headers ?? {}) as Record<string, string> });
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    const result = await capturePreflight(
+      baseOpts({ versionId, fetchFn, targets: [target, { key: "settings", path: "/orgs/O/settings" }] })
+    );
+    expect(result.checks.map((c) => c.check)).toEqual([
+      "candidate-api-readyz",
+      "target-reachability",
+      "target-reachability",
+    ]);
+    expect(seen.map((s) => s.url)).toEqual([
+      "http://org-acme.localhost:4000/api/v1/readyz",
+      "http://org-acme.localhost:4000/orgs/O/dashboard",
+      "http://org-acme.localhost:4000/orgs/O/settings",
+    ]);
+    expect(seen.every((s) => s.headers["x-veyra-candidate"] === "tok-preflight")).toBe(true);
+  });
+
+  test("fails fast on candidate readyz failure with the failing URL and status", async () => {
+    const versionId = seededVersion("acme");
+    const fetchFn = (async () => new Response("down", { status: 503 })) as typeof fetch;
+    await expect(capturePreflight(baseOpts({ versionId, fetchFn }))).rejects.toMatchObject({
+      name: "CapturePreflightError",
+      check: "candidate-api-readyz",
+      url: "http://org-acme.localhost:4000/api/v1/readyz",
+      status: 503,
+    });
+    await expect(capturePreflight(baseOpts({ versionId, fetchFn }))).rejects.toThrow(
+      /http:\/\/org-acme\.localhost:4000\/api\/v1\/readyz.*HTTP 503/
+    );
+  });
+
+  test("fails on target reachability error naming the target and URL", async () => {
+    const versionId = seededVersion("acme");
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/api/v1/readyz")) return new Response("ok", { status: 200 });
+      return new Response("missing", { status: 404 });
+    }) as typeof fetch;
+    await expect(
+      capturePreflight(baseOpts({ versionId, fetchFn, targets: [{ key: "reports", path: "/orgs/O/reports" }] }))
+    ).rejects.toMatchObject({
+      check: "target-reachability",
+      target: "reports",
+      url: "http://org-acme.localhost:4000/orgs/O/reports",
+      status: 404,
+    });
+    await expect(
+      capturePreflight(baseOpts({ versionId, fetchFn, targets: [{ key: "reports", path: "/orgs/O/reports" }] }))
+    ).rejects.toThrow(/reports.*\/orgs\/O\/reports.*HTTP 404/);
+  });
+
+  test("preflight is time-bounded and reports the timed-out URL", async () => {
+    const versionId = seededVersion("acme");
+    const never = (() => new Promise<Response>(() => {})) as typeof fetch;
+    const tuning = { ...captureTuning(), preflightTimeoutMs: 25 };
+    const started = Date.now();
+    await expect(capturePreflight(baseOpts({ versionId, fetchFn: never, tuning }))).rejects.toThrow(
+      /timed out after 25ms/
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  test("rejects a candidate token that does not route to the staged version", async () => {
+    const versionId = seededVersion("acme");
+    getDb()
+      .prepare("UPDATE preview_versions SET state = 'candidate', review_token = ?, api_port = 4910, web_port = 5910 WHERE id = ?")
+      .run("right-token", versionId);
+    let fetchCalls = 0;
+    const fetchFn = (async () => {
+      fetchCalls += 1;
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    await expect(capturePreflight(baseOpts({ versionId, token: "wrong-token", fetchFn }))).rejects.toMatchObject({
+      check: "candidate-route",
+    });
+    expect(fetchCalls).toBe(0);
+  });
+
+  test("authenticated mode rejects redirects to /login and auth failures", async () => {
+    const versionId = seededVersion("acme");
+    const redirectFetch = (async () =>
+      new Response(null, { status: 307, headers: { location: "/login?next=%2Forgs%2FO%2Fdashboard" } })) as typeof fetch;
+    await expect(
+      capturePreflight(
+        baseOpts({
+          versionId,
+          fetchFn: redirectFetch,
+          authenticated: true,
+          checks: { route: false, readyz: false, targets: true },
+        })
+      )
+    ).rejects.toMatchObject({
+      check: "authenticated-target-reachability",
+      target: "dashboard",
+      url: "http://org-acme.localhost:4000/orgs/O/dashboard",
+    });
+    await expect(
+      capturePreflight(
+        baseOpts({
+          versionId,
+          fetchFn: redirectFetch,
+          authenticated: true,
+          checks: { route: false, readyz: false, targets: true },
+        })
+      )
+    ).rejects.toThrow(/redirected to \/login after seeded login/i);
+  });
+
+  test("captureReviewSet aborts before browser launch on preflight failure and records no captures", async () => {
+    const versionId = seededVersion("acme");
+    const factory = vi.fn(fakeBrowserFactory(emptyCalls()));
+    const fetchFn = (async () => new Response("down", { status: 503 })) as typeof fetch;
+    await expect(
+      captureReviewSet({
+        slug: "acme",
+        versionId,
+        attempt: 1,
+        targets: [target],
+        token: "tok",
+        browserFactory: factory,
+        preflightFetch: fetchFn,
+      })
+    ).rejects.toThrow(/capture preflight failed.*readyz.*HTTP 503/i);
+    expect(factory).not.toHaveBeenCalled();
+    expect(capturesForVersion(versionId)).toEqual([]);
+  });
+
+  test("captureReviewSet checks authenticated targets after seeded login and records nothing on redirect", async () => {
+    const versionId = seededVersion("acme");
+    const calls = emptyCalls();
+    const baseFactory = fakeBrowserFactory(calls);
+    const factory = async () => {
+      const browser = await baseFactory();
+      return {
+        ...browser,
+        async newContext(opts: { viewport?: unknown; extraHTTPHeaders?: Record<string, string> }) {
+          const ctx = await browser.newContext(opts);
+          return {
+            ...ctx,
+            async cookies() {
+              return [{ name: "session", value: "seeded-session" }];
+            },
+          };
+        },
+      };
+    };
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const cookie = ((init?.headers ?? {}) as Record<string, string>).cookie;
+      if (url.endsWith("/api/v1/readyz")) return new Response("ok", { status: 200 });
+      if (cookie?.includes("session=seeded-session")) {
+        return new Response(null, { status: 302, headers: { location: "/login" } });
+      }
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    await expect(
+      captureReviewSet({
+        slug: "acme",
+        versionId,
+        attempt: 2,
+        targets: [target],
+        token: "tok",
+        browserFactory: factory,
+        preflightFetch: fetchFn,
+        login: async () => {},
+      })
+    ).rejects.toThrow(/dashboard.*\/orgs\/O\/dashboard.*redirected to \/login/i);
+    expect(calls.shots).toBe(0);
+    expect(capturesForVersion(versionId)).toEqual([]);
   });
 });
 

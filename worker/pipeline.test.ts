@@ -2343,3 +2343,316 @@ describe("App Spec v1 runtime integration", () => {
     expect(orgId).toBeTruthy();
   });
 });
+
+describe("deterministic acceptance checks in the review stage", () => {
+  const ACCEPTANCE_SPEC: AppSpec = {
+    specVersion: 1,
+    app: { name: "Workshop", tagline: "Keep tools ready", timezone: "UTC", currency: "USD" },
+    entities: [
+      {
+        key: "widgets",
+        name: "Widget",
+        pluralName: "Widgets",
+        titleField: "name",
+        fields: [
+          { key: "name", label: "Name", type: "text" },
+          { key: "stage", label: "Stage", type: "select", options: ["Ready", "Done"] },
+          { key: "qty", label: "Qty", type: "number" },
+          { key: "reorder", label: "Reorder", type: "boolean" },
+        ],
+        views: [
+          {
+            key: "all",
+            name: "All widgets",
+            type: "table",
+            columns: ["name", "stage", "qty", "reorder"],
+          },
+        ],
+      },
+    ],
+    rules: [
+      {
+        key: "flag_reorder_on_create",
+        trigger: { entity: "widgets", event: "create" },
+        effects: [{ type: "setField", field: "reorder", value: true }],
+      },
+    ],
+    dashboards: [
+      {
+        key: "overview",
+        name: "Workshop Overview",
+        cards: [{ key: "reorder_card", title: "Reorder Queue", type: "list", entity: "widgets", view: "all" }],
+      },
+    ],
+    navigation: [{ label: "Widgets", entity: "widgets" }],
+  };
+
+  function briefFor(seedRows: BriefRevision["seedRows"]): BriefRevision {
+    return {
+      id: 1,
+      organizationId: 1,
+      revision: 1,
+      businessDescription: "Workshop tracks widgets",
+      blueprint: { spec: ACCEPTANCE_SPEC, setupForm: { sections: [] } },
+      setupData: {},
+      seedRows,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+  }
+
+  function writeWorktreeSpec(slug: string, spec: AppSpec = ACCEPTANCE_SPEC): void {
+    const dir = join(worktreePathFor(slug), "app-spec");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "app.json"), JSON.stringify(spec));
+  }
+
+  function withEvidence(
+    h: ReturnType<typeof harness>,
+    snapshotFor: (
+      attempt: number,
+      target: { key: string; path: string }
+    ) => Record<string, unknown>
+  ): void {
+    const original = h.deps.captureReviewSet!;
+    h.deps.captureReviewSet = async (opts) => {
+      const paths = await original(opts);
+      const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
+      const pages: Record<string, unknown>[] = [];
+      for (const target of opts.targets) {
+        for (const viewport of DEFAULT_VIEWPORTS) {
+          pages.push({
+            target: target.key,
+            path: target.path,
+            url: `http://org-${opts.slug}.localhost:4000${target.path}`,
+            finalUrl: `http://org-${opts.slug}.localhost:3000${target.path}`,
+            viewport,
+            status: "ok",
+            ready: true,
+            httpStatus: 200,
+            snapshot: snapshotFor(opts.attempt, target),
+            screenshot: join(dir, `${target.key}-${viewport.width}x${viewport.height}.png`),
+          });
+        }
+      }
+      writeFileSync(
+        join(dir, "evidence.json"),
+        JSON.stringify({
+          slug: opts.slug,
+          versionId: opts.versionId,
+          attempt: opts.attempt,
+          capturedAt: new Date().toISOString(),
+          baseUrl: `http://org-${opts.slug}.localhost:4000`,
+          pages,
+        })
+      );
+      return paths;
+    };
+  }
+
+  function snapshotFor(
+    attempt: number,
+    target: { key: string; path: string },
+    rowsByAttempt: Record<number, string[][]>,
+    opts: { staleStatus?: boolean } = {}
+  ): Record<string, unknown> {
+    if (target.key === "dashboard") {
+      return {
+        text: "Workshop\nWorkshop Overview\nReorder Queue",
+        headings: ["Workshop", "Workshop Overview"],
+        links: [{ text: "Widgets", href: "/orgs/org-1/app/widgets" }],
+      };
+    }
+    const headers = opts.staleStatus
+      ? ["Name", "Stage", "Qty", "Reorder", "Status"]
+      : ["Name", "Stage", "Qty", "Reorder"];
+    const rows = rowsByAttempt[attempt] ?? rowsByAttempt[0] ?? [];
+    return {
+      text: opts.staleStatus
+        ? `Widgets\n${rows.map((row) => row.join(" ")).join("\n")}\nStatus\nSCHEDULED`
+        : `Widgets\n${rows.map((row) => row.join(" ")).join("\n")}`,
+      tables: [{ label: "Widgets table", headers, rows }],
+      links: [{ text: "Widgets", href: "/orgs/org-1/app/widgets" }],
+    };
+  }
+
+  test("acceptance failure overrides an LLM pass, corrects with actionable defects, and succeeds after fix", async () => {
+    const slug = "accept-derived-org";
+    const { feedbackIds } = await seedOrg(slug);
+    writeWorktreeSpec(slug);
+    const h = harness({ implementShas: [SHA_B, SHA_C] });
+    h.state.reports = [{ verdict: "pass", defects: [] }];
+    h.deps.applyAppSpec = async () => ({
+      specVersion: 1,
+      specHash: "a".repeat(64),
+      specChanged: false,
+      seedCreated: 1,
+      seedUpdated: 0,
+      seedSkipped: 0,
+    });
+    withEvidence(h, (attempt, target) =>
+      snapshotFor(attempt, target, {
+        0: [["Sprocket", "Ready", "3", "No"]],
+        1: [["Sprocket", "Ready", "3", "Yes"]],
+      })
+    );
+    const brief = briefFor([
+      { entity: "widgets", key: "sprocket", data: { name: "Sprocket", stage: "Ready", qty: 3 } },
+    ]);
+    const iterationId = createIteration(slug, feedbackIds);
+
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, brief, deps: h.deps });
+
+    const row = iterationRow(iterationId);
+    expect(row.status).toBe("completed");
+    expect(h.calls.implement.length).toBe(2);
+    expect(h.calls.review.length).toBe(2);
+    expect(h.calls.discard.length).toBe(1);
+    expect(h.calls.promote).toEqual([row.version_id]);
+    expect(JSON.parse(row.review_json!)).toMatchObject({ verdict: "pass", defects: [] });
+
+    // Attempt 0 review artifact carries deterministic failure detail + synthetic blocking defect.
+    const attempt0 = getDb()
+      .prepare(
+        "SELECT artifact_json FROM iteration_stages WHERE iteration_id = ? AND attempt = 0 AND stage = 'review' ORDER BY id DESC LIMIT 1"
+      )
+      .get(iterationId) as { artifact_json: string | null };
+    const artifact = JSON.parse(attempt0.artifact_json!) as {
+      report: ReviewReport;
+      acceptanceChecks: { ok: boolean; failures: Array<{ kind: string; message: string; expected: string }> };
+      verdict: string;
+    };
+    expect(artifact.acceptanceChecks.ok).toBe(false);
+    const derived = artifact.acceptanceChecks.failures.find((f) => f.kind === "derived-field");
+    expect(derived?.message).toMatch(/Sprocket/);
+    expect(derived?.message).toMatch(/No/);
+    expect(derived?.expected).toMatch(/Reorder = Yes/i);
+    expect(artifact.report.verdict).toBe("correction");
+    expect(artifact.report.acceptanceFailed).toBe(true);
+    const synthetic = artifact.report.defects.find((defect) => defect.id === "A1");
+    expect(synthetic).toBeDefined();
+    expect(synthetic?.severity).toBe("high");
+    expect(synthetic?.description).toMatch(/Sprocket/);
+    expect(synthetic?.description).toMatch(/Reorder/);
+    expect(synthetic?.description).toMatch(/should render "Yes"/i);
+    expect(synthetic?.expected).toMatch(/Reorder = Yes/i);
+    // Correction prompt carries the failed deterministic expectation.
+    expect(h.calls.implementPrompts[1]).toContain("A1");
+    expect(h.calls.implementPrompts[1]).toMatch(/Sprocket/);
+    expect(h.calls.implementPrompts[1]).toMatch(/Reorder = Yes/i);
+  });
+
+  test("obsolete select rows / removed status UI fail closed, escalate, and cannot be overridden", async () => {
+    const slug = "accept-escalate-org";
+    const { versionId: activeBefore, feedbackIds } = await seedOrg(slug);
+    writeWorktreeSpec(slug);
+    const h = harness({ implementShas: [SHA_B, SHA_C, SHA_D] });
+    h.state.reports = [{ verdict: "pass", defects: [] }];
+    h.deps.applyAppSpec = async () => ({
+      specVersion: 1,
+      specHash: "a".repeat(64),
+      specChanged: false,
+      seedCreated: 1,
+      seedUpdated: 0,
+      seedSkipped: 0,
+    });
+    withEvidence(h, (attempt, target) =>
+      snapshotFor(
+        attempt,
+        target,
+        {
+          0: [
+            ["Sprocket", "Ready", "3", "Yes"],
+            ["Old Widget", "Retired", "1", "Yes"],
+          ],
+        },
+        { staleStatus: true }
+      )
+    );
+    const brief = briefFor([
+      { entity: "widgets", key: "sprocket", data: { name: "Sprocket", stage: "Ready", qty: 3 } },
+      { entity: "widgets", key: "old", data: { name: "Old Widget", stage: "Retired", qty: 1 } },
+    ]);
+    const iterationId = createIteration(slug, feedbackIds);
+
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, brief, deps: h.deps });
+
+    const row = iterationRow(iterationId);
+    expect(row.status).toBe("escalated");
+    expect(row.attempt).toBe(2);
+    expect(h.calls.promote).toEqual([]);
+    expect(activeVersionId(slug)).toBe(activeBefore);
+    expect(h.calls.review.length).toBe(3);
+
+    const latest = getDb()
+      .prepare(
+        "SELECT artifact_json FROM iteration_stages WHERE iteration_id = ? AND attempt = 2 AND stage = 'review' ORDER BY id DESC LIMIT 1"
+      )
+      .get(iterationId) as { artifact_json: string | null };
+    const artifact = JSON.parse(latest.artifact_json!) as {
+      acceptanceChecks: {
+        ok: boolean;
+        failures: Array<{ kind: string; message: string; expected: string }>;
+      };
+      acceptanceFailed: boolean;
+    };
+    expect(artifact.acceptanceChecks.ok).toBe(false);
+    expect(artifact.acceptanceFailed).toBe(true);
+    const messages = artifact.acceptanceChecks.failures.map((f) => f.message).join("\n");
+    expect(messages).toMatch(/Retired/);
+    expect(messages).toMatch(/Old Widget/);
+    expect(messages).toMatch(/Status column/i);
+    // Failure summary carries the actionable expectation into the escalation note.
+    const fb = getFeedback(feedbackIds[0]!);
+    expect(fb?.status).toBe("needs-clarification");
+    const link = getDb()
+      .prepare("SELECT note FROM iteration_feedback WHERE iteration_id = ? AND feedback_id = ?")
+      .get(iterationId, feedbackIds[0]!) as { note: string };
+    expect(link.note).toMatch(/deterministic acceptance checks failed/i);
+    expect(link.note).toMatch(/Retired|Status column/i);
+
+    // Gate-like deterministic failures cannot be visually overridden.
+    await expect(
+      overrideEscalation(iterationId, "op", "customer accepted layout", h.deps)
+    ).rejects.toThrow(/acceptance|overridden/i);
+    expect(iterationRow(iterationId).status).toBe("escalated");
+    expect(activeVersionId(slug)).toBe(activeBefore);
+  });
+
+  test("re-applies acceptance checks on retry after escalation (stale candidate never promotes)", async () => {
+    const slug = "accept-retry-org";
+    const { versionId: activeBefore, feedbackIds } = await seedOrg(slug);
+    writeWorktreeSpec(slug);
+    const h = harness({ implementShas: [SHA_B, SHA_C, SHA_D, SHA_E] });
+    h.state.reports = [{ verdict: "pass", defects: [] }];
+    h.deps.applyAppSpec = async () => ({
+      specVersion: 1,
+      specHash: "a".repeat(64),
+      specChanged: false,
+      seedCreated: 1,
+      seedUpdated: 0,
+      seedSkipped: 0,
+    });
+    withEvidence(h, (attempt, target) =>
+      snapshotFor(attempt, target, {
+        0: [["Sprocket", "Ready", "3", "No"]],
+        1: [["Sprocket", "Ready", "3", "No"]],
+        2: [["Sprocket", "Ready", "3", "No"]],
+        3: [["Sprocket", "Ready", "3", "Yes"]],
+      })
+    );
+    const brief = briefFor([
+      { entity: "widgets", key: "sprocket", data: { name: "Sprocket", stage: "Ready", qty: 3 } },
+    ]);
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, brief, deps: h.deps });
+    expect(iterationRow(iterationId).status).toBe("escalated");
+    expect(activeVersionId(slug)).toBe(activeBefore);
+
+    await retryEscalated(iterationId, h.deps);
+    const done = iterationRow(iterationId);
+    expect(done.status).toBe("completed");
+    expect(done.attempt).toBe(0);
+    expect(h.calls.promote).toEqual([done.version_id]);
+    expect(JSON.parse(done.review_json!)).toMatchObject({ verdict: "pass", defects: [] });
+  });
+});

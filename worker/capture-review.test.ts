@@ -764,6 +764,37 @@ describe("app-spec derived review targets", () => {
     expect(targets[1]?.path).toBe(`/orgs/${orgId}/app/projects`);
   });
 
+  test("captures every App Spec entity route even when navigation lists only a subset", () => {
+    const orgId = seedUuid("spec-nav-subset-org", "org");
+    const targets = resolveAppSpecReviewTargets(null, "spec-nav-subset-org", {
+      specVersion: 1,
+      app: { name: "Subset", tagline: "", timezone: "UTC", currency: "USD" },
+      entities: [
+        {
+          key: "clients",
+          name: "Client",
+          pluralName: "Clients",
+          titleField: "name",
+          fields: [{ key: "name", label: "Name", type: "text" }],
+          views: [],
+        },
+        {
+          key: "deals",
+          name: "Deal",
+          pluralName: "Deals",
+          titleField: "title",
+          fields: [{ key: "title", label: "Title", type: "text" }],
+          views: [],
+        },
+      ],
+      rules: [],
+      dashboards: [],
+      navigation: [{ label: "Clients", entity: "clients" }],
+    });
+    expect(targets.map((t) => t.key)).toEqual(["dashboard", "entity-clients", "entity-deals"]);
+    expect(targets[2]?.path).toBe(`/orgs/${orgId}/app/deals`);
+  });
+
   test("reads app-spec/app.json from the worktree when spec is omitted; invalid/missing yields []", () => {
     const wt = join(process.env.BUILDER_DATA_DIR as string, "spec-wt");
     mkdirSync(join(wt, "app-spec"), { recursive: true });

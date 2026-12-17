@@ -4,7 +4,12 @@ import { basename, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { getDb, runMigrations } from "../lib/db";
-import { assertValidSlug, dataDir, ensureWorktree } from "../lib/git";
+import {
+  assertValidSlug,
+  assertValidWorktreeGitState,
+  dataDir,
+  ensureWorktree,
+} from "../lib/git";
 import { agentTimeoutMs, assertModelId, modelForRole, type AgentRole } from "../lib/models";
 import { appDatabaseUrl, dbNameFor, envPrefixFor } from "../lib/provision";
 import {
@@ -897,6 +902,10 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   const timeoutMs = args.timeoutMs ?? agentTimeoutMs(role);
 
   const { path: worktree } = ensureWorktree(args.slug);
+  // Pre-run guard: refuse to spawn the agent in a corrupted/standalone
+  // worktree (e.g. `.git` replaced by a standalone repo) before touching the
+  // ledger or opening gates.
+  assertValidWorktreeGitState(args.slug);
   const dbName = dbNameFor(args.slug);
   const home = ensureAgentHome(args.slug, model);
   const env = {
@@ -1242,6 +1251,10 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     // never return a SHA that predates the agent's edits while the tree
     // carries them uncommitted.
     const commitSha = readOnly ? (headBefore as string) : ensureCommitted(worktree, env);
+    // Post-run guard: an agent must not have turned the linked worktree into
+    // a standalone repository or committed a root commit that the mirror
+    // cannot resolve. Fail with diagnostics before gates record/apply it.
+    assertValidWorktreeGitState(args.slug, { commitSha });
     getDb().prepare("UPDATE agent_runs SET commit_sha = ? WHERE id = ?").run(commitSha, runId);
     finishAgentRun(runId, { status: "success", startedAt, stats });
     return { commitSha, sessionId, usage, finalText, role };

@@ -175,6 +175,39 @@ echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}
 }
 
 /**
+ * Fake `opencode` that corrupts the worktree into a standalone repository
+ * with a fresh root commit on `run` (reproducing the iteration-11 failure).
+ */
+function makeStandaloneRepoOpencode(): string {
+  const dir = join(tmpdir(), `veyra-fake-opencode-standalone-${process.pid}`);
+  mkdirSync(dir, { recursive: true });
+  const bin = join(dir, "opencode");
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+env > "$HOME/env.dump"
+echo "$@" >> "$HOME/argv.dump"
+if [ "$1" = "session" ]; then
+  cat <<'EOF'
+${DEFAULT_EXPORT_BODY}
+EOF
+  exit 0
+fi
+rm -rf .git
+git init -q
+git config user.email t@t.t
+git config user.name t
+git add -A
+git commit -qm "standalone root" --allow-empty
+echo '{"type": "info", "timestamp": 1, "sessionID": "ses_fake123"}'
+echo '{"type": "text", "timestamp": 2, "sessionID": "ses_fake123", "text": "ok"}'
+`
+  );
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+/**
  * Fake `opencode` that prints a fixed JSONL stream on `run` (then runs an
  * optional shell tail, e.g. `sleep 30` to simulate a hung agent) and serves
  * the default `session export` response.
@@ -921,6 +954,79 @@ describe("agent runner", () => {
         runAgent({ slug: "plan-info-only", prompt: "plan it", budget: 100_000, role: "plan" })
       ).rejects.toThrow(/no assistant text/);
     } finally {
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
+    }
+  }, 60_000);
+
+  test("runAgent rejects a corrupted/standalone worktree before spawning the agent", async () => {
+    const { repo } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    process.env.OPENCODE_BIN = makeFakeOpencode();
+    try {
+      const { path: worktree } = ensureWorktree("agent-standalone-pre");
+      rmSync(join(worktree, ".git"), { recursive: true, force: true });
+      execFileSync("git", ["init", "-q"], { cwd: worktree });
+      execFileSync("git", ["config", "user.email", "t@t.t"], { cwd: worktree });
+      execFileSync("git", ["config", "user.name", "t"], { cwd: worktree });
+      execFileSync("git", ["commit", "--allow-empty", "-qm", "root"], { cwd: worktree });
+      const root = execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim();
+
+      await expect(
+        runAgent({ slug: "agent-standalone-pre", prompt: "edit it", budget: 100_000 })
+      ).rejects.toThrow(/invalid worktree git state/);
+      await expect(
+        runAgent({ slug: "agent-standalone-pre", prompt: "edit it", budget: 100_000 })
+      ).rejects.toThrow(new RegExp(`standalone root commit ${root}|standalone`));
+      // The agent fake never ran: no argv dump was written into its home.
+      expect(
+        existsSync(join(process.env.BUILDER_DATA_DIR as string, "agent-home", "agent-standalone-pre", "argv.dump"))
+      ).toBe(false);
+    } finally {
+      delete process.env.VEYRA_PATH;
+      delete process.env.OPENCODE_BIN;
+    }
+  }, 60_000);
+
+  test("runAgent rejects post-run standalone repository/root commit before returning a commit SHA", async () => {
+    const { repo } = makeFixtureRepo();
+    process.env.VEYRA_PATH = repo;
+    const prevSandbox = process.env.VEYRA_SANDBOX;
+    const prevBwrap = process.env.VEYRA_SANDBOX_BWRAP;
+    process.env.VEYRA_SANDBOX = "off";
+    process.env.VEYRA_SANDBOX_BWRAP = "/nonexistent-veyra/bwrap-nope";
+    resetSandboxProbeCache();
+    process.env.OPENCODE_BIN = makeStandaloneRepoOpencode();
+    try {
+      const { path: worktree } = ensureWorktree("agent-standalone-post");
+      let caught: unknown;
+      try {
+        await runAgent({ slug: "agent-standalone-post", prompt: "edit it", budget: 100_000 });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).message).toMatch(/invalid worktree git state/);
+      expect((caught as Error).message).toMatch(/standalone|root commit/);
+      // The worktree really was converted into a standalone repo with a root commit.
+      const root = execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree, encoding: "utf8" }).trim();
+      const parents = execFileSync("git", ["rev-list", "--parents", "-n", "1", root], {
+        cwd: worktree,
+        encoding: "utf8",
+      }).trim();
+      expect(parents.split(/\s+/)).toHaveLength(1);
+      // Run telemetry records the failure.
+      const row = getDb()
+        .prepare("SELECT status, error FROM agent_runs ORDER BY id DESC LIMIT 1")
+        .get() as { status: string; error: string | null } | undefined;
+      expect(row?.status).toBe("failed");
+      expect(row?.error).toMatch(/standalone|invalid worktree git state/);
+    } finally {
+      if (prevSandbox !== undefined) process.env.VEYRA_SANDBOX = prevSandbox;
+      else delete process.env.VEYRA_SANDBOX;
+      if (prevBwrap !== undefined) process.env.VEYRA_SANDBOX_BWRAP = prevBwrap;
+      else delete process.env.VEYRA_SANDBOX_BWRAP;
+      resetSandboxProbeCache();
       delete process.env.VEYRA_PATH;
       delete process.env.OPENCODE_BIN;
     }

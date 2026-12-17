@@ -1,12 +1,15 @@
 import { describe, expect, test, beforeEach, afterEach } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
+  assertValidWorktreeGitState,
   branchFor,
+  commitResolvesInMirror,
   ensureMirror,
   ensureWorktree,
+  inspectWorktreeGitState,
   mirrorPath,
   resolveSourceSha,
   sourceRef,
@@ -139,5 +142,112 @@ describe("worktree baselines", () => {
     // But a NEW org branches from the new SHA.
     const b = ensureWorktree("globex");
     expect(git(["rev-parse", "HEAD"], b.path)).toBe(sha2);
+  });
+});
+
+describe("worktree git-state validation", () => {
+  test("normal linked org worktree passes and reports gitdir/commit linkage", () => {
+    const { src, sha } = makeSource();
+    process.env.BUILDER_SOURCE_REPO = src;
+    ensureMirror();
+    const a = ensureWorktree("acme");
+    const state = inspectWorktreeGitState("acme");
+    expect(state.ok).toBe(true);
+    expect(state.error).toBeNull();
+    expect(state.path).toBe(a.path);
+    expect(state.gitDir).toBe(join(mirrorPath(), "worktrees", "acme"));
+    expect(state.head).toBe(sha);
+    expect(state.commit).toBe(sha);
+    expect(commitResolvesInMirror(sha)).toBe(true);
+    expect(commitResolvesInMirror("f".repeat(40))).toBe(false);
+    expect(() => assertValidWorktreeGitState("acme")).not.toThrow();
+    expect(() => assertValidWorktreeGitState("acme", { commitSha: sha })).not.toThrow();
+  });
+
+  test("standalone .git repo with root commit is rejected with diagnostics", () => {
+    const { src } = makeSource();
+    process.env.BUILDER_SOURCE_REPO = src;
+    ensureMirror();
+    const a = ensureWorktree("acme");
+    // Reproduce the iteration-11 failure mode: replace the linked gitfile
+    // with a standalone repository whose HEAD is a root commit.
+    unlinkSync(join(a.path, ".git"));
+    git(["init", "-q"], a.path);
+    git(["commit", "--allow-empty", "-qm", "standalone root"], a.path);
+    const root = git(["rev-parse", "HEAD"], a.path);
+    const parents = git(["rev-list", "--parents", "-n", "1", root], a.path).split(/\s+/);
+    expect(parents).toHaveLength(1);
+
+    const state = inspectWorktreeGitState("acme");
+    expect(state.ok).toBe(false);
+    expect(state.error).toMatch(/standalone \.git directory/);
+    expect(state.error).toMatch(new RegExp(`standalone root commit ${root}`));
+    expect(() => assertValidWorktreeGitState("acme")).toThrow(/invalid worktree git state/);
+    expect(() => assertValidWorktreeGitState("acme")).toThrow(/standalone|root commit/);
+    expect(() => assertValidWorktreeGitState("acme")).toThrow(/Repair/);
+    // ensureWorktree must fail closed for the already-registered path rather
+    // than handing the corrupted checkout to an agent.
+    expect(() => ensureWorktree("acme")).toThrow(/standalone|root commit/);
+  });
+
+  test("missing or mispointed gitfile is rejected", () => {
+    const { src, sha } = makeSource();
+    process.env.BUILDER_SOURCE_REPO = src;
+    ensureMirror();
+    const a = ensureWorktree("acme");
+
+    unlinkSync(join(a.path, ".git"));
+    expect(inspectWorktreeGitState("acme").error).toMatch(/missing \.git gitfile/);
+
+    const other = mkdtempSync(join(dir, "not-the-mirror-"));
+    writeFileSync(join(a.path, ".git"), `gitdir: ${other}\n`, "utf8");
+    const mispointed = inspectWorktreeGitState("acme");
+    expect(mispointed.ok).toBe(false);
+    expect(mispointed.error).toMatch(/does not match expected mirror worktree gitdir/);
+    expect(mispointed.error).toMatch(/standalone|non-mirror/);
+
+    // Restoring the proper gitfile makes the worktree valid again.
+    const expectedGitdir = join(mirrorPath(), "worktrees", "acme");
+    writeFileSync(join(a.path, ".git"), `gitdir: ${expectedGitdir}\n`, "utf8");
+    expect(assertValidWorktreeGitState("acme", { commitSha: sha }).ok).toBe(true);
+  });
+
+  test("commit that only exists outside the mirror is rejected", () => {
+    const { src } = makeSource();
+    process.env.BUILDER_SOURCE_REPO = src;
+    ensureMirror();
+    ensureWorktree("acme");
+    const stray = mkdtempSync(join(tmpdir(), "veyra-stray-"));
+    try {
+      git(["init", "-q", "-b", "main"], stray);
+      git(["commit", "--allow-empty", "-qm", "stray"], stray);
+      const straySha = git(["rev-parse", "HEAD"], stray);
+      const state = inspectWorktreeGitState("acme", { commitSha: straySha });
+      expect(state.ok).toBe(false);
+      expect(state.error).toMatch(/does not resolve in mirror/);
+      expect(state.commit).toBe(straySha);
+    } finally {
+      rmSync(stray, { recursive: true, force: true });
+    }
+  });
+
+  test("broken mirror backlink/commondir linkage is rejected", () => {
+    const { src, sha } = makeSource();
+    process.env.BUILDER_SOURCE_REPO = src;
+    ensureMirror();
+    const a = ensureWorktree("acme");
+    const gitDir = join(mirrorPath(), "worktrees", "acme");
+    const originalCommon = readFileSync(join(gitDir, "commondir"), "utf8");
+    try {
+      writeFileSync(join(gitDir, "commondir"), "../..\n", "utf8");
+      // Resolves correctly relative to the admin dir; confirm then corrupt.
+      expect(assertValidWorktreeGitState("acme", { commitSha: sha }).ok).toBe(true);
+      writeFileSync(join(gitDir, "commondir"), "../../../../\n", "utf8");
+      expect(inspectWorktreeGitState("acme").error).toMatch(/linked to common dir/);
+    } finally {
+      writeFileSync(join(gitDir, "commondir"), originalCommon, "utf8");
+      expect(inspectWorktreeGitState("acme").ok).toBe(true);
+      expect(a.path).toBeTruthy();
+    }
   });
 });

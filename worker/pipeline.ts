@@ -64,6 +64,15 @@ import {
   type AppSeedRow,
 } from "../lib/app-apply";
 import { isIterationCancelled } from "./cancel";
+import {
+  applyContextDedup,
+  createContextDedupTracker,
+  recordContextDedupRecord,
+  resolveContextDedupConfig,
+  type ContextDedupConfig,
+  type ContextDedupOverride,
+  type ContextDedupTracker,
+} from "./context-dedup";
 import { buildProjectContext } from "./project-context";
 import {
   buildRuntimeDiagnostics,
@@ -185,6 +194,12 @@ export interface PipelineDeps {
   stageTimeouts?: Partial<Record<AgentRole, number>>;
   /** Model override forwarded to runAgent turns. */
   model?: string;
+  /**
+   * Controlled context-dedup experiment override (`"baseline" | "dedup" |
+   * "off"`). Defaults to env BUILDER_CONTEXT_DEDUP_AB; unset keeps baseline
+   * production prompts and disables measurement recording.
+   */
+  contextDedup?: ContextDedupOverride;
 }
 
 export interface PipelineAppApplyInput {
@@ -1211,6 +1226,7 @@ interface ResolvedDeps {
   timeoutMs?: number;
   stageTimeouts?: Partial<Record<AgentRole, number>>;
   model?: string;
+  contextDedup: ContextDedupConfig;
   validateInjected: boolean;
 }
 
@@ -1251,6 +1267,7 @@ function resolveDeps(deps: PipelineDeps = {}): ResolvedDeps {
     timeoutMs: deps.timeoutMs,
     stageTimeouts: deps.stageTimeouts,
     model: deps.model,
+    contextDedup: resolveContextDedupConfig(process.env, deps.contextDedup),
     validateInjected: deps.validateCommit !== undefined,
   };
 }
@@ -1275,6 +1292,8 @@ interface ExecContext {
   specApplied: boolean;
   appApplyResult: ApplyAppSpecResult | null;
   apiPort: number | null;
+  contextDedup: ContextDedupConfig;
+  experiment: ContextDedupTracker | null;
 }
 
 type StageOutcome =
@@ -1831,14 +1850,19 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
   });
   let lastError: Error | null = null;
   for (let call = 0; call < 2; call++) {
-    const prompt =
+    const rawPrompt =
       call === 0
         ? basePrompt
         : `${basePrompt}\n\nCORRECTION: your previous reply failed contract schema validation: ${lastError?.message ?? "unknown error"}. Re-output ONLY the JSON object described above, fixing every schema problem.`;
+    const assembled = applyContextDedup(rawPrompt, ctx.contextDedup.variant);
+    ctx.experiment?.recordPrompt("plan", assembled.metadata);
     let result: AgentResult;
+    const startedAt = Date.now();
     try {
-      result = await ctx.deps.runAgent(agentArgs(ctx, "plan", "plan", attempt, prompt));
+      result = await ctx.deps.runAgent(agentArgs(ctx, "plan", "plan", attempt, assembled.prompt));
     } catch (err) {
+      ctx.experiment?.recordTurn("plan", Date.now() - startedAt, null);
+      ctx.experiment?.recordPlanResult(false);
       const message = `agent failed: ${errMessage(err)}`;
       return {
         type: "infra",
@@ -1847,13 +1871,16 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
         artifact: failureArtifact(ctx, "plan", attempt, message),
       };
     }
+    ctx.experiment?.recordTurn("plan", Date.now() - startedAt, result.usage);
     try {
       const contract = clampTaskContract(validateTaskContract(extractJsonObject(result.finalText ?? "")));
+      ctx.experiment?.recordPlanResult(true);
       updateIterationColumns(ctx.iterationId, { plannerSpecJson: contract });
       passStage(stageId, contract);
       ctx.contract = contract;
       return { type: "passed" };
     } catch (err) {
+      ctx.experiment?.recordPlanResult(false);
       lastError = err instanceof Error ? err : new Error(String(err));
     }
   }
@@ -1929,7 +1956,7 @@ async function runImplementStage(
   };
 
   const evidence = attempt > 0 ? buildEvidenceAttachments(ctx.iterationId, attempt, correction) : [];
-  const prompt = buildImplementPrompt({
+  const rawPrompt = buildImplementPrompt({
     slug: ctx.slug,
     kind: ctx.kind,
     items,
@@ -1943,7 +1970,10 @@ async function runImplementStage(
     brief: ctx.brief,
     currentAppSpec: ctx.kind === "iteration" ? readWorktreeAppSpecText(ctx.slug) : null,
   });
+  const assembled = applyContextDedup(rawPrompt, ctx.contextDedup.variant);
+  ctx.experiment?.recordPrompt("implement", assembled.metadata);
   let result: AgentResult;
+  const startedAt = Date.now();
   try {
     result = await ctx.deps.runAgent(
       agentArgs(
@@ -1951,16 +1981,21 @@ async function runImplementStage(
         "implement",
         "implement",
         attempt,
-        prompt,
+        assembled.prompt,
         evidence.map((e) => e.path)
       )
     );
   } catch (err) {
+    ctx.experiment?.recordTurn("implement", Date.now() - startedAt, null);
+    ctx.experiment?.recordImplementResult(false);
     return failImplement(`agent failed: ${errMessage(err)}`);
   }
+  ctx.experiment?.recordTurn("implement", Date.now() - startedAt, result.usage);
   if (!result.commitSha || result.commitSha.trim().length === 0) {
+    ctx.experiment?.recordImplementResult(false);
     return failImplement("agent returned no commit sha");
   }
+  ctx.experiment?.recordImplementResult(true);
   ctx.commitSha = result.commitSha;
   const artifact: Record<string, unknown> = {
     commitSha: result.commitSha,
@@ -2059,6 +2094,12 @@ async function runGatesStage(ctx: ExecContext, attempt: number): Promise<StageOu
   if (!scope.ok) {
     for (const v of scope.violations) failures.push(`scope violation: ${v.path} (${v.reason})`);
   }
+  ctx.experiment?.recordGatesResult({
+    ok: failures.length === 0,
+    validationOk: validation.ok,
+    scopeOk: scope.ok,
+    failureCount: failures.length,
+  });
 
   // Seed synchronization gate: app-spec/seed.json (when present) must match
   // the canonical rows derived from the brief + effective spec, including
@@ -2432,6 +2473,12 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
       budget: ctx.deps.tokenBudget,
       timeoutMs: stageTimeoutFor(ctx, "review"),
       runAgentFn: ctx.deps.runAgent,
+      contextDedup: ctx.contextDedup.variant,
+      onMeasure: (measurement) => {
+        if (!ctx.experiment) return;
+        ctx.experiment.recordPrompt("review", measurement.prompt);
+        ctx.experiment.recordTurn("review", measurement.durationMs, measurement.usage);
+      },
     });
   } catch (err) {
     const message = errMessage(err);
@@ -2462,6 +2509,12 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
   const verdictMismatch =
     (report.verdict === "correction" && blocking.length === 0) ||
     (report.verdict === "pass" && blocking.length > 0);
+  ctx.experiment?.recordReviewResult({
+    verdict: report.verdict === "pass" || report.verdict === "correction" ? report.verdict : null,
+    blockingDefects: blocking.length,
+    defectCount: report.defects.length,
+    verdictMismatch,
+  });
   const artifact: Record<string, unknown> = {
     report,
     verdict: report.verdict,
@@ -3031,6 +3084,10 @@ function baseContext(args: {
     };
   }
   const brief = resolveBriefForSlug(args.slug, deps, args.brief);
+  const contextDedup = deps.contextDedup;
+  const experiment = contextDedup.enabled
+    ? createContextDedupTracker(contextDedup.variant, { startedAtMs: Date.now() })
+    : null;
   return {
     iterationId: args.iterationId,
     slug: args.slug,
@@ -3051,7 +3108,32 @@ function baseContext(args: {
     specApplied: false,
     appApplyResult: null,
     apiPort: null,
+    contextDedup,
+    experiment,
   };
+}
+
+/**
+ * Persist one experiment measurement record after a pipeline run reaches a
+ * terminal or paused boundary. Best-effort: measurement I/O never fails the
+ * pipeline itself, and only explicit experiment arms record anything.
+ */
+function recordContextDedupOutcome(ctx: ExecContext): void {
+  if (!ctx.experiment || !ctx.contextDedup.enabled) return;
+  try {
+    const row = mustLoadIteration(ctx.iterationId);
+    const record = ctx.experiment.finalize({
+      iterationId: ctx.iterationId,
+      slug: ctx.slug,
+      kind: ctx.kind,
+      finalStatus: row.status,
+      corrections: row.attempt,
+      cancelled: isIterationCancelled(ctx.iterationId),
+    });
+    recordContextDedupRecord(record);
+  } catch {
+    // Measurement is best-effort and must never mask pipeline outcomes.
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3074,7 +3156,11 @@ export async function runPipeline(args: RunPipelineArgs): Promise<void> {
     );
   }
   const ctx = baseContext(args);
-  await executePipeline(ctx, 0, null);
+  try {
+    await executePipeline(ctx, 0, null);
+  } finally {
+    recordContextDedupOutcome(ctx);
+  }
 }
 
 /**
@@ -3115,6 +3201,8 @@ export async function resumeIteration(iterationId: number, deps?: PipelineDeps):
       const message = `override resume failed: ${errMessage(err)}`;
       failStage(overrideStage.id, message);
       transitionIteration(iterationId, "paused", { error: truncate(message, 4000) });
+    } finally {
+      recordContextDedupOutcome(ctx);
     }
     return;
   }
@@ -3131,11 +3219,16 @@ export async function resumeIteration(iterationId: number, deps?: PipelineDeps):
     const artifact = latestStageArtifact(iterationId, "review", row.attempt);
     ctx.report = (artifact?.report as ReviewReport | undefined) ?? null;
     completeIteration(ctx);
+    recordContextDedupOutcome(ctx);
     return;
   }
   transitionIteration(iterationId, "running", { error: null });
   const ctx = baseContext({ iterationId, slug, kind, feedbackIds, profile, deps, resumed: true });
-  await executePipeline(ctx, point.attempt, point.stage);
+  try {
+    await executePipeline(ctx, point.attempt, point.stage);
+  } finally {
+    recordContextDedupOutcome(ctx);
+  }
 }
 
 /**

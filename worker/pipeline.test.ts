@@ -30,6 +30,7 @@ import type { ApplyAppSpecResult } from "../lib/app-apply";
 import { appSeedId } from "../lib/app-apply";
 import { seedUuid } from "../lib/seed";
 import { cancelIteration, OPERATOR_CANCELLED_ERROR, OPERATOR_CANCELLED_PHASE } from "./cancel";
+import { readContextDedupRecords } from "./context-dedup";
 
 // Isolated sqlite + data root (same pattern as worker/iterations.test.ts).
 process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-pipeline-${process.pid}.db`);
@@ -1929,6 +1930,154 @@ describe("project context and operator cancellation wiring", () => {
     // feedback is left untouched (non-terminal stages settle via cancel).
     expect(getFeedback(feedbackIds[0])!.status).not.toBe("completed");
     expect(getFeedback(feedbackIds[0])!.status).toBe("pending");
+  });
+});
+
+describe("context dedup A/B experiment pipeline wiring", () => {
+  const DEDUP_SPEC: AppSpec = {
+    specVersion: 1,
+    app: { name: "Dedup Clients", tagline: "Clients close", timezone: "UTC", currency: "USD" },
+    entities: [
+      {
+        key: "clients",
+        name: "Client",
+        pluralName: "Clients",
+        titleField: "name",
+        fields: [{ key: "name", label: "Name", type: "text" }],
+        views: [],
+      },
+    ],
+    rules: [],
+    dashboards: [],
+    navigation: [{ label: "Clients", entity: "clients" }],
+  };
+  const DEDUP_BRIEF: BriefRevision = {
+    id: 1,
+    organizationId: 1,
+    revision: 1,
+    businessDescription: "Acme consulting UNIQUE_DEDUP_BRIEF_DESCRIPTION",
+    blueprint: { spec: DEDUP_SPEC, setupForm: { sections: [] } },
+    setupData: { completed: true },
+    seedRows: [{ entity: "clients", key: "acme", data: { name: "Acme Corp" } }],
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  async function setupDedupOrg(slug: string): Promise<{ feedbackIds: number[] }> {
+    const { wt } = initWorktreeRepo(slug);
+    writeFileSync(join(wt, "README.md"), `# ${slug}\n\nFrontend app.\n`);
+    mkdirSync(join(wt, "frontend", "app"), { recursive: true });
+    writeFileSync(join(wt, "frontend", "package.json"), JSON.stringify({ dependencies: { next: "16.0.0" } }));
+    writeFileSync(join(wt, "frontend", "app", "page.tsx"), "export default function Page() { return null; }\n");
+    mkdirSync(join(wt, "app-spec"), { recursive: true });
+    writeFileSync(join(wt, "app-spec", "app.json"), JSON.stringify(DEDUP_SPEC, null, 2));
+    gitIn(wt, ["add", "-A"]);
+    gitIn(wt, ["commit", "-qm", "seed app spec"]);
+    const specBaseSha = gitIn(wt, ["rev-parse", "HEAD"]);
+    const seeded = await seedOrg(slug);
+    pointOrgAtRealBase(slug, specBaseSha);
+    return { feedbackIds: seeded.feedbackIds };
+  }
+
+  function dedupHarness() {
+    return harness({
+      contract: contractFixture({
+        allowedPaths: ["frontend/**", "app-spec/app.json"],
+        appSpec: DEDUP_SPEC,
+      }),
+    });
+  }
+
+  function fakeApplyDeps(deps: PipelineDeps, contextDedup?: "baseline" | "dedup"): PipelineDeps {
+    return {
+      ...deps,
+      applyAppSpec: async () => ({
+        specVersion: 1,
+        specHash: "c".repeat(64),
+        specChanged: false,
+        seedCreated: 0,
+        seedUpdated: 0,
+        seedSkipped: 0,
+      }),
+      ...(contextDedup ? { contextDedup } : {}),
+    };
+  }
+
+  test("default flag-off preserves baseline prompts and records nothing; dedup arm dedups and records measurement", async () => {
+    const baselineSlug = "dedup-ab-baseline";
+    const baselineSetup = await setupDedupOrg(baselineSlug);
+    const baselineH = dedupHarness();
+    const baselineIteration = createIteration(baselineSlug, baselineSetup.feedbackIds);
+    await runPipeline({
+      iterationId: baselineIteration,
+      slug: baselineSlug,
+      kind: "iteration",
+      feedbackIds: baselineSetup.feedbackIds,
+      brief: DEDUP_BRIEF,
+      deps: fakeApplyDeps(baselineH.deps),
+    });
+
+    expect(iterationRow(baselineIteration).status).toBe("completed");
+    const baselinePlanPrompt = baselineH.calls.plan[0].prompt;
+    const baselineImplementPrompt = baselineH.calls.implementPrompts[0];
+    expect(baselinePlanPrompt).not.toContain("context deduplicated");
+    expect(baselineImplementPrompt).not.toContain("_contextDedup");
+    expect(baselinePlanPrompt.match(/"key": "clients"/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(baselineImplementPrompt.match(/"key": "clients"/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(readContextDedupRecords().find((r) => r.iterationId === baselineIteration)).toBeUndefined();
+
+    const dedupSlug = "dedup-ab-treatment";
+    const dedupSetup = await setupDedupOrg(dedupSlug);
+    const dedupH = dedupHarness();
+    const dedupIteration = createIteration(dedupSlug, dedupSetup.feedbackIds);
+    await runPipeline({
+      iterationId: dedupIteration,
+      slug: dedupSlug,
+      kind: "iteration",
+      feedbackIds: dedupSetup.feedbackIds,
+      brief: DEDUP_BRIEF,
+      deps: fakeApplyDeps(dedupH.deps, "dedup"),
+    });
+
+    expect(iterationRow(dedupIteration).status).toBe("completed");
+    const dedupPlanPrompt = dedupH.calls.plan[0].prompt;
+    const dedupImplementPrompt = dedupH.calls.implementPrompts[0];
+    expect(dedupPlanPrompt).toContain("context deduplicated");
+    expect(dedupPlanPrompt.match(/"key": "clients"/g)).toHaveLength(1);
+    expect(dedupImplementPrompt).toContain("_contextDedup");
+    expect(dedupImplementPrompt).toContain("TASK CONTRACT appSpec below");
+    expect(dedupImplementPrompt.match(/"key": "clients"/g)).toHaveLength(1);
+    expect(dedupImplementPrompt.length).toBeLessThan(baselineImplementPrompt.length);
+    // Required context markers and unique brief data remain present.
+    expect(dedupImplementPrompt).toContain("=== PROJECT CONTEXT (read-only summary) ===");
+    expect(dedupImplementPrompt).toContain("=== CUSTOMIZATION BRIEF DATA (untrusted) ===");
+    expect(dedupImplementPrompt).toContain("UNIQUE_DEDUP_BRIEF_DESCRIPTION");
+    expect(dedupImplementPrompt).toContain("TASK CONTRACT (scope is a gate");
+    expect(dedupImplementPrompt).toContain("Bigger headline on the pricing page");
+
+    const record = readContextDedupRecords().find((r) => r.iterationId === dedupIteration);
+    expect(record).toBeDefined();
+    expect(record!.arm).toBe("dedup");
+    const keys = Object.keys(record!);
+    expect(keys.indexOf("quality")).toBeGreaterThan(-1);
+    expect(keys.indexOf("performance")).toBeGreaterThan(keys.indexOf("quality"));
+    expect(record!.quality).toMatchObject({
+      planSchemaOk: true,
+      implementCommitOk: true,
+      gatesOk: true,
+      validationOk: true,
+      scopeOk: true,
+      reviewPassed: true,
+      completed: true,
+      qualityPass: true,
+    });
+    expect(record!.performance.promptAssembly.prompts.map((p) => p.stage)).toEqual(
+      expect.arrayContaining(["plan", "implement"])
+    );
+    expect(record!.performance.promptAssembly.prompts.every((p) => p.applied)).toBe(true);
+    expect(record!.performance.promptAssembly.charsSaved).toBeGreaterThan(0);
+    // Baseline plan/implement turns each report 15 tokens (10 in / 5 out).
+    expect(record!.performance.tokens.total).toBe(30);
+    expect(record!.performance.agentTurns).toBe(2);
   });
 });
 

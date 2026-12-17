@@ -183,6 +183,7 @@ function makeScriptedOpencode(opts: {
   lines: Record<string, unknown>[];
   after?: string;
   ignoreTerm?: boolean;
+  exportFails?: boolean;
 }): string {
   const dir = join(
     tmpdir(),
@@ -191,16 +192,20 @@ function makeScriptedOpencode(opts: {
   mkdirSync(dir, { recursive: true });
   const bin = join(dir, "opencode");
   const body = opts.lines.map((l) => JSON.stringify(l)).join("\n");
+  const exportBlock = opts.exportFails
+    ? `  echo "session export failed" >&2
+  exit 1`
+    : `  cat <<'EOF'
+${DEFAULT_EXPORT_BODY}
+EOF
+  exit 0`;
   writeFileSync(
     bin,
     `#!/bin/sh
 env > "$HOME/env.dump"
 echo "$@" >> "$HOME/argv.dump"
 if [ "$1" = "session" ]; then
-  cat <<'EOF'
-${DEFAULT_EXPORT_BODY}
-EOF
-  exit 0
+${exportBlock}
 fi
 ${opts.ignoreTerm ? "trap '' TERM" : ""}
 echo $$ > "$HOME/opencode.pid"
@@ -344,13 +349,15 @@ interface RunTelemetryRow {
   first_edit_ms: number | null;
   error: string | null;
   commit_sha: string | null;
+  usage_json: string | null;
 }
 
 function readRunTelemetry(slug: string): RunTelemetryRow | undefined {
   return getDb()
     .prepare(
       `SELECT ar.status, ar.finished_at, ar.duration_ms, ar.tool_calls,
-              ar.edit_calls, ar.first_edit_ms, ar.error, ar.commit_sha
+              ar.edit_calls, ar.first_edit_ms, ar.error, ar.commit_sha,
+              ar.usage_json
          FROM agent_runs ar
          JOIN customization_sessions cs ON cs.id = ar.session_id
          JOIN customization_projects cp ON cp.id = cs.project_id
@@ -359,6 +366,29 @@ function readRunTelemetry(slug: string): RunTelemetryRow | undefined {
         ORDER BY ar.id DESC LIMIT 1`
     )
     .get(slug) as RunTelemetryRow | undefined;
+}
+
+function readActualLedgerCount(slug: string): number {
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS count
+         FROM session_token_ledger l
+         JOIN customization_sessions cs ON cs.id = l.session_id
+         JOIN customization_projects cp ON cp.id = cs.project_id
+         JOIN organizations o ON o.id = cp.organization_id
+        WHERE o.slug = ? AND l.kind = 'actual'`
+    )
+    .get(slug) as { count: number };
+  return row.count;
+}
+
+const FAKE_EXPORT_USAGE = { input: 130, output: 70, total: 200 };
+
+function expectFailureUsageRecorded(slug: string): void {
+  const row = readRunTelemetry(slug);
+  expect(row?.usage_json).toBeTruthy();
+  expect(JSON.parse(row?.usage_json as string)).toEqual(FAKE_EXPORT_USAGE);
+  expect(readActualLedgerCount(slug)).toBe(1);
 }
 
 /**
@@ -1082,6 +1112,7 @@ describe("agent guardrails and telemetry", () => {
         expect(row?.error).toMatch(/^agent stagnation:/);
         expect(row?.finished_at).toMatch(/Z$/);
         expect(row?.duration_ms as number).toBeGreaterThanOrEqual(0);
+        expectFailureUsageRecorded("stagnation-count");
       }
     );
   }, 60_000);
@@ -1342,6 +1373,8 @@ describe("agent guardrails and telemetry", () => {
         expect(row?.edit_calls).toBe(0);
         expect(row?.first_edit_ms).toBeNull();
         expect(row?.finished_at).toMatch(/Z$/);
+        expect(row?.duration_ms as number).toBeGreaterThanOrEqual(0);
+        expectFailureUsageRecorded("review-idle-silent");
       }
     );
   }, 60_000);
@@ -1600,6 +1633,7 @@ describe("agent guardrails and telemetry", () => {
         expect(row?.duration_ms as number).toBeGreaterThanOrEqual(0);
         expect(row?.tool_calls).not.toBeNull();
         expect(row?.edit_calls).toBe(0);
+        expectFailureUsageRecorded("telemetry-timeout");
       }
     );
   }, 60_000);
@@ -1630,6 +1664,80 @@ describe("agent guardrails and telemetry", () => {
         expect(Date.now() - started).toBeLessThan(4_000);
         const row = readRunTelemetry("explicit-timeout");
         expect(row?.status).toBe("timeout");
+      }
+    );
+  }, 60_000);
+
+  test("non-zero exit records failed status, duration, counts, and session usage", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [
+            scriptedInfo("ses_nonzero"),
+            scriptedTool("c1", "bash", "ses_nonzero"),
+            scriptedTool("c2", "edit", "ses_nonzero"),
+          ],
+          after: "exit 3",
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "0",
+      },
+      async () => {
+        const before = Date.now();
+        await expect(
+          runAgent({
+            slug: "telemetry-nonzero",
+            prompt: "edit it",
+            budget: 100_000,
+            timeoutMs: 10_000,
+          })
+        ).rejects.toThrow(/opencode run exited 3/);
+        const row = readRunTelemetry("telemetry-nonzero");
+        expect(row?.status).toBe("failed");
+        expect(row?.error).toMatch(/opencode run exited 3/);
+        expect(row?.tool_calls).toBe(2);
+        expect(row?.edit_calls).toBe(1);
+        expect(row?.duration_ms as number).toBeGreaterThanOrEqual(0);
+        expect(row?.finished_at).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/);
+        expect(Date.parse(row?.finished_at as string)).toBeGreaterThanOrEqual(before);
+        expectFailureUsageRecorded("telemetry-nonzero");
+      }
+    );
+  }, 60_000);
+
+  test("failure-path telemetry export failure never masks the primary error", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [scriptedInfo("ses_export_fail"), scriptedTool("c1", "bash", "ses_export_fail")],
+          after: "sleep 30",
+          exportFails: true,
+        }),
+        BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0",
+        BUILDER_STAGNATION_MS: "0",
+      },
+      async () => {
+        await expect(
+          runAgent({
+            slug: "telemetry-export-fail",
+            prompt: "edit it",
+            budget: 100_000,
+            timeoutMs: 200,
+          })
+        ).rejects.toThrow(/wall-clock timeout/);
+        const row = readRunTelemetry("telemetry-export-fail");
+        expect(row?.status).toBe("timeout");
+        expect(row?.error).toMatch(/wall-clock timeout/);
+        expect(row?.tool_calls).toBe(1);
+        expect(row?.edit_calls).toBe(0);
+        expect(row?.duration_ms as number).toBeGreaterThanOrEqual(0);
+        expect(row?.finished_at).toMatch(/Z$/);
+        expect(JSON.parse(row?.usage_json ?? "{}")).toEqual({});
+        expect(readActualLedgerCount("telemetry-export-fail")).toBe(0);
       }
     );
   }, 60_000);

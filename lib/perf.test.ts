@@ -752,6 +752,138 @@ describe("computeIterationPerf", () => {
     expect(s.avgStageTimesMs.implement).toBe(2500);
   });
 
+  test("reports failed/timed-out/stagnant runs and telemetry coverage explicitly", () => {
+    const dbPath = freshDbPath("failed-coverage");
+    const db = openMigrated(dbPath, true);
+    try {
+      const orgId = insertOrg(db, "acme");
+      const itId = insertIteration(db, orgId, "failed", "2026-01-01T00:00:00.000Z", {
+        error: "agent failed: boom",
+      });
+      insertAgentRun(db, {
+        iterationId: itId,
+        stage: "implement",
+        model: "model-a",
+        usageJson: JSON.stringify({ input: 100, output: 20, total: 120 }),
+        createdAt: "2026-01-01T00:00:01.000Z",
+        finishedAt: "2026-01-01T00:00:02.000Z",
+        durationMs: 1000,
+        status: "ok",
+        toolCalls: 2,
+        editCalls: 1,
+      });
+      insertAgentRun(db, {
+        iterationId: itId,
+        stage: "implement",
+        model: "model-a",
+        usageJson: JSON.stringify({ input: 50, output: 10, total: 60 }),
+        createdAt: "2026-01-01T00:00:03.000Z",
+        finishedAt: "2026-01-01T00:00:05.000Z",
+        durationMs: 2000,
+        status: "failed",
+        toolCalls: 4,
+        editCalls: 0,
+      });
+      insertAgentRun(db, {
+        iterationId: itId,
+        stage: "implement",
+        model: "model-b",
+        usageJson: "{}",
+        createdAt: "2026-01-01T00:00:06.000Z",
+        finishedAt: "2026-01-01T00:00:07.500Z",
+        durationMs: 1500,
+        status: "timeout",
+        toolCalls: 1,
+        editCalls: 0,
+      });
+      insertAgentRun(db, {
+        iterationId: itId,
+        stage: "implement",
+        model: "model-b",
+        usageJson: "{}",
+        createdAt: "2026-01-01T00:00:08.000Z",
+        finishedAt: null,
+        durationMs: null,
+        status: "stagnation",
+        toolCalls: 3,
+        editCalls: 0,
+      });
+      insertAgentRun(db, {
+        iterationId: itId,
+        stage: "plan",
+        model: "model-a",
+        usageJson: "{}",
+        createdAt: "2026-01-01T00:00:09.000Z",
+        finishedAt: "2026-01-01T00:00:09.500Z",
+        durationMs: 500,
+        status: null,
+        toolCalls: 1,
+        editCalls: 0,
+      });
+    } finally {
+      db.close();
+    }
+
+    const report = computeIterationPerf({ dbPath, now: FIXED_NOW });
+    const runs = report.iterations[0].agentRuns;
+    expect(runs.count).toBe(5);
+    expect(runs.byStatus).toEqual({
+      failed: 1,
+      ok: 1,
+      stagnation: 1,
+      timeout: 1,
+      unknown: 1,
+    });
+    expect(runs.runsWithDuration).toBe(4);
+    expect(runs.runsMissingDuration).toBe(1);
+    expect(runs.runsWithUsage).toBe(2);
+    expect(runs.runsMissingUsage).toBe(3);
+    expect(runs.runsWithToolCalls).toBe(5);
+    expect(runs.runsMissingToolCalls).toBe(0);
+    expect(runs.runsWithEditCalls).toBe(5);
+    expect(runs.runsMissingEditCalls).toBe(0);
+    expect(runs.tokens).toEqual({ input: 150, output: 30, total: 180 });
+    expect(runs.durationMs).toBe(5000);
+    expect(runs.avgDurationMs).toBe(1250);
+
+    expect(runs.failedRuns).toBe(3);
+    expect(runs.failedByStatus).toEqual({ failed: 1, stagnation: 1, timeout: 1 });
+    expect(runs.failedRunsWithUsage).toBe(1);
+    expect(runs.failedDurationMs).toBe(3500);
+    expect(runs.failedAvgDurationMs).toBe(1750);
+    expect(runs.failedToolCalls).toBe(8);
+    expect(runs.failedEditCalls).toBe(0);
+    expect(runs.failedTokens).toEqual({ input: 50, output: 10, total: 60 });
+
+    expect(runs.succeededRuns).toBe(1);
+    expect(runs.succeededRunsWithUsage).toBe(1);
+    expect(runs.succeededDurationMs).toBe(1000);
+    expect(runs.succeededAvgDurationMs).toBe(1000);
+    expect(runs.succeededToolCalls).toBe(2);
+    expect(runs.succeededEditCalls).toBe(1);
+    expect(runs.succeededTokens).toEqual({ input: 100, output: 20, total: 120 });
+    expect(runs.otherStatusRuns).toBe(1);
+
+    const summaryRuns = report.summary.agentRuns;
+    expect(summaryRuns.failedRuns).toBe(3);
+    expect(summaryRuns.failedByStatus).toEqual({ failed: 1, stagnation: 1, timeout: 1 });
+    expect(summaryRuns.runsWithUsage).toBe(2);
+    expect(summaryRuns.runsMissingUsage).toBe(3);
+    expect(summaryRuns.failedTokens).toEqual({ input: 50, output: 10, total: 60 });
+
+    const markdown = formatPerfReport(report);
+    expect(markdown).toContain(
+      "| Agent run outcomes | succeeded 1, failed 3 (failed=1, stagnation=1, timeout=1), other status 1 |"
+    );
+    expect(markdown).toContain(
+      "| Agent telemetry coverage | duration 4/5 (missing 1), usage 2/5 (missing 3), tools 5/5 (missing 0), edits 5/5 (missing 0) |"
+    );
+    expect(markdown).toContain(
+      "| Failed agent run cost/time | 3 run(s): duration 3.50s (avg 1.75s), tools 8, edits 0, tokens 60 total (in 50, out 10) (usage 1/3) |"
+    );
+    expect(markdown).toContain("failed 3 (failed=1, stagnation=1, timeout=1)");
+  });
+
   test("tolerates older schema without telemetry columns and missing check durations", () => {
     const dbPath = freshDbPath("old-schema");
     const db = openMigrated(dbPath, false);

@@ -867,7 +867,11 @@ export function stageAgentAttachments(home: string, files: string[]): string[] {
  * records actuals parsed from `session export` (subagents rolled in) and
  * returns the worktree HEAD plus the opencode session id. Telemetry columns
  * (finished_at/duration_ms/status/tool_calls/edit_calls/first_edit_ms/error)
- * are stamped on agent_runs at run finish.
+ * are stamped on agent_runs at run finish. Actual usage is also captured on
+ * failure paths (wall timeout, review idle timeout, stagnation, non-zero
+ * exit, post-spawn failures) whenever a session id was observed; that
+ * export/recording is bounded and best-effort so telemetry errors can never
+ * mask the primary agent error.
  *
  * Roles: `implement` (default) is the only writer (rw worktree,
  * DATABASE_URL, commit-on-behalf). `plan`/`review` run read-only —
@@ -971,6 +975,27 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   let reviewIdleTimer: NodeJS.Timeout | null = null;
   let wallTimer: NodeJS.Timeout | null = null;
   let escalationTimer: NodeJS.Timeout | null = null;
+  let usageRecorded = false;
+
+  /**
+   * Failure-path usage capture: only when the stream already revealed a
+   * session id, and never allowed to throw into the primary error path.
+   * exportSessionUsage is itself bounded (spawnSync timeout) and
+   * recordActual is transactional; if either fails we leave usage_json
+   * empty and still persist finish telemetry below.
+   */
+  const recordObservedUsageBestEffort = (): void => {
+    if (usageRecorded || !stats.sessionId) return;
+    try {
+      const usage = exportSessionUsage(stats.sessionId, env, worktree, home, {
+        worktreeReadOnly: readOnly,
+      });
+      recordActual(runId, usage);
+      usageRecorded = true;
+    } catch {
+      // Best-effort telemetry: never mask the primary run error.
+    }
+  };
 
   const failStagnation = (message: string): void => {
     if (stagnationError || stats.firstEditMs !== null) return;
@@ -1233,10 +1258,12 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       }
     }
 
+    if (!stats.sessionId) stats.sessionId = sessionId;
     const usage = exportSessionUsage(sessionId, env, worktree, home, {
       worktreeReadOnly: readOnly,
     });
     recordActual(runId, usage);
+    usageRecorded = true;
     // Read-only roles never commit on behalf: their SHA is the unchanged
     // HEAD asserted above. Implement keeps the commit-on-behalf fallback:
     // never return a SHA that predates the agent's edits while the tree
@@ -1258,6 +1285,10 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
           ? "timeout"
           : "failed";
     const reported = stagnationError ?? reviewIdleError ?? err;
+    // Capture session usage for every failure path where a session id was
+    // observed. Keep this independent of finishAgentRun so a failing export
+    // or ledger write can never drop status/duration/count/error telemetry.
+    recordObservedUsageBestEffort();
     try {
       finishAgentRun(runId, { status, startedAt, stats, error: reported });
     } catch {

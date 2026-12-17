@@ -153,6 +153,36 @@ describe("cancelIteration", () => {
     expect(isIterationCancelled(it)).toBe(true);
   });
 
+  test("cancelling closes any still-running stage, preserving artifact and original error", async () => {
+    const { slug, orgId } = seedOrg();
+    const it = seedIteration(orgId, "running", { phase: "implement" });
+    const stageId = (
+      getDb()
+        .prepare(
+          `INSERT INTO iteration_stages
+             (iteration_id, attempt, stage, status, artifact_json, error)
+           VALUES (?, 0, 'implement', 'running', ?, ?) RETURNING id`
+        )
+        .get(it, JSON.stringify({ commitSha: "cancel-sha" }), "agent in progress") as { id: number }
+    ).id;
+
+    await cancelIteration(slug, it);
+
+    const row = getDb()
+      .prepare("SELECT status, error, artifact_json, finished_at FROM iteration_stages WHERE id = ?")
+      .get(stageId) as {
+      status: string;
+      error: string | null;
+      artifact_json: string | null;
+      finished_at: string | null;
+    };
+    expect(row.status).toBe("failed");
+    expect(row.finished_at).not.toBeNull();
+    expect(row.artifact_json).toBe(JSON.stringify({ commitSha: "cancel-sha" }));
+    expect(row.error).toContain("agent in progress");
+    expect(row.error).toContain(OPERATOR_CANCELLED_ERROR);
+  });
+
   test("discards a staged candidate but never the active promoted version", async () => {
     const { slug: slugA, orgId: orgA } = seedOrg();
     const active = seedVersion(slugA, { state: "active", isActive: true });

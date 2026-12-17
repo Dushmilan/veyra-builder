@@ -87,6 +87,50 @@ function iterationRow(id: number): { status: string; error: string | null } {
   };
 }
 
+function seedStage(
+  iterationId: number,
+  attempt: number,
+  stage: string,
+  status: string,
+  opts: { artifact?: unknown; error?: string | null; finishedAt?: string | null } = {}
+): number {
+  return (
+    getDb()
+      .prepare(
+        `INSERT INTO iteration_stages
+           (iteration_id, attempt, stage, status, artifact_json, error, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`
+      )
+      .get(
+        iterationId,
+        attempt,
+        stage,
+        status,
+        opts.artifact === undefined ? null : JSON.stringify(opts.artifact),
+        opts.error ?? null,
+        opts.finishedAt ?? null
+      ) as { id: number }
+  ).id;
+}
+
+function stageRow(id: number): {
+  id: number;
+  status: string;
+  error: string | null;
+  artifact_json: string | null;
+  finished_at: string | null;
+} {
+  return getDb()
+    .prepare("SELECT id, status, error, artifact_json, finished_at FROM iteration_stages WHERE id = ?")
+    .get(id) as {
+    id: number;
+    status: string;
+    error: string | null;
+    artifact_json: string | null;
+    finished_at: string | null;
+  };
+}
+
 function jobStatus(id: number): string {
   return (getDb().prepare("SELECT status FROM jobs WHERE id = ?").get(id) as { status: string }).status;
 }
@@ -395,5 +439,132 @@ describe("stranded running iterations pause on boot", () => {
     expect(dry.iterationsPaused).toContain(running);
     expect(transitionIteration).not.toHaveBeenCalled();
     expect(iterationRow(running).status).toBe("running");
+  });
+});
+
+
+describe("stale stage reconciliation on boot", () => {
+  test("paused stranded iteration closes all open stages, preserving artifacts and original errors", async () => {
+    const iter = seedIterationRow("rc-stage-stranded", "running", "iteration failed earlier");
+    const openWithError = seedStage(iter, 1, "implement", "running", {
+      artifact: { commitSha: "abc123", note: "work in progress" },
+      error: "agent timeout: partial output",
+    });
+    const openNoError = seedStage(iter, 0, "implement", "running");
+    const passed = seedStage(iter, 0, "plan", "passed", {
+      artifact: { objective: "ship" },
+      finishedAt: "2026-01-01T00:00:01.000Z",
+    });
+    const failed = seedStage(iter, 0, "gates", "failed", {
+      error: "gates failed",
+      finishedAt: "2026-01-01T00:00:02.000Z",
+    });
+
+    const res = await reconcileOnStartup({ isAlive: async () => true });
+
+    expect(res.iterationsPaused).toContain(iter);
+    expect(res.stagesClosed).toEqual(expect.arrayContaining([openWithError, openNoError]));
+    expect(stageRow(openWithError)).toMatchObject({
+      status: "failed",
+      artifact_json: JSON.stringify({ commitSha: "abc123", note: "work in progress" }),
+    });
+    expect(stageRow(openWithError).finished_at).not.toBeNull();
+    expect(stageRow(openWithError).error).toContain("agent timeout: partial output");
+    expect(stageRow(openWithError).error).toMatch(/builder restart/);
+    expect(stageRow(openNoError).status).toBe("failed");
+    expect(stageRow(openNoError).finished_at).not.toBeNull();
+    expect(stageRow(openNoError).error).toMatch(/builder restart/);
+    // Terminal stages untouched.
+    expect(stageRow(passed)).toMatchObject({
+      status: "passed",
+      error: null,
+      finished_at: "2026-01-01T00:00:01.000Z",
+    });
+    expect(stageRow(failed)).toMatchObject({
+      status: "failed",
+      error: "gates failed",
+      finished_at: "2026-01-01T00:00:02.000Z",
+    });
+    expect(iterationRow(iter).status).toBe("paused");
+  });
+
+  test("legacy paused iteration with an open stage is reconciled without rewriting the iteration row", async () => {
+    const iter = seedIterationRow("rc-stage-legacy-paused", "paused", "already paused");
+    const open = seedStage(iter, 0, "implement", "running", {
+      artifact: { commitSha: "legacy" },
+      error: "old error",
+    });
+
+    const res = await reconcileOnStartup({ isAlive: async () => true });
+
+    expect(res.stagesClosed).toContain(open);
+    expect(iterationRow(iter)).toEqual({ status: "paused", error: "already paused" });
+    expect(stageRow(open).status).toBe("failed");
+    expect(stageRow(open).finished_at).not.toBeNull();
+    expect(stageRow(open).artifact_json).toBe(JSON.stringify({ commitSha: "legacy" }));
+    expect(stageRow(open).error).toContain("old error");
+    expect(stageRow(open).error).toMatch(/builder recovery/);
+  });
+
+  test("completed and unrelated iterations stay untouched", async () => {
+    const completed = seedIterationRow("rc-stage-completed", "completed", null);
+    const completedStage = seedStage(completed, 0, "promote", "passed", {
+      artifact: { versionId: 7 },
+      finishedAt: "2026-01-01T00:00:05.000Z",
+    });
+    const queued = seedIterationRow("rc-stage-queued", "queued", null);
+    const legacyFailed = seedIterationRow("rc-stage-failed", "failed", "prior failure");
+    const failedStage = seedStage(legacyFailed, 0, "implement", "failed", {
+      error: "prior stage failure",
+      finishedAt: "2026-01-01T00:00:06.000Z",
+    });
+
+    const res = await reconcileOnStartup({ isAlive: async () => true });
+
+    expect(res.iterationsPaused).not.toContain(completed);
+    expect(res.iterationsPaused).not.toContain(queued);
+    expect(res.stagesClosed).not.toContain(completedStage);
+    expect(res.stagesClosed).not.toContain(failedStage);
+    expect(iterationRow(completed)).toEqual({ status: "completed", error: null });
+    expect(iterationRow(queued)).toEqual({ status: "queued", error: null });
+    expect(iterationRow(legacyFailed)).toEqual({ status: "failed", error: "prior failure" });
+    expect(stageRow(completedStage)).toMatchObject({
+      status: "passed",
+      error: null,
+      finished_at: "2026-01-01T00:00:05.000Z",
+    });
+    expect(stageRow(failedStage)).toMatchObject({
+      status: "failed",
+      error: "prior stage failure",
+      finished_at: "2026-01-01T00:00:06.000Z",
+    });
+  });
+
+  test("dry-run reports open stages without mutating, and live recovery is idempotent", async () => {
+    const iter = seedIterationRow("rc-stage-dry", "running", null);
+    const open = seedStage(iter, 0, "implement", "running", {
+      artifact: { commitSha: "dry" },
+      error: "still working",
+    });
+    const before = stageRow(open);
+
+    const dry = await reconcileOnStartup({ dryRun: true, isAlive: async () => true });
+    expect(dry.iterationsPaused).toContain(iter);
+    expect(dry.stagesClosed).toContain(open);
+    expect(stageRow(open)).toEqual(before);
+    expect(iterationRow(iter).status).toBe("running");
+
+    const first = await reconcileOnStartup({ isAlive: async () => true });
+    expect(first.stagesClosed).toContain(open);
+    const closed = stageRow(open);
+    expect(closed.status).toBe("failed");
+    expect(closed.finished_at).not.toBeNull();
+    expect(closed.error).toContain("still working");
+    expect(closed.artifact_json).toBe(JSON.stringify({ commitSha: "dry" }));
+
+    const second = await reconcileOnStartup({ isAlive: async () => true });
+    expect(second.stagesClosed).toHaveLength(0);
+    expect(second.iterationsPaused).not.toContain(iter);
+    expect(stageRow(open)).toEqual(closed);
   });
 });

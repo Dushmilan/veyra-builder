@@ -914,6 +914,58 @@ describe("computeIterationPerf", () => {
     expect(() => computeIterationPerf({ dbPath: join(TMP_ROOT, "missing.db") })).toThrow(/database not found/);
   });
 
+  test("recovered and stale stage rows on non-running iterations are not counted as actively running", () => {
+    const dbPath = freshDbPath("recovered-stages");
+    const db = openMigrated(dbPath, true);
+    try {
+      const orgId = insertOrg(db, "recovered-org");
+      // Recovered iteration: its open stage was closed with a terminal failed row.
+      const recovered = insertIteration(db, orgId, "paused", "2026-01-01T00:00:00.000Z", {
+        error: "builder restart: paused on boot",
+      });
+      insertStage(db, {
+        iterationId: recovered,
+        attempt: 0,
+        stage: "implement",
+        status: "failed",
+        startedAt: "2026-01-01T00:00:02.000Z",
+        finishedAt: "2026-01-01T00:00:05.000Z",
+        error: "agent interrupted; builder restart: stage closed on boot",
+        artifact: { commitSha: "abc" },
+      });
+      // Legacy stale row: still marked running while its iteration is paused.
+      const legacy = insertIteration(db, orgId, "paused", "2026-01-01T00:00:00.000Z");
+      insertStage(db, {
+        iterationId: legacy,
+        attempt: 0,
+        stage: "implement",
+        status: "running",
+        startedAt: "2026-01-01T00:00:02.000Z",
+      });
+    } finally {
+      db.close();
+    }
+
+    const report = computeIterationPerf({ dbPath, now: "2026-01-01T00:00:10.000Z" });
+    const recovered = report.iterations.find((i) => i.id === 1)!;
+    expect(recovered.failedStages).toBe(1);
+    const recoveredImpl = recovered.stages.find((s) => s.stage === "implement")!;
+    expect(recoveredImpl).toMatchObject({
+      running: 0,
+      failed: 1,
+      other: 0,
+      totalMs: 3000,
+      failedMs: 3000,
+    });
+    expect(recovered.totalWallMs).toBe(3000);
+    expect(recovered.timeBreakdown.stageSumMs).toBe(3000);
+
+    const legacy = report.iterations.find((i) => i.id === 2)!;
+    const legacyImpl = legacy.stages.find((s) => s.stage === "implement")!;
+    expect(legacyImpl).toMatchObject({ running: 0, failed: 0, other: 1, totalMs: null });
+    expect(report.summary.stageStats.find((s) => s.stage === "implement")?.running).toBe(0);
+  });
+
   test("formatPerfReport renders markdown tables and explicit null metrics", () => {
     const dbPath = freshDbPath("format");
     seedFullFixture(dbPath);

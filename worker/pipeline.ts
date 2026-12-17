@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
-import { worktreePathFor } from "../lib/git";
+import { snapshotWorktree, worktreePathFor, type WorktreeSnapshot } from "../lib/git";
 import {
   assertValidSha,
   changedPathsForSha,
@@ -39,6 +39,7 @@ import {
   type ReviewCapture,
 } from "../lib/review-captures";
 import { runAgent as realRunAgent, type AgentResult, type RunAgentArgs } from "./agent";
+import { resolveStageTimeoutMs, type AgentRole } from "../lib/models";
 import { buildSeedPlan, seedPreviewDb, seedUuid } from "../lib/seed";
 import type { BusinessProfile } from "../lib/seed-templates/types";
 import { validateAppSpec, type AppSpec } from "../lib/app-spec";
@@ -172,8 +173,10 @@ export interface PipelineDeps {
   applyAppSpec?: (input: PipelineAppApplyInput) => Promise<ApplyAppSpecResult> | ApplyAppSpecResult;
   /** Per-turn token budget (default: BUILDER_TOKEN_BUDGET or 500k). */
   tokenBudget?: number;
-  /** Wall-clock cap forwarded to runAgent turns. */
+  /** Pipeline-wide wall-clock cap forwarded to every runAgent turn (plan/implement/review). */
   timeoutMs?: number;
+  /** Optional per-stage wall-clock budgets; win over timeoutMs for their role. */
+  stageTimeouts?: Partial<Record<AgentRole, number>>;
   /** Model override forwarded to runAgent turns. */
   model?: string;
 }
@@ -1153,6 +1156,7 @@ interface ResolvedDeps {
   applyAppSpec: (input: PipelineAppApplyInput) => Promise<ApplyAppSpecResult> | ApplyAppSpecResult;
   tokenBudget: number;
   timeoutMs?: number;
+  stageTimeouts?: Partial<Record<AgentRole, number>>;
   model?: string;
   validateInjected: boolean;
 }
@@ -1192,6 +1196,7 @@ function resolveDeps(deps: PipelineDeps = {}): ResolvedDeps {
         })),
     tokenBudget: deps.tokenBudget ?? resolveIterationBudget(),
     timeoutMs: deps.timeoutMs,
+    stageTimeouts: deps.stageTimeouts,
     model: deps.model,
     validateInjected: deps.validateCommit !== undefined,
   };
@@ -1222,7 +1227,43 @@ interface ExecContext {
 type StageOutcome =
   | { type: "passed" }
   | { type: "correction"; context: CorrectionContext; summary: string }
-  | { type: "infra"; stageId: number; error: string };
+  | { type: "infra"; stageId: number; error: string; artifact?: Record<string, unknown> };
+
+function stageTimeoutFor(ctx: ExecContext, role: AgentRole): number {
+  return resolveStageTimeoutMs(role, {
+    timeoutMs: ctx.deps.timeoutMs,
+    stageTimeouts: ctx.deps.stageTimeouts,
+  });
+}
+
+function classifyFailureKind(message: string): "timeout" | "stagnation" | "failed" {
+  const lower = message.toLowerCase();
+  if (lower.includes("timeout") || lower.includes("timed out")) return "timeout";
+  if (lower.includes("stagnation")) return "stagnation";
+  return "failed";
+}
+
+/**
+ * Failure artifact persisted on a failed stage row: exposes timeout/stagnation
+ * state and the explicit resume point while keeping the stage non-passed so
+ * resumePoint still reruns it. Extra recovery fields (e.g. worktreeSnapshot)
+ * are merged by callers.
+ */
+function failureArtifact(
+  ctx: ExecContext,
+  stage: AgentRole,
+  attempt: number,
+  message: string
+): Record<string, unknown> {
+  const kind = classifyFailureKind(message);
+  return {
+    status: "failed",
+    failure: { kind, message },
+    timeout: kind === "timeout",
+    timeoutMs: stageTimeoutFor(ctx, stage),
+    resume: { attempt, stage },
+  };
+}
 
 function agentArgs(
   ctx: ExecContext,
@@ -1240,7 +1281,7 @@ function agentArgs(
     iterationId: ctx.iterationId,
     attempt,
     stage,
-    timeoutMs: ctx.deps.timeoutMs,
+    timeoutMs: stageTimeoutFor(ctx, role),
     model: ctx.deps.model,
   };
   // Evidence screenshots are an implementer-only input; plan/review keep
@@ -1371,6 +1412,29 @@ interface WorktreeResetInfo {
   skipped?: string;
   head?: string;
   error?: string;
+  /** Preserved uncommitted edits captured before a destructive reset. */
+  snapshot?: WorktreeSnapshot;
+}
+
+function snapshotRefFor(ctx: ExecContext, attempt: number, reason: string): string {
+  const label =
+    reason.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) ||
+    "snapshot";
+  const stamp = new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 17);
+  return `refs/veyra/snapshots/${ctx.slug}/iteration-${ctx.iterationId}/attempt-${attempt}/${label}-${stamp}`;
+}
+
+function snapshotCurrentWorktree(
+  ctx: ExecContext,
+  attempt: number,
+  reason: string
+): WorktreeSnapshot | null {
+  const wt = orgWorktreeIfGit(ctx.slug);
+  if (!wt) return null;
+  return snapshotWorktree(wt, {
+    ref: snapshotRefFor(ctx, attempt, reason),
+    message: `veyra: preserve edits before ${reason} (iteration ${ctx.iterationId}, attempt ${attempt})`,
+  });
 }
 
 /**
@@ -1379,6 +1443,11 @@ interface WorktreeResetInfo {
  * a fresh attempt 0 run, so a user's pre-existing uncommitted baseline is
  * not destroyed merely by starting a build. A successful prior attempt's
  * commit is preserved because corrections use it as their base.
+ *
+ * Fail-closed edit preservation: any dirty/untracked worktree state is first
+ * snapshotted into a durable git ref (including staged, unstaged, deleted,
+ * and untracked files). If that snapshot cannot be created the reset is
+ * refused so edits are never silently discarded.
  */
 function resetOrgWorktree(
   ctx: ExecContext,
@@ -1394,8 +1463,23 @@ function resetOrgWorktree(
     );
     return { reset: false, baseSha: null, reason, skipped: "no base commit" };
   }
+  let snapshot: WorktreeSnapshot | null = null;
   try {
     assertValidSha(baseSha);
+    snapshot = snapshotCurrentWorktree(ctx, attempt, reason);
+  } catch (err) {
+    const message = errMessage(err);
+    console.warn(
+      `[pipeline] worktree snapshot failed for ${ctx.slug} attempt ${attempt} (${reason}): ${message}`
+    );
+    return {
+      reset: false,
+      baseSha,
+      reason,
+      error: `worktree snapshot failed; refusing to reset (edits left in place): ${message}`,
+    };
+  }
+  try {
     const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
     execFileSync("git", ["-C", wt, "reset", "--hard", baseSha], {
       encoding: "utf8",
@@ -1413,15 +1497,28 @@ function resetOrgWorktree(
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
     console.info(
-      `[pipeline] reset worktree for ${ctx.slug} attempt ${attempt} (${reason}) to ${baseSha}`
+      `[pipeline] reset worktree for ${ctx.slug} attempt ${attempt} (${reason}) to ${baseSha}` +
+        (snapshot ? ` (preserved edits in ${snapshot.ref} @ ${snapshot.commitSha})` : "")
     );
-    return { reset: true, baseSha, reason, head };
+    return {
+      reset: true,
+      baseSha,
+      reason,
+      head,
+      ...(snapshot ? { snapshot } : {}),
+    };
   } catch (err) {
     const message = errMessage(err);
     console.warn(
       `[pipeline] worktree reset failed for ${ctx.slug} attempt ${attempt} (${reason}): ${message}`
     );
-    return { reset: false, baseSha, reason, error: message };
+    return {
+      reset: false,
+      baseSha,
+      reason,
+      error: message,
+      ...(snapshot ? { snapshot } : {}),
+    };
   }
 }
 
@@ -1688,7 +1785,13 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
     try {
       result = await ctx.deps.runAgent(agentArgs(ctx, "plan", "plan", attempt, prompt));
     } catch (err) {
-      return { type: "infra", stageId, error: `agent failed: ${errMessage(err)}` };
+      const message = `agent failed: ${errMessage(err)}`;
+      return {
+        type: "infra",
+        stageId,
+        error: message,
+        artifact: failureArtifact(ctx, "plan", attempt, message),
+      };
     }
     try {
       const contract = clampTaskContract(validateTaskContract(extractJsonObject(result.finalText ?? "")));
@@ -1729,18 +1832,46 @@ async function runImplementStage(
 
   const failImplement = (message: string): StageOutcome => {
     let note = "";
+    let snapshot: WorktreeSnapshot | null = null;
+    let cleanupInfo: WorktreeResetInfo | null = null;
     if (opts.cleanupOnFailure !== false) {
       // Only clean up when safe: a retried/correction run (the worktree was
       // already reset) or a fresh attempt 0 that started from a clean tree.
       // A fresh attempt 0 with a user's uncommitted baseline is left alone.
       const canClean = opts.resetWorktree === true || attempt > 0 || preRunClean === true;
       if (canClean) {
-        const cleanup = resetOrgWorktree(ctx, attempt, `cleanup after failed implement attempt ${attempt}`);
-        if (cleanup.reset) note = `; worktree reset to ${cleanup.baseSha}`;
-        else if (cleanup.error) note = `; worktree cleanup failed: ${cleanup.error}`;
+        cleanupInfo = resetOrgWorktree(
+          ctx,
+          attempt,
+          `cleanup after failed implement attempt ${attempt}`
+        );
+        snapshot = cleanupInfo.snapshot ?? null;
+        if (cleanupInfo.reset) {
+          note = `; worktree reset to ${cleanupInfo.baseSha}`;
+        } else if (cleanupInfo.error) {
+          note = `; worktree cleanup failed: ${cleanupInfo.error}`;
+        }
       }
     }
-    return { type: "infra", stageId, error: `${message}${note}` };
+    // When we did not reset (cleanup disabled, or fresh attempt 0 with a
+    // pre-existing baseline), still snapshot any uncommitted agent edits so
+    // their failure state is inspectable without touching the working tree.
+    if (!cleanupInfo) {
+      try {
+        snapshot = snapshotCurrentWorktree(ctx, attempt, `failed implement attempt ${attempt}`);
+      } catch (err) {
+        note += `; worktree snapshot failed: ${errMessage(err)}`;
+      }
+    }
+    if (snapshot) {
+      note += `; uncommitted edits preserved in snapshot ${snapshot.ref} (${snapshot.commitSha})`;
+    }
+    const artifact: Record<string, unknown> = {
+      ...failureArtifact(ctx, "implement", attempt, message),
+      ...(snapshot ? { worktreeSnapshot: snapshot } : {}),
+      ...(cleanupInfo ? { worktreeReset: cleanupInfo } : {}),
+    };
+    return { type: "infra", stageId, error: `${message}${note}`, artifact };
   };
 
   const evidence = attempt > 0 ? buildEvidenceAttachments(ctx.iterationId, attempt, correction) : [];
@@ -2244,10 +2375,17 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
       candidateShots,
       referenceShots,
       budget: ctx.deps.tokenBudget,
+      timeoutMs: stageTimeoutFor(ctx, "review"),
       runAgentFn: ctx.deps.runAgent,
     });
   } catch (err) {
-    return { type: "infra", stageId, error: errMessage(err) };
+    const message = errMessage(err);
+    return {
+      type: "infra",
+      stageId,
+      error: message,
+      artifact: failureArtifact(ctx, "review", attempt, message),
+    };
   }
 
   const acceptanceFailed = acceptance.applicable && !acceptance.ok;
@@ -2470,8 +2608,13 @@ function escalateIteration(ctx: ExecContext, summary: string): void {
   for (const fid of ctx.feedbackIds) settleFeedback(ctx.iterationId, fid, "needs-clarification", truncate(summary, 4000));
 }
 
-function pauseAt(ctx: ExecContext, stageId: number, error: string): void {
-  failStage(stageId, error);
+function pauseAt(
+  ctx: ExecContext,
+  stageId: number,
+  error: string,
+  artifact?: Record<string, unknown>
+): void {
+  failStage(stageId, error, artifact);
   transitionIteration(ctx.iterationId, "paused", { error: truncate(error, 4000) });
 }
 
@@ -2527,7 +2670,7 @@ async function executePipeline(
       const out = await runPlanStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error);
+        pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
     } else if (!ctx.contract) {
@@ -2540,7 +2683,7 @@ async function executePipeline(
       const out = await runImplementStage(ctx, attempt, correction, resetPlan);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error);
+        pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
     } else {
@@ -2556,7 +2699,7 @@ async function executePipeline(
         });
         if (isIterationCancelled(ctx.iterationId)) return;
         if (out.type === "infra") {
-          pauseAt(ctx, out.stageId, out.error);
+          pauseAt(ctx, out.stageId, out.error, out.artifact);
           return;
         }
       }
@@ -2567,7 +2710,7 @@ async function executePipeline(
       const out = await runGatesStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error);
+        pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
       if (out.type === "correction") {
@@ -2611,7 +2754,7 @@ async function executePipeline(
       const out = await runStageStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error);
+        pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
     } else {
@@ -2624,7 +2767,7 @@ async function executePipeline(
         const out = await runStageStage(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (out.type === "infra") {
-          pauseAt(ctx, out.stageId, out.error);
+          pauseAt(ctx, out.stageId, out.error, out.artifact);
           return;
         }
       }
@@ -2638,14 +2781,14 @@ async function executePipeline(
         const respawn = await ensureCandidateRespawned(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (respawn.type === "infra") {
-          pauseAt(ctx, respawn.stageId, respawn.error);
+          pauseAt(ctx, respawn.stageId, respawn.error, respawn.artifact);
           return;
         }
       }
       const out = await runCaptureStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error);
+        pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
     } else {
@@ -2660,7 +2803,7 @@ async function executePipeline(
           const out = await runCaptureStage(ctx, attempt);
           if (isIterationCancelled(ctx.iterationId)) return;
           if (out.type === "infra") {
-            pauseAt(ctx, out.stageId, out.error);
+            pauseAt(ctx, out.stageId, out.error, out.artifact);
             return;
           }
         }
@@ -2675,14 +2818,14 @@ async function executePipeline(
         const respawn = await ensureCandidateRespawned(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (respawn.type === "infra") {
-          pauseAt(ctx, respawn.stageId, respawn.error);
+          pauseAt(ctx, respawn.stageId, respawn.error, respawn.artifact);
           return;
         }
       }
       const out = await runReviewStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error);
+        pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
       if (out.type === "correction") {
@@ -2753,7 +2896,7 @@ async function executePipeline(
         const respawn = await ensureCandidateRespawned(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (respawn.type === "infra") {
-          pauseAt(ctx, respawn.stageId, respawn.error);
+          pauseAt(ctx, respawn.stageId, respawn.error, respawn.artifact);
           return;
         }
       }
@@ -2761,7 +2904,7 @@ async function executePipeline(
         const out = await runReviewStage(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (out.type === "infra") {
-          pauseAt(ctx, out.stageId, out.error);
+          pauseAt(ctx, out.stageId, out.error, out.artifact);
           return;
         }
         if (out.type === "correction") {
@@ -2776,7 +2919,7 @@ async function executePipeline(
     const out = await runPromoteStage(ctx, attempt);
     if (isIterationCancelled(ctx.iterationId)) return;
     if (out.type === "infra") {
-      pauseAt(ctx, out.stageId, out.error);
+      pauseAt(ctx, out.stageId, out.error, out.artifact);
       return;
     }
     if (out.type === "correction") {

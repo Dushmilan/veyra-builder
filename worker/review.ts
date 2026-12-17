@@ -422,6 +422,13 @@ export interface RunReviewArgs {
    * Task 10 passes the iteration's resolved budget explicitly.
    */
   budget?: number;
+  /**
+   * Wall-clock budget for each review turn, propagated from the pipeline
+   * timeout context so the long-running review stage does not fall back to
+   * the shorter role default. Omitted ⇒ runAgent resolves the review role's
+   * env/default budget itself.
+   */
+  timeoutMs?: number;
   /** Agent runner (default: the real sandboxed `runAgent`). */
   runAgentFn?: (args: RunAgentArgs) => Promise<AgentResult>;
 }
@@ -460,6 +467,7 @@ export async function runReview(args: RunReviewArgs): Promise<ReviewReport> {
       slug: args.slug,
       prompt,
       budget,
+      timeoutMs: args.timeoutMs,
       role: "review",
       files,
       iterationId: args.iterationId,

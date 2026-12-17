@@ -288,7 +288,16 @@ export default async function OrgDashboardPage({
                           stage.status
                         )}
                       </td>
-                      <td style={{ fontSize: 12 }}>{stage.error ?? "—"}</td>
+                      <td style={{ fontSize: 12 }}>
+                        {stage.error ?? "—"}
+                        {stage.snapshot ? (
+                          <div data-testid={`stage-${stage.stage}-snapshot`} style={{ marginTop: 4 }}>
+                            Uncommitted edits preserved at{" "}
+                            <code>{stage.snapshot.ref}</code> (
+                            <code>{stage.snapshot.commitSha.slice(0, 12)}</code>)
+                          </div>
+                        ) : null}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

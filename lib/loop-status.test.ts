@@ -130,6 +130,38 @@ describe("iterationOperatorDetailFor", () => {
     ]);
   });
 
+  test("failed implement stage exposes timeout failure kind and preserved snapshot metadata", () => {
+    const orgId = seedOrg();
+    const id = seedIteration(orgId, { status: "paused", phase: "implement", attempt: 0 });
+    seedStage(id, 0, "implement", "failed", {
+      error: "wall-clock timeout",
+      artifact: {
+        failure: { kind: "timeout", message: "wall-clock timeout" },
+        worktreeSnapshot: {
+          ref: "refs/veyra/snapshots/org/iteration-1/attempt-0/cleanup-1",
+          commitSha: "a".repeat(40),
+          baseSha: "b".repeat(40),
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      },
+    });
+    const detail = iterationOperatorDetailFor(orgId);
+    expect(detail?.stages).toEqual([
+      {
+        stage: "implement",
+        status: "failed",
+        error: "wall-clock timeout",
+        failureKind: "timeout",
+        snapshot: {
+          ref: "refs/veyra/snapshots/org/iteration-1/attempt-0/cleanup-1",
+          commitSha: "a".repeat(40),
+          baseSha: "b".repeat(40),
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      },
+    ]);
+  });
+
   test("defects parse from review_json: blocking split from medium/low", () => {
     const orgId = seedOrg();
     const report = { verdict: "correction", defects: [defect("D1", "critical"), defect("D2", "medium"), defect("D3", "high")] };

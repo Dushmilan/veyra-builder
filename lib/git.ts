@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 /** Local VEYRA checkout that org mirrors/worktrees are cloned from. */
@@ -229,4 +230,70 @@ export function ensureWorktree(slug: string): { path: string; branch: string } {
     git(["--git-dir", mirror, "worktree", "add", path, "-b", branch, base]);
   }
   return { path, branch };
+}
+
+export interface WorktreeSnapshot {
+  /** Durable git ref under refs/veyra/snapshots/... holding the snapshot commit. */
+  ref: string;
+  /** Commit SHA of the snapshot (working-tree contents including untracked files). */
+  commitSha: string;
+  /** HEAD the snapshot was taken against. */
+  baseSha: string;
+  /** ISO timestamp when the snapshot was created. */
+  createdAt: string;
+}
+
+/**
+ * Capture the worktree's current working tree (tracked modifications,
+ * deletions, and untracked non-ignored files) as a standalone commit stored
+ * under `opts.ref`, without touching HEAD, the branch, the real index, or the
+ * working tree. Returns null when the tree is clean (nothing to preserve).
+ *
+ * Used before any destructive implement worktree reset so timed-out/failed
+ * agent edits stay recoverable (`git show <ref>:<path>`, `git diff <baseSha>
+ * <ref>`, or `git cherry-pick <ref>`). Uses a temporary index so partially
+ * staged agent edits are included in the snapshot without mutating the repo
+ * index.
+ */
+export function snapshotWorktree(
+  worktree: string,
+  opts: { ref: string; message?: string; env?: NodeJS.ProcessEnv }
+): WorktreeSnapshot | null {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    ...(opts.env ?? {}),
+  };
+  const run = (args: string[], extraEnv?: Partial<NodeJS.ProcessEnv>): string =>
+    execFileSync("git", args, {
+      cwd: worktree,
+      encoding: "utf8",
+      env: extraEnv ? { ...env, ...extraEnv } : env,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+
+  const status = run(["status", "--porcelain"]);
+  if (!status) return null;
+  const baseSha = run(["rev-parse", "HEAD"]);
+  const tmp = mkdtempSync(join(tmpdir(), "veyra-snapshot-"));
+  try {
+    const indexEnv = { GIT_INDEX_FILE: join(tmp, "index") };
+    // Build the snapshot tree in a throwaway index: read-tree seeds it from
+    // HEAD; add -A records modifications/deletions/untracked files from the
+    // working tree; write-tree emits the immutable tree object.
+    run(["read-tree", baseSha], indexEnv);
+    run(["add", "-A"], indexEnv);
+    const tree = run(["write-tree"], indexEnv);
+    const createdAt = new Date().toISOString();
+    const message = opts.message ?? `veyra: worktree snapshot ${opts.ref}`;
+    const commitSha = run([
+      "-c", "user.name=VEYRA Builder",
+      "-c", "user.email=builder@localhost",
+      "commit-tree", tree, "-p", baseSha, "-m", message,
+    ]);
+    run(["update-ref", opts.ref, commitSha]);
+    return { ref: opts.ref, commitSha, baseSha, createdAt };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }

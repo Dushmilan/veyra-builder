@@ -76,6 +76,10 @@ export interface IterationDeps {
   tokenBudget?: number;
   /** Model override forwarded to pipeline agent turns. */
   model?: string;
+  /** Pipeline-wide wall-clock cap forwarded to plan/implement/review turns. */
+  timeoutMs?: number;
+  /** Optional per-stage wall-clock overrides (plan/implement/review). */
+  stageTimeouts?: PipelineDeps["stageTimeouts"];
   /** Latest customization brief resolver (default: real getLatestBriefRevision). */
   getLatestBriefRevision?: (organizationId: number) => BriefRevision | null;
   /** Candidate app-spec/seed apply seam (default: pipeline's real HTTP apply). */
@@ -252,6 +256,8 @@ function buildPipelineDeps(deps: IterationDeps): PipelineDeps {
   out.validateCommit ??= deps.validateCommit;
   out.diffStat ??= deps.diffStat;
   out.model ??= deps.model;
+  out.timeoutMs ??= deps.timeoutMs;
+  out.stageTimeouts ??= deps.stageTimeouts;
   out.latestBrief ??= deps.getLatestBriefRevision ?? deps.pipeline?.latestBrief ?? defaultGetLatestBriefRevision;
   if (deps.applyAppSpec) out.applyAppSpec ??= deps.applyAppSpec;
   return out;

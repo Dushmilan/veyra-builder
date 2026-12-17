@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { agentTimeoutMs, assertModelId, modelForRole } from "./models";
+import { agentTimeoutMs, assertModelId, modelForRole, resolveStageTimeoutMs } from "./models";
 
 test("defaults per role", () => {
   expect(modelForRole("plan", {})).toBe("opencode-go/glm-5.3");
@@ -65,4 +65,32 @@ test("invalid or non-positive timeout env values are ignored", () => {
       BUILDER_AGENT_TIMEOUT_MS: "0",
     })
   ).toBe(5 * 60_000);
+});
+
+test("resolveStageTimeoutMs: per-stage override > pipeline timeoutMs > role env/default", () => {
+  const env = {
+    BUILDER_PLAN_TIMEOUT_MS: "111",
+    BUILDER_IMPLEMENT_TIMEOUT_MS: "222",
+    BUILDER_REVIEW_TIMEOUT_MS: "333",
+  };
+  // No explicit pipeline context: role resolver/env wins.
+  expect(resolveStageTimeoutMs("plan", {}, env)).toBe(111);
+  expect(resolveStageTimeoutMs("implement", {}, env)).toBe(222);
+  expect(resolveStageTimeoutMs("review", {}, env)).toBe(333);
+  // Pipeline-wide timeoutMs applies coherently to every stage.
+  expect(resolveStageTimeoutMs("plan", { timeoutMs: 1_800_000 }, env)).toBe(1_800_000);
+  expect(resolveStageTimeoutMs("implement", { timeoutMs: 1_800_000 }, env)).toBe(1_800_000);
+  expect(resolveStageTimeoutMs("review", { timeoutMs: 1_800_000 }, env)).toBe(1_800_000);
+  // Per-stage override wins over the pipeline-wide fallback.
+  const ctx = {
+    timeoutMs: 1_800_000,
+    stageTimeouts: { review: 2_400_000, plan: 600_000 },
+  };
+  expect(resolveStageTimeoutMs("plan", ctx, env)).toBe(600_000);
+  expect(resolveStageTimeoutMs("implement", ctx, env)).toBe(1_800_000);
+  expect(resolveStageTimeoutMs("review", ctx, env)).toBe(2_400_000);
+  // Invalid values are ignored rather than becoming immediate timeouts.
+  expect(
+    resolveStageTimeoutMs("review", { timeoutMs: 0, stageTimeouts: { review: -1 } }, env)
+  ).toBe(333);
 });

@@ -225,16 +225,28 @@ export function passStage(stageId: number, artifact?: unknown): void {
     .run(toArtifactJson(artifact), stageId);
 }
 
-/** Mark a stage failed, recording the error text. */
-export function failStage(stageId: number, error: string): void {
+/**
+ * Mark a stage failed, recording the error text and (when provided) a
+ * failure artifact such as a preserved-worktree snapshot reference. When
+ * `artifact` is omitted the row's artifact_json is left untouched.
+ */
+export function failStage(stageId: number, error: string, artifact?: unknown): void {
   getStageRow(stageId);
   const raw: unknown = error;
   const message =
     raw instanceof Error ? raw.message : typeof raw === "string" ? raw : String(raw ?? "");
   runMigrations();
-  getDb()
-    .prepare(`UPDATE iteration_stages SET status = 'failed', error = ?, finished_at = ${NOW} WHERE id = ?`)
-    .run(message, stageId);
+  if (artifact === undefined) {
+    getDb()
+      .prepare(`UPDATE iteration_stages SET status = 'failed', error = ?, finished_at = ${NOW} WHERE id = ?`)
+      .run(message, stageId);
+  } else {
+    getDb()
+      .prepare(
+        `UPDATE iteration_stages SET status = 'failed', error = ?, artifact_json = ?, finished_at = ${NOW} WHERE id = ?`
+      )
+      .run(message, toArtifactJson(artifact), stageId);
+  }
 }
 
 /**

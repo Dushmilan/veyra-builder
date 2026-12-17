@@ -206,6 +206,21 @@ describe("runReview", () => {
     expect(run.calls[0].attempt).toBe(0);
   });
 
+  test("propagates the stage timeoutMs to every review runAgent turn (including schema retry)", async () => {
+    const bad = JSON.stringify({ verdict: "correction", defects: [defect("D1", "medium")] });
+    const good = JSON.stringify(validReport([]));
+    const run = fakeAgent([bad, good]);
+    await runReview(
+      reviewArgs({
+        runAgentFn: run.fn,
+        candidateShots: [writeShot("c-timeout.png", "cand")],
+        timeoutMs: 1_800_000,
+      })
+    );
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls.map((c) => c.timeoutMs)).toEqual([1_800_000, 1_800_000]);
+  });
+
   test("prose-wrapped JSON is extracted on the first call", async () => {
     const good = JSON.stringify(validReport([]));
     const run = fakeAgent([`Here is my review:\n${good}\nHope that helps!`]);

@@ -3,12 +3,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { rmSync } from "node:fs";
 import argon2 from "argon2";
+import { Client } from "pg";
 import { seedPreviewDb, resetPreviewData, buildSeedPlan } from "./seed";
 import { consultingProfile } from "./seed-templates/consulting";
 import { agencyProfile } from "./seed-templates/agency";
 import { servicesProfile } from "./seed-templates/services";
 import { closeDb, runMigrations } from "./db";
 import { SEED_DEV_PASSWORD } from "./dev-seed-credential";
+import { appDatabaseUrl, dbNameFor } from "./provision";
 
 // Dev-only plaintext for seeded users lives in lib/dev-seed-credential.ts
 // (worker-side only, for the capture worker's seeded login). Production
@@ -32,6 +34,48 @@ describe("profile-driven preview seeding", () => {
   test("consulting profile seeds clients, projects, invoices", async () => {
     const r = await seedPreviewDb("seed-consult", consultingProfile);
     expect(r.counts.clients).toBeGreaterThan(3);
+  }, 180_000);
+
+  test("seeded org gets built-in roles before memberships resolve", async () => {
+    const slug = "seed-consult";
+    const seeded = await seedPreviewDb(slug, consultingProfile);
+    const client = new Client({ connectionString: appDatabaseUrl(dbNameFor(slug)) });
+    await client.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.organization_id', $1, true)", [seeded.orgId]);
+      const roles = await client.query(
+        "SELECT slug, is_system FROM roles WHERE organization_id = $1 ORDER BY slug",
+        [seeded.orgId]
+      );
+      expect(roles.rows).toEqual([
+        { slug: "admin", is_system: true },
+        { slug: "employee", is_system: true },
+        { slug: "external_collaborator", is_system: true },
+        { slug: "manager", is_system: true },
+        { slug: "owner", is_system: true },
+      ]);
+      const members = await client.query(
+        `SELECT m.role
+           FROM organization_members m
+           JOIN roles r ON r.organization_id = m.organization_id AND r.slug = m.role
+          WHERE m.organization_id = $1`,
+        [seeded.orgId]
+      );
+      expect(members.rowCount).toBe(seeded.counts.users);
+      const ownerView = await client.query(
+        `SELECT COUNT(*)::int AS n
+           FROM role_permissions rp
+           JOIN roles r ON r.id = rp.role_id
+          WHERE r.organization_id = $1 AND r.slug = 'owner'
+            AND rp.action = 'view' AND rp.resource = 'organization'`,
+        [seeded.orgId]
+      );
+      expect(ownerView.rows[0].n).toBe(1);
+      await client.query("COMMIT");
+    } finally {
+      await client.end();
+    }
   }, 180_000);
 
   test("seed is deterministic and unique per org", () => {

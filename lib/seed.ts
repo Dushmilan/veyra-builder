@@ -33,6 +33,112 @@ const TEMPLATES: Record<BusinessType, SeedTemplate> = {
 };
 
 /**
+ * VEYRA's five built-in organization roles (mirror of
+ * backend/internal/platform/authz/policy.go BuiltInRoles and the frozen
+ * migration 000036 backfill). New organizations own these rows; the
+ * organization_members FK (organization_id, role) -> roles(organization_id,
+ * slug) requires them before any membership insert.
+ */
+const BUILT_IN_ROLES = [
+  { slug: "owner", name: "Owner" },
+  { slug: "admin", name: "Administrator" },
+  { slug: "manager", name: "Manager" },
+  { slug: "employee", name: "Employee" },
+  { slug: "external_collaborator", name: "External collaborator" },
+] as const;
+
+type BuiltInRoleSlug = (typeof BUILT_IN_ROLES)[number]["slug"];
+
+const ALL_ROLES: readonly BuiltInRoleSlug[] = [
+  "owner",
+  "admin",
+  "manager",
+  "employee",
+  "external_collaborator",
+];
+
+/**
+ * Built-in role permission matrix (mirror of authz.SeedPermissions / the
+ * 000036 backfill). Seeded preview orgs get the same baseline grants as
+ * organizations created through VEYRA's CreateWithOwner path.
+ */
+const BUILT_IN_ROLE_PERMISSIONS: readonly {
+  action: string;
+  resource: string;
+  roles: readonly BuiltInRoleSlug[];
+}[] = [
+  { action: "view", resource: "organization", roles: ALL_ROLES },
+  { action: "update", resource: "organization", roles: ["owner", "admin"] },
+  { action: "invite", resource: "members", roles: ["owner", "admin"] },
+  { action: "remove", resource: "members", roles: ["owner", "admin"] },
+  { action: "update", resource: "members", roles: ["owner", "admin"] },
+  { action: "view", resource: "members", roles: ALL_ROLES },
+  { action: "view", resource: "invitations", roles: ["owner", "admin", "manager"] },
+  { action: "view", resource: "workspace", roles: ALL_ROLES },
+  { action: "create", resource: "workspace", roles: ["owner", "admin", "manager"] },
+  { action: "update", resource: "workspace", roles: ["owner", "admin"] },
+  { action: "archive", resource: "workspace", roles: ["owner", "admin"] },
+  { action: "view", resource: "workspace_members", roles: ALL_ROLES },
+  { action: "invite", resource: "workspace_members", roles: ["owner", "admin", "manager"] },
+  { action: "remove", resource: "workspace_members", roles: ["owner", "admin", "manager"] },
+  { action: "view", resource: "space", roles: ALL_ROLES },
+  { action: "create", resource: "space", roles: ["owner", "admin", "manager"] },
+  { action: "update", resource: "space", roles: ["owner", "admin", "manager"] },
+  { action: "archive", resource: "space", roles: ["owner", "admin"] },
+  { action: "view", resource: "folder", roles: ALL_ROLES },
+  { action: "create", resource: "folder", roles: ["owner", "admin", "manager"] },
+  { action: "update", resource: "folder", roles: ["owner", "admin", "manager"] },
+  { action: "archive", resource: "folder", roles: ["owner", "admin"] },
+  { action: "view", resource: "list", roles: ALL_ROLES },
+  { action: "create", resource: "list", roles: ["owner", "admin", "manager"] },
+  { action: "update", resource: "list", roles: ["owner", "admin", "manager"] },
+  { action: "archive", resource: "list", roles: ["owner", "admin"] },
+  { action: "view", resource: "task", roles: ALL_ROLES },
+  { action: "create", resource: "task", roles: ["owner", "admin", "manager", "employee"] },
+  { action: "update", resource: "task", roles: ["owner", "admin", "manager", "employee"] },
+  { action: "archive", resource: "task", roles: ["owner", "admin", "manager"] },
+  { action: "view", resource: "comment", roles: ALL_ROLES },
+  { action: "create", resource: "comment", roles: ALL_ROLES },
+  { action: "update", resource: "comment", roles: ALL_ROLES },
+  { action: "delete", resource: "comment", roles: ALL_ROLES },
+  { action: "view", resource: "document", roles: ALL_ROLES },
+  { action: "create", resource: "document", roles: ALL_ROLES },
+  { action: "update", resource: "document", roles: ALL_ROLES },
+  { action: "archive", resource: "document", roles: ALL_ROLES },
+  { action: "delete", resource: "document", roles: ALL_ROLES },
+  { action: "view", resource: "attachment", roles: ALL_ROLES },
+  { action: "create", resource: "attachment", roles: ["owner", "admin", "manager", "employee"] },
+  { action: "delete", resource: "attachment", roles: ["owner", "admin", "manager"] },
+  { action: "view", resource: "dependency", roles: ALL_ROLES },
+  { action: "create", resource: "dependency", roles: ["owner", "admin", "manager", "employee"] },
+  { action: "delete", resource: "dependency", roles: ["owner", "admin", "manager", "employee"] },
+  { action: "view", resource: "activity", roles: ALL_ROLES },
+  { action: "view", resource: "status", roles: ALL_ROLES },
+  { action: "create", resource: "status", roles: ["owner", "admin"] },
+  { action: "update", resource: "status", roles: ["owner", "admin"] },
+  { action: "archive", resource: "status", roles: ["owner", "admin"] },
+  { action: "view", resource: "customfield", roles: ALL_ROLES },
+  { action: "create", resource: "customfield", roles: ["owner", "admin"] },
+  { action: "update", resource: "customfield", roles: ["owner", "admin"] },
+  { action: "archive", resource: "customfield", roles: ["owner", "admin"] },
+  { action: "view", resource: "savedview", roles: ALL_ROLES },
+  { action: "create", resource: "savedview", roles: ALL_ROLES },
+  { action: "update", resource: "savedview", roles: ALL_ROLES },
+  { action: "delete", resource: "savedview", roles: ALL_ROLES },
+  { action: "view", resource: "template", roles: ALL_ROLES },
+  { action: "create", resource: "template", roles: ["owner", "admin"] },
+  { action: "delete", resource: "template", roles: ["owner", "admin"] },
+  { action: "view", resource: "notification", roles: ALL_ROLES },
+  { action: "update", resource: "notification", roles: ALL_ROLES },
+  { action: "view", resource: "dashboard", roles: ALL_ROLES },
+  { action: "view", resource: "search", roles: ALL_ROLES },
+  { action: "view", resource: "timeentry", roles: ALL_ROLES },
+  { action: "create", resource: "timeentry", roles: ALL_ROLES },
+  { action: "update", resource: "timeentry", roles: ALL_ROLES },
+  { action: "delete", resource: "timeentry", roles: ALL_ROLES },
+];
+
+/**
  * Dev-only login credential hash for seeded users.
  *
  * Only the hash is exported: production code paths must never be able to
@@ -397,11 +503,48 @@ function orgGuc(orgId: string): string {
   return orgId;
 }
 
+/**
+ * Seed the five built-in roles and their permission matrix for a freshly
+ * inserted organization, mirroring VEYRA's CreateWithOwner path. Must run
+ * before organization_members (composite FK on organization_id, role).
+ */
+async function seedBuiltInRoles(client: Client, orgId: string): Promise<void> {
+  // Older VEYRA checkouts (before migration 000036) have no roles table and
+  // enforce membership roles with a CHECK constraint instead. Only seed
+  // the DB-backed built-ins when the schema actually has them.
+  const present = await client.query("SELECT to_regclass('public.roles') IS NOT NULL AS present");
+  if (!(present.rows[0] as { present: boolean }).present) return;
+  for (const role of BUILT_IN_ROLES) {
+    await client.query(
+      "INSERT INTO roles (organization_id, slug, name, is_system) VALUES ($1, $2, $3, true)",
+      [orgId, role.slug, role.name]
+    );
+  }
+  const grants = BUILT_IN_ROLE_PERMISSIONS.flatMap((p) =>
+    p.roles.map((role) => ({ role, action: p.action, resource: p.resource }))
+  );
+  await client.query(
+    `INSERT INTO role_permissions (organization_id, role_id, action, resource)
+     SELECT $1, r.id, p.action, p.resource
+       FROM roles r
+       JOIN unnest($2::text[], $3::text[], $4::text[])
+         AS p(role_slug, action, resource) ON r.slug = p.role_slug
+      WHERE r.organization_id = $1`,
+    [
+      orgId,
+      grants.map((g) => g.role),
+      grants.map((g) => g.action),
+      grants.map((g) => g.resource),
+    ]
+  );
+}
+
 async function insertPlan(client: Client, plan: SeedPlan): Promise<void> {
   await client.query("BEGIN");
   try {
     await client.query(`SET LOCAL app.organization_id = '${orgGuc(plan.org.id)}'`);
     await client.query("INSERT INTO organizations (id, name) VALUES ($1, $2)", [plan.org.id, plan.org.name]);
+    await seedBuiltInRoles(client, plan.org.id);
     for (const u of plan.users) {
       await client.query("INSERT INTO users (id, email, password_hash, name) VALUES ($1, $2, $3, $4)", [
         u.id,

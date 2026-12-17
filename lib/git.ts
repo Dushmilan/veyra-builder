@@ -1,7 +1,17 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 /** Local VEYRA checkout that org mirrors/worktrees are cloned from. */
 export function veyraPath(): string {
@@ -205,19 +215,272 @@ function branchExists(mirror: string, branch: string): boolean {
   }
 }
 
+function gitQuiet(args: string[]): string | null {
+  try {
+    return execFileSync("git", args, {
+      encoding: "utf8",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+function canonicalPath(p: string): string {
+  try {
+    return resolve(realpathSync(p));
+  } catch {
+    return resolve(p);
+  }
+}
+
+function standaloneCommitHint(worktree: string): string {
+  const head = gitQuiet(["-C", worktree, "rev-parse", "--verify", "HEAD^{commit}"]);
+  if (!head) return "";
+  const parents = gitQuiet(["-C", worktree, "rev-list", "--parents", "-n", "1", head]);
+  if (parents && parents.split(/\s+/).filter(Boolean).length === 1) {
+    return ` (standalone root commit ${head})`;
+  }
+  return ` (standalone HEAD ${head})`;
+}
+
+/** True when `sha` names a commit object available in the bare mirror. */
+export function commitResolvesInMirror(sha: string, mirror: string = mirrorPath()): boolean {
+  const s = typeof sha === "string" ? sha.trim() : "";
+  if (!/^[0-9a-f]{40}$/i.test(s) && !/^[0-9a-f]{64}$/i.test(s)) return false;
+  return gitQuiet(["--git-dir", mirror, "rev-parse", "--verify", `${s}^{commit}`]) !== null;
+}
+
+export interface WorktreeGitStateOptions {
+  /** Bare mirror to validate against. Defaults to mirrorPath(). */
+  mirror?: string;
+  /** Commit that must resolve in the mirror (defaults to the worktree HEAD). */
+  commitSha?: string;
+}
+
+export interface WorktreeGitState {
+  ok: boolean;
+  slug: string;
+  path: string;
+  mirror: string;
+  expectedGitdir: string;
+  expectedBranch: string;
+  gitDir: string | null;
+  head: string | null;
+  commit: string | null;
+  error: string | null;
+}
+
+/**
+ * Inspect one org worktree's git linkage without mutating anything:
+ * `.git` must be a linked-worktree gitfile (never a standalone `.git`
+ * directory), its gitdir must be the mirror's expected `worktrees/<slug>`
+ * admin dir, the commondir/backlink must point back to the mirror and
+ * worktree path, the path must be registered in the mirror, and the HEAD
+ * (plus `commitSha` when supplied) must resolve as a commit in the mirror.
+ * Standalone repositories / root commits fail closed with diagnostics.
+ */
+export function inspectWorktreeGitState(
+  slug: string,
+  opts: WorktreeGitStateOptions = {}
+): WorktreeGitState {
+  assertValidSlug(slug);
+  const mirror = canonicalPath(opts.mirror ?? mirrorPath());
+  const path = worktreePathFor(slug);
+  const canonicalWorktree = canonicalPath(path);
+  const expectedGitdir = canonicalPath(join(mirror, "worktrees", slug));
+  const base: WorktreeGitState = {
+    ok: false,
+    slug,
+    path,
+    mirror,
+    expectedGitdir,
+    expectedBranch: branchFor(slug),
+    gitDir: null,
+    head: null,
+    commit: null,
+    error: null,
+  };
+  const fail = (error: string, extra: Partial<WorktreeGitState> = {}): WorktreeGitState => ({
+    ...base,
+    ...extra,
+    ok: false,
+    error,
+  });
+
+  const gitEntry = join(path, ".git");
+  let entryStat: ReturnType<typeof lstatSync>;
+  try {
+    entryStat = lstatSync(gitEntry);
+  } catch {
+    return fail(`missing .git gitfile at ${gitEntry}: ${path} is not a linked git worktree`);
+  }
+  if (entryStat.isDirectory()) {
+    return fail(
+      `found a standalone .git directory at ${gitEntry} instead of a linked-worktree gitfile${standaloneCommitHint(path)}`
+    );
+  }
+  if (!entryStat.isFile()) {
+    return fail(`${gitEntry} is not a regular linked-worktree gitfile`);
+  }
+
+  let raw: string;
+  try {
+    raw = readFileSync(gitEntry, "utf8");
+  } catch (err) {
+    return fail(`cannot read ${gitEntry}: ${(err as Error).message}`);
+  }
+  const firstLine = raw.split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
+  const match = firstLine.match(/^gitdir:\s*(.+?)\s*$/);
+  if (!match) {
+    return fail(`malformed gitfile at ${gitEntry}: expected "gitdir: <path>"`);
+  }
+  const declared = (match[1] ?? "").trim();
+  const target = isAbsolute(declared) ? resolve(declared) : resolve(path, declared);
+  let targetStat: ReturnType<typeof statSync>;
+  try {
+    targetStat = statSync(target);
+  } catch {
+    return fail(`gitfile at ${gitEntry} points to missing gitdir ${target} (expected ${expectedGitdir})`);
+  }
+  if (!targetStat.isDirectory()) {
+    return fail(`gitfile at ${gitEntry} points to ${target}, which is not a gitdir (expected ${expectedGitdir})`);
+  }
+  const gitDir = canonicalPath(target);
+  if (gitDir !== expectedGitdir) {
+    const mirrorWorktrees = canonicalPath(join(mirror, "worktrees"));
+    const nonMirror = !gitDir.startsWith(`${mirrorWorktrees}/`);
+    const hint = nonMirror ? standaloneCommitHint(path) : "";
+    return fail(
+      `gitdir ${gitDir}${nonMirror ? " (standalone/non-mirror repository)" : ""} does not match expected mirror worktree gitdir ${expectedGitdir}${hint}`,
+      { gitDir }
+    );
+  }
+
+  let commonRaw: string;
+  try {
+    commonRaw = readFileSync(join(gitDir, "commondir"), "utf8").trim();
+  } catch (err) {
+    return fail(
+      `gitdir ${gitDir} is missing commondir linkage to mirror ${mirror}: ${(err as Error).message}`,
+      { gitDir }
+    );
+  }
+  const commonDir = canonicalPath(isAbsolute(commonRaw) ? commonRaw : resolve(gitDir, commonRaw));
+  if (commonDir !== mirror) {
+    return fail(`worktree gitdir ${gitDir} is linked to common dir ${commonDir}, expected mirror ${mirror}`, {
+      gitDir,
+    });
+  }
+
+  const backlinkFile = join(gitDir, "gitdir");
+  let backlinkRaw: string;
+  try {
+    backlinkRaw = readFileSync(backlinkFile, "utf8").trim();
+  } catch (err) {
+    return fail(
+      `mirror gitdir ${gitDir} is missing gitdir backlink to ${gitEntry}: ${(err as Error).message}`,
+      { gitDir }
+    );
+  }
+  const backlink = canonicalPath(isAbsolute(backlinkRaw) ? backlinkRaw : resolve(gitDir, backlinkRaw));
+  if (backlink !== canonicalPath(gitEntry)) {
+    return fail(`mirror gitdir ${gitDir} points back to ${backlink}, expected ${canonicalPath(gitEntry)}`, {
+      gitDir,
+    });
+  }
+
+  const porcelain = gitQuiet(["--git-dir", mirror, "worktree", "list", "--porcelain"]);
+  if (porcelain === null) {
+    return fail(`cannot read worktree registrations from mirror ${mirror}`, { gitDir });
+  }
+  let registered = false;
+  for (const line of porcelain.split("\n")) {
+    if (
+      line.startsWith("worktree ") &&
+      canonicalPath(line.slice("worktree ".length).trim()) === canonicalWorktree
+    ) {
+      registered = true;
+      break;
+    }
+  }
+  if (!registered) {
+    return fail(`worktree ${path} is not registered in mirror ${mirror} (git worktree list does not list it)`, {
+      gitDir,
+    });
+  }
+
+  const head = gitQuiet(["-C", path, "rev-parse", "--verify", "HEAD^{commit}"]);
+  if (!head) {
+    return fail(`cannot resolve worktree HEAD in ${path}`, { gitDir });
+  }
+  let commit = head;
+  if (opts.commitSha !== undefined) {
+    const requested = String(opts.commitSha).trim();
+    if (!/^[0-9a-f]{40}$/i.test(requested) && !/^[0-9a-f]{64}$/i.test(requested)) {
+      return fail(`invalid commit SHA ${JSON.stringify(opts.commitSha)}`, { gitDir, head });
+    }
+    commit = requested.toLowerCase();
+  }
+  if (!commitResolvesInMirror(commit, mirror)) {
+    let rootNote = "";
+    const inWorktree =
+      commit === head || gitQuiet(["-C", path, "rev-parse", "--verify", `${commit}^{commit}`]) !== null;
+    if (inWorktree) {
+      const parents = gitQuiet(["-C", path, "rev-list", "--parents", "-n", "1", commit]);
+      if (parents && parents.split(/\s+/).filter(Boolean).length === 1) {
+        rootNote = `; ${commit} is a root commit that exists only in the worktree repository (standalone repository state)`;
+      }
+    }
+    return fail(`commit ${commit} does not resolve in mirror ${mirror}${rootNote}`, {
+      gitDir,
+      head,
+      commit,
+    });
+  }
+
+  return { ...base, ok: true, gitDir, head, commit };
+}
+
+/**
+ * Fail closed with an actionable message unless `slug`'s worktree is a
+ * healthy linked worktree of the bare mirror and its commit resolves there.
+ */
+export function assertValidWorktreeGitState(
+  slug: string,
+  opts: WorktreeGitStateOptions = {}
+): WorktreeGitState {
+  const state = inspectWorktreeGitState(slug, opts);
+  if (!state.ok) {
+    throw new Error(
+      `invalid worktree git state for ${JSON.stringify(slug)} at ${state.path}: ${state.error}. ` +
+        `Expected a linked worktree gitfile pointing at ${state.expectedGitdir} (branch ${state.expectedBranch}) of mirror ${state.mirror}. ` +
+        `Repair by restoring the linked worktree/gitfile (or remove the standalone repository and recreate the worktree) before retrying.`
+    );
+  }
+  return state;
+}
+
 /**
  * Ensure the per-org worktree exists: `git worktree add
  * data/worktrees/<slug> -b org/<slug> <sourceSha>` (checks out the existing
  * branch when a previous provision already created it).
  * Idempotent: a registered worktree is returned untouched — existing orgs
  * stay pinned to their original baseline, never auto-advanced by sync.
+ * A registered path whose linked git state was corrupted fails closed with an
+ * actionable diagnostic rather than silently running the agent in a standalone
+ * repository.
  */
 export function ensureWorktree(slug: string): { path: string; branch: string } {
   assertValidSlug(slug);
   const mirror = ensureMirror();
   const branch = branchFor(slug);
   const path = worktreePathFor(slug);
-  if (registeredWorktree(mirror, path)) return { path, branch };
+  if (registeredWorktree(mirror, path)) {
+    assertValidWorktreeGitState(slug, { mirror });
+    return { path, branch };
+  }
   if (existsSync(path)) {
     throw new Error(
       `worktree path ${path} exists but is not registered in ${mirror}; remove it and retry`
@@ -229,6 +492,7 @@ export function ensureWorktree(slug: string): { path: string; branch: string } {
     const base = resolveSourceSha(mirror);
     git(["--git-dir", mirror, "worktree", "add", path, "-b", branch, base]);
   }
+  assertValidWorktreeGitState(slug, { mirror });
   return { path, branch };
 }
 

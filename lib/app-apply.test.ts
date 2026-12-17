@@ -488,6 +488,143 @@ describe("applyAppSpecToCandidate", () => {
     expect(requests).toHaveLength(0);
   });
 
+  test("evaluates create rules on seed rows before posting (Amoxicillin reorder_needed=true)", async () => {
+    const inventorySpec = {
+      specVersion: 1,
+      app: { name: "Clinic Stock", tagline: "Stock", timezone: "UTC", currency: "USD" },
+      entities: [
+        {
+          key: "inventory_items",
+          name: "Inventory Item",
+          pluralName: "Inventory Items",
+          titleField: "name",
+          fields: [
+            { key: "name", label: "Name", type: "text", required: true },
+            { key: "category", label: "Category", type: "select", options: ["Vaccine", "Medication"] },
+            { key: "quantity_on_hand", label: "Qty", type: "number" },
+            { key: "reorder_threshold", label: "Threshold", type: "number" },
+            { key: "reorder_needed", label: "Reorder", type: "boolean" },
+          ],
+          views: [],
+        },
+      ],
+      rules: [
+        {
+          key: "flag_reorder_on_create",
+          trigger: { entity: "inventory_items", event: "create" },
+          conditions: {
+            field: "quantity_on_hand",
+            op: "lte",
+            otherField: "reorder_threshold",
+          },
+          effects: [{ type: "setField", field: "reorder_needed", value: true }],
+        },
+      ],
+      dashboards: [],
+      navigation: [{ label: "Inventory", entity: "inventory_items" }],
+    };
+    const { baseUrl, requests } = await startApplyServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(okResult({ seedCreated: 2 })));
+    });
+    await applyAppSpecToCandidate({
+      apiBaseUrl: baseUrl,
+      internalToken: "tok",
+      organizationId: "org-1",
+      spec: inventorySpec,
+      seedRows: [
+        {
+          entity: "inventory_items",
+          key: "rabies",
+          data: {
+            name: "Rabies Vaccine",
+            category: "Vaccine",
+            quantity_on_hand: 12,
+            reorder_threshold: 5,
+          },
+        },
+        {
+          entity: "inventory_items",
+          key: "amoxicillin",
+          data: {
+            name: "Amoxicillin 250mg",
+            category: "Medication",
+            quantity_on_hand: 3,
+            reorder_threshold: 5,
+          },
+        },
+      ],
+      mode: "apply",
+      slug: "pawclinic",
+    });
+    const body = requests[0]!.body as {
+      seed: { entity: string; id: string; data: Record<string, unknown> }[];
+    };
+    expect(body.seed).toHaveLength(2);
+    expect(body.seed[0]!.data).toEqual({
+      name: "Rabies Vaccine",
+      category: "Vaccine",
+      quantity_on_hand: 12,
+      reorder_threshold: 5,
+    });
+    expect(body.seed[1]!.data).toEqual({
+      name: "Amoxicillin 250mg",
+      category: "Medication",
+      quantity_on_hand: 3,
+      reorder_threshold: 5,
+      reorder_needed: true,
+    });
+  });
+
+  test("fails closed with actionable diagnostics before posting when seed rows violate rules", async () => {
+    const rejectingSpec = {
+      ...SAMPLE_SPEC,
+      rules: [
+        {
+          key: "reject_blank_client",
+          trigger: { entity: "clients", event: "create" },
+          guards: [
+            {
+              type: "requiredWhen",
+              fields: ["name"],
+              when: { field: "name", op: "is_not_empty" },
+            },
+          ],
+          effects: [{ type: "reject", message: "no clients allowed" }],
+        },
+      ],
+    };
+    const { baseUrl, requests } = await startApplyServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(okResult()));
+    });
+    await expect(
+      applyAppSpecToCandidate({
+        apiBaseUrl: baseUrl,
+        internalToken: "tok",
+        organizationId: "org-1",
+        spec: rejectingSpec,
+        seedRows: SEED_ROWS,
+        mode: "apply",
+        slug: "acme",
+      })
+    ).rejects.toThrow(/seed validation failed.*rule reject_blank_client rejected: no clients allowed/);
+    expect(requests).toHaveLength(0);
+
+    await expect(
+      applyAppSpecToCandidate({
+        apiBaseUrl: baseUrl,
+        internalToken: "tok",
+        organizationId: "org-1",
+        spec: SAMPLE_SPEC,
+        seedRows: [{ entity: "clients", key: "bad", data: { name: "Bad", unknown_field: 1 } }],
+        mode: "apply",
+        slug: "acme",
+      })
+    ).rejects.toThrow(/seed validation failed.*unknown field/);
+    expect(requests).toHaveLength(0);
+  });
+
   test("previewInternalToken defaults deterministically and honors VEYRA_INTERNAL_TOKEN", () => {
     expect(previewInternalToken({})).toBe(DEFAULT_INTERNAL_TOKEN);
     expect(previewInternalToken({ VEYRA_INTERNAL_TOKEN: "custom-token" })).toBe("custom-token");

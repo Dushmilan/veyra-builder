@@ -27,6 +27,7 @@ import {
 import type { BriefRevision } from "../lib/customization-brief";
 import type { AppSpec } from "../lib/app-spec";
 import type { ApplyAppSpecResult } from "../lib/app-apply";
+import { appSeedId } from "../lib/app-apply";
 import { seedUuid } from "../lib/seed";
 import { cancelIteration, OPERATOR_CANCELLED_ERROR, OPERATOR_CANCELLED_PHASE } from "./cancel";
 
@@ -2089,6 +2090,180 @@ describe("App Spec v1 runtime integration", () => {
     expect(implFenced?.[1]).toContain("Acme Corp");
     expect(planPrompt).toContain("app-spec/app.json");
     expect(implementPrompt).toContain("app-spec/app.json");
+  });
+
+  test("apply evaluates create-rule derived seed fields and synchronizes app-spec/seed.json prompts", async () => {
+    const slug = "brief-seed-derived-org";
+    const { feedbackIds } = await seedOrg(slug, ["keep reorder flags correct"]);
+    const AMOX_SPEC: AppSpec = {
+      specVersion: 1,
+      app: { name: "Clinic Stock", tagline: "Stock", timezone: "UTC", currency: "USD" },
+      entities: [
+        {
+          key: "inventory_items",
+          name: "Inventory Item",
+          pluralName: "Inventory Items",
+          titleField: "name",
+          fields: [
+            { key: "name", label: "Name", type: "text", required: true },
+            { key: "quantity_on_hand", label: "Qty", type: "number" },
+            { key: "reorder_threshold", label: "Threshold", type: "number" },
+            { key: "reorder_needed", label: "Reorder", type: "boolean" },
+          ],
+          views: [],
+        },
+      ],
+      rules: [
+        {
+          key: "flag_reorder_on_create",
+          trigger: { entity: "inventory_items", event: "create" },
+          conditions: {
+            field: "quantity_on_hand",
+            op: "lte",
+            otherField: "reorder_threshold",
+          },
+          effects: [{ type: "setField", field: "reorder_needed", value: true }],
+        },
+      ],
+      dashboards: [],
+      navigation: [{ label: "Inventory", entity: "inventory_items" }],
+    };
+    const brief = briefFixture({
+      blueprint: { spec: AMOX_SPEC, setupForm: { sections: [] } },
+      seedRows: [
+        {
+          entity: "inventory_items",
+          key: "amoxicillin",
+          data: {
+            name: "Amoxicillin 250mg",
+            quantity_on_hand: 3,
+            reorder_threshold: 5,
+          },
+        },
+      ],
+    });
+    const h = harness();
+    const applyCalls: PipelineAppApplyInput[] = [];
+    h.deps.applyAppSpec = async (input) => {
+      applyCalls.push(input);
+      return applyResult({ seedCreated: 1 });
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      brief,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(applyCalls).toHaveLength(1);
+    expect(applyCalls[0]!.seedRows).toEqual([
+      {
+        entity: "inventory_items",
+        key: "amoxicillin",
+        data: {
+          name: "Amoxicillin 250mg",
+          quantity_on_hand: 3,
+          reorder_threshold: 5,
+          reorder_needed: true,
+        },
+      },
+    ]);
+    // Brief seed rows themselves stay untouched; derivation happens on the
+    // effective apply payload.
+    expect(brief.seedRows[0]!.data).not.toHaveProperty("reorder_needed");
+  });
+
+  test("gates fail closed before stage/capture when app-spec/seed.json has missing derived fields", async () => {
+    const slug = "brief-seed-sync-org";
+    const { feedbackIds } = await seedOrg(slug, ["sync seed rows"]);
+    const AMOX_SPEC: AppSpec = {
+      specVersion: 1,
+      app: { name: "Clinic Stock", tagline: "Stock", timezone: "UTC", currency: "USD" },
+      entities: [
+        {
+          key: "inventory_items",
+          name: "Inventory Item",
+          pluralName: "Inventory Items",
+          titleField: "name",
+          fields: [
+            { key: "name", label: "Name", type: "text", required: true },
+            { key: "quantity_on_hand", label: "Qty", type: "number" },
+            { key: "reorder_threshold", label: "Threshold", type: "number" },
+            { key: "reorder_needed", label: "Reorder", type: "boolean" },
+          ],
+          views: [],
+        },
+      ],
+      rules: [
+        {
+          key: "flag_reorder_on_create",
+          trigger: { entity: "inventory_items", event: "create" },
+          conditions: {
+            field: "quantity_on_hand",
+            op: "lte",
+            otherField: "reorder_threshold",
+          },
+          effects: [{ type: "setField", field: "reorder_needed", value: true }],
+        },
+      ],
+      dashboards: [],
+      navigation: [{ label: "Inventory", entity: "inventory_items" }],
+    };
+    const brief = briefFixture({
+      blueprint: { spec: AMOX_SPEC, setupForm: { sections: [] } },
+      seedRows: [
+        {
+          entity: "inventory_items",
+          key: "amoxicillin",
+          data: {
+            name: "Amoxicillin 250mg",
+            quantity_on_hand: 3,
+            reorder_threshold: 5,
+          },
+        },
+      ],
+    });
+    const wt = worktreePathFor(slug);
+    mkdirSync(join(wt, "app-spec"), { recursive: true });
+    writeFileSync(join(wt, "app-spec", "app.json"), JSON.stringify(AMOX_SPEC));
+    writeFileSync(
+      join(wt, "app-spec", "seed.json"),
+      JSON.stringify([
+        {
+          entity: "inventory_items",
+          id: appSeedId(slug, "inventory_items", "amoxicillin"),
+          data: {
+            name: "Amoxicillin 250mg",
+            quantity_on_hand: 3,
+            reorder_threshold: 5,
+          },
+        },
+      ])
+    );
+    const h = harness({ implementShas: [SHA_B, SHA_C] });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      brief,
+      deps: h.deps,
+    });
+
+    const row = iterationRow(iterationId);
+    expect(row.status).toBe("escalated");
+    expect(row.error).toMatch(/seed-sync/);
+    expect(row.error).toMatch(/reorder_needed/);
+    expect(row.error).toMatch(/flag_reorder_on_create|create rule/);
+    expect(h.calls.implementPrompts[1]).toMatch(/seed-sync/);
+    expect(h.calls.stage).toEqual([]);
+    expect(h.calls.capture).toEqual([]);
+    expect(h.calls.promote).toEqual([]);
   });
 
   test("iteration prompts include current app-spec/app.json and feedback; apply runs in sync mode with updated spec", async () => {

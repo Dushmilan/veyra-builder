@@ -362,6 +362,116 @@ describe("buildSeedRows", () => {
     expect(buildSeedRows(blueprint, {}).filter((r) => r.entity === "items")).toEqual([]);
   });
 
+  test("evaluates create rules when deriving brief seed rows (Amoxicillin reorder_needed)", () => {
+    const blueprint = fixtureBlueprint();
+    const items = blueprint.spec.entities[0]!;
+    items.fields.push(
+      { key: "reorder_threshold", label: "Reorder threshold", type: "number" },
+      { key: "reorder_needed", label: "Reorder needed", type: "boolean" }
+    );
+    blueprint.spec.rules = [
+      {
+        key: "flag_reorder_on_create",
+        trigger: { entity: "items", event: "create" },
+        conditions: {
+          field: "quantity",
+          op: "lte",
+          otherField: "reorder_threshold",
+        },
+        effects: [{ type: "setField", field: "reorder_needed", value: true }],
+      },
+    ];
+    const table = blueprint.setupForm.sections[1]!.questions[0]!;
+    if (table.type !== "table") throw new Error("expected table question");
+    table.columns.push(
+      { key: "reorder_threshold", label: "Threshold", field: "reorder_threshold", type: "number" },
+      { key: "reorder_needed", label: "Reorder", field: "reorder_needed", type: "boolean" }
+    );
+    const rows = buildSeedRows(blueprint, {
+      starting_items: [
+        {
+          title: "Amoxicillin 250mg",
+          quantity: "3",
+          reorder_threshold: "5",
+        },
+        {
+          title: "Rabies Vaccine",
+          quantity: "12",
+          reorder_threshold: "5",
+        },
+      ],
+    });
+    const amox = rows.find((row) => row.data.title === "Amoxicillin 250mg");
+    expect(amox?.data).toEqual({
+      title: "Amoxicillin 250mg",
+      quantity: 3,
+      reorder_threshold: 5,
+      reorder_needed: true,
+    });
+    const rabies = rows.find((row) => row.data.title === "Rabies Vaccine");
+    expect(rabies?.data.reorder_needed).toBeUndefined();
+  });
+
+  test("saveBriefRevision derives create-rule fields on explicit seed rows and validates them", () => {
+    const orgId = seedOrg();
+    const blueprint = fixtureBlueprint();
+    const items = blueprint.spec.entities[0]!;
+    items.fields.push(
+      { key: "reorder_threshold", label: "Reorder threshold", type: "number" },
+      { key: "reorder_needed", label: "Reorder needed", type: "boolean" }
+    );
+    blueprint.spec.rules = [
+      {
+        key: "flag_reorder_on_create",
+        trigger: { entity: "items", event: "create" },
+        conditions: { field: "quantity", op: "lte", otherField: "reorder_threshold" },
+        effects: [{ type: "setField", field: "reorder_needed", value: true }],
+      },
+    ];
+    const saved = saveBriefRevision({
+      organizationId: orgId,
+      businessDescription: "Stock",
+      blueprint,
+      seedRows: [
+        {
+          entity: "items",
+          key: "amoxicillin",
+          data: {
+            title: "Amoxicillin 250mg",
+            quantity: 3,
+            reorder_threshold: 5,
+          },
+        },
+      ],
+    });
+    expect(saved.seedRows).toEqual([
+      {
+        entity: "items",
+        key: "amoxicillin",
+        data: {
+          title: "Amoxicillin 250mg",
+          quantity: 3,
+          reorder_threshold: 5,
+          reorder_needed: true,
+        },
+      },
+    ]);
+
+    expect(() =>
+      saveBriefRevision({
+        organizationId: orgId,
+        blueprint,
+        seedRows: [
+          {
+            entity: "items",
+            key: "bad",
+            data: { title: "Bad", quantity: "not-a-number" },
+          },
+        ],
+      })
+    ).toThrow(/invalid seedRows for blueprint spec.*must be a number/);
+  });
+
   test("dedupes deterministic keys", () => {
     const blueprint = fixtureBlueprint();
     blueprint.setupForm.sections[0].questions.push(

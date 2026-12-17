@@ -10,6 +10,7 @@ import {
   latestIterationByStatusFor,
 } from "./loop-status";
 import type { ReviewDefect } from "../worker/review";
+import { closeOpenStages, transitionIteration } from "./pipeline-state";
 
 // Isolated sqlite root so this suite never touches the developer checkout's
 // data/ dir (same pattern as lib/pipeline-state.test.ts).
@@ -158,6 +159,28 @@ describe("iterationOperatorDetailFor", () => {
           baseSha: "b".repeat(40),
           createdAt: "2026-01-01T00:00:00.000Z",
         },
+      },
+    ]);
+  });
+
+  test("recovered stale stage is shown as failed with its recovery note, not actively running", () => {
+    const orgId = seedOrg();
+    const id = seedIteration(orgId, { status: "running", phase: "implement", attempt: 1 });
+    seedStage(id, 1, "implement", "running", {
+      artifact: { commitSha: "abc" },
+      error: "agent interrupted",
+    });
+
+    closeOpenStages(id, "builder restart: stage closed on boot");
+    transitionIteration(id, "paused", { error: "builder restart: iteration paused on boot" });
+
+    const detail = iterationOperatorDetailFor(orgId);
+    expect(detail).toMatchObject({ id, status: "paused", paused: true });
+    expect(detail?.stages).toEqual([
+      {
+        stage: "implement",
+        status: "failed",
+        error: "agent interrupted; builder restart: stage closed on boot",
       },
     ]);
   });

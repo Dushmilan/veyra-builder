@@ -388,6 +388,8 @@ interface NormalizedStage {
   attempt: number;
   stage: string;
   status: string;
+  /** True only when the stage is running and its parent iteration is running. */
+  activeRunning: boolean;
   startedAt: number | null;
   finishedAt: number | null;
   durationMs: number | null;
@@ -403,11 +405,15 @@ function normalizeStageRow(row: Row, iterationStatus: string, nowMs: number): No
   const status = typeof row.status === "string" && row.status.length > 0 ? row.status : "unknown";
   const startedAt = parseTimestamp(row.started_at);
   const finishedAt = parseTimestamp(row.finished_at);
+  // A `running` stage row whose parent iteration is not running is stale
+  // (e.g. a pre-recovery orphan or a still-open row on a paused/failed
+  // iteration): never compute live elapsed time or report it as active.
+  const activeRunning = status === "running" && iterationStatus === "running";
   let durationMs: number | null = null;
   if (startedAt !== null) {
     if (finishedAt !== null) {
       durationMs = Math.max(0, finishedAt - startedAt);
-    } else if (status === "running" && iterationStatus === "running") {
+    } else if (activeRunning) {
       durationMs = Math.max(0, nowMs - startedAt);
     }
   }
@@ -417,6 +423,7 @@ function normalizeStageRow(row: Row, iterationStatus: string, nowMs: number): No
     attempt,
     stage,
     status,
+    activeRunning,
     startedAt,
     finishedAt,
     durationMs,
@@ -459,7 +466,7 @@ function aggregateStages(rows: NormalizedStage[]): StageAggregate[] {
     g.runs += 1;
     if (row.status === "passed") g.passed += 1;
     else if (row.status === "failed") g.failed += 1;
-    else if (row.status === "running") g.running += 1;
+    else if (row.activeRunning) g.running += 1;
     else g.other += 1;
     if (row.durationMs !== null) {
       g.durations.push(row.durationMs);

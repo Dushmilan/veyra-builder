@@ -36,8 +36,12 @@
  *        previous Builder process died mid-iteration, so the row is
  *        stranded holding the org's single-flight slot forever unless
  *        paused here. The restart is appended to the row's `error`; the
- *        operator resumes explicitly from the failed stage. Only
- *        `running` rows are touched — terminal/escalated rows are final
+ *        operator resumes explicitly from the failed stage. Still-running
+ *        `iteration_stages` rows for paused/stranded iterations (including
+ *        legacy open stages on iterations that were already non-running)
+ *        are closed as `failed` with `finished_at` and a recovery note,
+ *        preserving their artifacts/original errors. Only `running`
+ *        iteration rows are transitioned — terminal/escalated rows are final
  *        operator/worker decisions and stay as they are.
  *
  * Everything is dry-runnable (`dryRun: true` reports without mutating) and
@@ -55,7 +59,7 @@ import { join } from "node:path";
 import { connect } from "node:net";
 import { getDb, runMigrations } from "../lib/db";
 import { dataDir } from "../lib/git";
-import { transitionIteration } from "../lib/pipeline-state";
+import { closeOpenStages, transitionIteration } from "../lib/pipeline-state";
 
 /** Stale-lock age, mirroring LOCK_STALE_MS in lib/git.ts (not exported). */
 const FETCH_LOCK_STALE_MS = 5 * 60_000;
@@ -96,6 +100,8 @@ export interface RecoveryResult {
   interrupted: InterruptedPublish[];
   /** Iterations flipped running -> paused (ids). */
   iterationsPaused: number[];
+  /** Open stage rows closed (or, under dryRun, would be closed) (ids). */
+  stagesClosed: number[];
 }
 
 export interface RecoveryOptions {
@@ -118,7 +124,8 @@ export function recoverySummary(r: RecoveryResult): string {
   return (
     `jobsMarked=${r.jobsMarked.length} staleLocks=${r.staleLocks.length} ` +
     `partialDirs=${r.partialDirs.length} orphaned=${r.orphanedPreviews.length} ` +
-    `interrupted=${r.interrupted.length} iterationsPaused=${r.iterationsPaused.length}`
+    `interrupted=${r.interrupted.length} iterationsPaused=${r.iterationsPaused.length} ` +
+    `stagesClosed=${r.stagesClosed.length}`
   );
 }
 
@@ -209,29 +216,53 @@ function fetchLockAgeMs(lockDir: string, now: number): number | null {
   }
 }
 
+const STRANDED_ITERATION_NOTE =
+  "builder restart: iteration was running when the previous Builder process died; " +
+  "paused on boot — resume explicitly";
+const STRANDED_STAGE_NOTE =
+  "builder restart: stage was still running when the previous Builder process died; " +
+  "closed on boot with the paused iteration";
+const STALE_STAGE_NOTE =
+  "builder recovery: stale running stage closed on boot because its iteration was no longer running";
+
 /**
  * Phase (e): pause iterations stranded in `running` by the dead process
- * (spec §7 — boot reconciles to paused; resume stays explicit). The
- * restart note is appended to any stage error already recorded so the
- * operator sees both why it stopped and that boot paused it. Returns
- * the paused iteration ids.
+ * (spec §7 — boot reconciles to paused; resume stays explicit), closing
+ * every still-running child stage with a terminal status + finished_at +
+ * recovery note. A second pass closes legacy open stages left on already
+ * non-running iterations (e.g. rows paused by an earlier boot before stage
+ * cleanup existed). Dry-run reports the same ids without mutating rows.
  */
-function pauseStrandedIterations(dryRun: boolean): number[] {
+function reconcileStrandedIterations(dryRun: boolean): {
+  iterationsPaused: number[];
+  stagesClosed: number[];
+} {
   const db = getDb();
   const rows = db
     .prepare("SELECT id, error FROM customization_iterations WHERE status = 'running' ORDER BY id")
     .all() as { id: number; error: string | null }[];
   const paused: number[] = [];
-  const note =
-    "builder restart: iteration was running when the previous Builder process died; " +
-    "paused on boot — resume explicitly";
+  const stagesClosed: number[] = [];
   for (const row of rows) {
     paused.push(row.id);
+    stagesClosed.push(...closeOpenStages(row.id, STRANDED_STAGE_NOTE, { dryRun }));
     if (dryRun) continue;
-    const combined = row.error ? `${row.error}; ${note}` : note;
+    const combined = row.error ? `${row.error}; ${STRANDED_ITERATION_NOTE}` : STRANDED_ITERATION_NOTE;
     transitionIteration(row.id, "paused", { error: combined.slice(0, 4000) });
   }
-  return paused;
+  const staleIterations = db
+    .prepare(
+      `SELECT DISTINCT s.iteration_id AS id
+         FROM iteration_stages s
+         JOIN customization_iterations i ON i.id = s.iteration_id
+        WHERE s.status = 'running' AND i.status != 'running'
+        ORDER BY s.iteration_id`
+    )
+    .all() as { id: number }[];
+  for (const row of staleIterations) {
+    stagesClosed.push(...closeOpenStages(row.id, STALE_STAGE_NOTE, { dryRun }));
+  }
+  return { iterationsPaused: paused, stagesClosed };
 }
 
 /** Phase (c): break a stale mirror fetch lock. Returns the lock dir when broken. */
@@ -356,10 +387,18 @@ export async function reconcileOnStartup(opts: RecoveryOptions = {}): Promise<Re
   const lockDir = opts.fetchLockDir ?? join(dataDir(), "mirror.fetch.lock");
   const isAlive = opts.isAlive ?? defaultIsAlive;
   const jobsMarked = reapStaleJobs(now, staleJobMs, dryRun);
-  const iterationsPaused = pauseStrandedIterations(dryRun);
+  const { iterationsPaused, stagesClosed } = reconcileStrandedIterations(dryRun);
   const staleLocks = breakStaleFetchLock(lockDir, now, dryRun);
   const partialDirs = sweepPartialReleases(releasesRoot, dryRun);
   const orphanedPreviews = await findOrphanedPreviews(isAlive);
   const interrupted = findInterruptedPublishes(releasesRoot);
-  return { jobsMarked, staleLocks, partialDirs, orphanedPreviews, interrupted, iterationsPaused };
+  return {
+    jobsMarked,
+    staleLocks,
+    partialDirs,
+    orphanedPreviews,
+    interrupted,
+    iterationsPaused,
+    stagesClosed,
+  };
 }

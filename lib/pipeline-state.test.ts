@@ -8,6 +8,7 @@ import {
   ITERATION_STATUSES,
   ITERATION_TRANSITIONS,
   canTransitionIteration,
+  closeOpenStages,
   failStage,
   passStage,
   resumePoint,
@@ -227,6 +228,80 @@ describe("stage persistence", () => {
   test("passStage/failStage reject unknown stage ids", () => {
     expect(() => passStage(999_999, {})).toThrow(/unknown iteration stage id/);
     expect(() => failStage(999_999, "x")).toThrow(/unknown iteration stage id/);
+  });
+});
+
+describe("stale stage cleanup", () => {
+  test("closeOpenStages closes running rows preserving artifact and appending to original error", () => {
+    const id = seedIteration("running");
+    const openWithError = startStage(id, 1, "implement");
+    getDb()
+      .prepare("UPDATE iteration_stages SET artifact_json = ?, error = ? WHERE id = ?")
+      .run(JSON.stringify({ commitSha: "abc" }), "agent timed out", openWithError);
+    const openNoError = startStage(id, 1, "gates");
+    const passed = startStage(id, 0, "plan");
+    passStage(passed, { objective: "ship" });
+    const terminalFailed = startStage(id, 0, "implement");
+    failStage(terminalFailed, "original failure");
+
+    const ids = closeOpenStages(id, "builder restart: closed on boot");
+
+    expect(ids).toEqual([openWithError, openNoError]);
+    const first = stageRow(openWithError);
+    expect(first.status).toBe("failed");
+    expect(first.finished_at).not.toBeNull();
+    expect(first.artifact_json).toBe(JSON.stringify({ commitSha: "abc" }));
+    expect(first.error).toBe("agent timed out; builder restart: closed on boot");
+    expect(stageRow(openNoError)).toMatchObject({
+      status: "failed",
+      error: "builder restart: closed on boot",
+    });
+    expect(stageRow(openNoError).finished_at).not.toBeNull();
+    // Already-terminal stages are untouched.
+    expect(stageRow(passed)).toMatchObject({ status: "passed", error: null });
+    expect(stageRow(terminalFailed)).toMatchObject({ status: "failed", error: "original failure" });
+
+    // Idempotent: no rows left to close and no duplicate note.
+    expect(closeOpenStages(id, "builder restart: closed on boot")).toEqual([]);
+    expect(stageRow(openWithError).error).toBe("agent timed out; builder restart: closed on boot");
+  });
+
+  test("closeOpenStages dry-run returns would-be ids without mutating rows", () => {
+    const id = seedIteration("running");
+    const stageId = startStage(id, 0, "implement");
+    const before = stageRow(stageId);
+
+    const ids = closeOpenStages(id, "dry run note", { dryRun: true });
+
+    expect(ids).toEqual([stageId]);
+    expect(stageRow(stageId)).toEqual(before);
+    expect(stageRow(stageId).status).toBe("running");
+    expect(stageRow(stageId).finished_at).toBeNull();
+  });
+
+  test("transitionIteration to paused/failed closes open stages for that iteration only", () => {
+    const pausedId = seedIteration("running");
+    const pausedStage = startStage(pausedId, 1, "implement");
+    getDb()
+      .prepare("UPDATE iteration_stages SET artifact_json = ? WHERE id = ?")
+      .run(JSON.stringify({ commitSha: "p1" }), pausedStage);
+    const otherId = seedIteration("running");
+    const otherStage = startStage(otherId, 0, "implement");
+
+    transitionIteration(pausedId, "paused", { error: "builder restart: paused on boot" });
+    const pausedRow = stageRow(pausedStage);
+    expect(pausedRow.status).toBe("failed");
+    expect(pausedRow.finished_at).not.toBeNull();
+    expect(pausedRow.artifact_json).toBe(JSON.stringify({ commitSha: "p1" }));
+    expect(pausedRow.error).toContain("iteration transitioned to paused: builder restart: paused on boot");
+    // Unrelated iteration remains open.
+    expect(stageRow(otherStage).status).toBe("running");
+
+    transitionIteration(otherId, "failed", { phase: "cancelled", error: "cancelled by operator" });
+    const cancelledRow = stageRow(otherStage);
+    expect(cancelledRow.status).toBe("failed");
+    expect(cancelledRow.finished_at).not.toBeNull();
+    expect(cancelledRow.error).toContain("cancelled by operator");
   });
 });
 

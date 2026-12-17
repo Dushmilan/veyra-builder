@@ -1,3 +1,4 @@
+import type Database from "better-sqlite3";
 import { getDb, runMigrations } from "./db";
 
 /**
@@ -144,11 +145,78 @@ function patchAssignments(patch: IterationPatch): [string, unknown][] {
   return out;
 }
 
+const NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
+
+/**
+ * Close every still-running `iteration_stages` row for one iteration with a
+ * terminal `failed` status, a `finished_at`, and a closure note appended to
+ * any original error. `artifact_json` and existing error text are preserved.
+ * Returns the affected (or, under dryRun, would-be-affected) stage ids.
+ * Idempotent: already-closed rows never match again.
+ */
+function closeOpenStageRows(
+  db: Database.Database,
+  iterationId: number,
+  note: string,
+  dryRun: boolean
+): number[] {
+  const rows = db
+    .prepare(
+      "SELECT id FROM iteration_stages WHERE iteration_id = ? AND status = 'running' ORDER BY id"
+    )
+    .all(iterationId) as { id: number }[];
+  const ids = rows.map((row) => row.id);
+  if (dryRun || ids.length === 0) return ids;
+  db.prepare(
+    `UPDATE iteration_stages
+        SET status = 'failed',
+            finished_at = ${NOW},
+            error = CASE
+              WHEN error IS NULL OR trim(error) = '' THEN ?
+              WHEN instr(error, ?) > 0 THEN error
+              ELSE error || '; ' || ?
+            END
+      WHERE iteration_id = ? AND status = 'running'`
+  ).run(note, note, note, iterationId);
+  return ids;
+}
+
+/**
+ * Public stale-stage cleanup seam used by boot recovery. Appends `note` to
+ * every open stage's existing error (preserving original details/artifacts),
+ * marks it failed, and stamps finished_at. `dryRun` only reports ids.
+ */
+export function closeOpenStages(
+  iterationId: number,
+  note: string,
+  opts: { dryRun?: boolean } = {}
+): number[] {
+  const trimmed = typeof note === "string" ? note.trim() : "";
+  if (!trimmed) throw new Error("closeOpenStages requires a non-empty note");
+  if (!getIterationRow(iterationId)) throw new Error(`unknown iteration id ${iterationId}`);
+  const db = getDb();
+  return db.transaction(() =>
+    closeOpenStageRows(db, iterationId, trimmed, opts.dryRun ?? false)
+  )();
+}
+
+function stageClosureNote(to: IterationStatus, patch: IterationPatch): string {
+  const reason =
+    typeof patch.error === "string" && patch.error.trim().length > 0
+      ? patch.error.trim()
+      : null;
+  return reason
+    ? `iteration transitioned to ${to}: ${reason}`
+    : `iteration transitioned to ${to} before the stage finished`;
+}
+
 /**
  * Move one iteration through the status machine, optionally patching
  * pipeline columns in the same UPDATE. Throws on an unknown id, an
  * unknown target status, an illegal transition, or an invalid patch —
- * in every failure case the row is left unchanged.
+ * in every failure case the row is left unchanged. Leaving `running`
+ * (pause/escalate/complete/cancel/fail outside a stage helper) also
+ * closes any still-running child stages for the iteration.
  */
 export function transitionIteration(id: number, to: IterationStatus, patch: IterationPatch = {}): void {
   if (!isIterationStatus(to)) {
@@ -165,9 +233,18 @@ export function transitionIteration(id: number, to: IterationStatus, patch: Iter
   const assignments = patchAssignments(patch);
   const sets = ["status = ?", ...assignments.map(([col]) => `${col} = ?`)];
   runMigrations();
-  getDb()
-    .prepare(`UPDATE customization_iterations SET ${sets.join(", ")} WHERE id = ?`)
-    .run(to, ...assignments.map(([, value]) => value), id);
+  const db = getDb();
+  const apply = db.transaction(() => {
+    db.prepare(`UPDATE customization_iterations SET ${sets.join(", ")} WHERE id = ?`).run(
+      to,
+      ...assignments.map(([, value]) => value),
+      id
+    );
+    if (to !== "running") {
+      closeOpenStageRows(db, id, stageClosureNote(to, patch), false);
+    }
+  });
+  apply();
 }
 
 /**
@@ -213,8 +290,6 @@ function getStageRow(stageId: number): StageRow {
   if (!row) throw new Error(`unknown iteration stage id ${stageId}`);
   return row;
 }
-
-const NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))";
 
 /** Mark a stage passed, storing its artifact (objects are JSON-encoded). */
 export function passStage(stageId: number, artifact?: unknown): void {

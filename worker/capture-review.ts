@@ -15,6 +15,7 @@ import { SEED_DEV_PASSWORD, SEED_USER_EMAIL } from "../lib/dev-seed-credential";
 import { getOrganization } from "../lib/orgs";
 import { buildSeedPlan, seedUuid } from "../lib/seed";
 import { previewHostFor } from "./validate";
+import { routeForRequest } from "./proxy";
 
 /**
  * Review capture worker (pipeline `capture` stage): screenshots the
@@ -35,6 +36,36 @@ export interface ReviewTarget {
   path: string;
 }
 
+export interface ReviewTargetRejection {
+  raw: string;
+  reason: string;
+}
+
+export interface ReviewTargetResolution {
+  targets: ReviewTarget[];
+  rejected: ReviewTargetRejection[];
+  normalized: { raw: string; keys: string[] }[];
+  source: "app-spec" | "contract" | "default";
+}
+
+export class ReviewTargetError extends Error {
+  readonly slug: string;
+  readonly rejected: ReviewTargetRejection[];
+
+  constructor(slug: string, rejected: ReviewTargetRejection[]) {
+    const details = rejected
+      .map((item) => `${JSON.stringify(item.raw)} (${item.reason})`)
+      .join("; ");
+    super(
+      `unsupported review target(s) for ${slug}: ${details}; ` +
+        `use canonical page keys (${DEFAULT_REVIEW_PAGE_KEYS.join(", ")}) or App Spec entity keys/routes`
+    );
+    this.name = "ReviewTargetError";
+    this.slug = slug;
+    this.rejected = rejected;
+  }
+}
+
 export const DEFAULT_VIEWPORTS: { width: number; height: number }[] = [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
@@ -43,37 +74,77 @@ export const DEFAULT_VIEWPORTS: { width: number; height: number }[] = [
 /** Canonical default page keys, in capture order. */
 export const DEFAULT_REVIEW_PAGE_KEYS = ["dashboard", "my-tasks", "reports", "first-list", "settings"] as const;
 
+type LegacyPageKey = (typeof DEFAULT_REVIEW_PAGE_KEYS)[number];
+
+/** Lowercase phrase normalizer for alias/prose matching (not for routes). */
+function normalizePhrase(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[`"'\u2018\u2019\u201c\u201d]/g, " ")
+    .replace(/\s*&\s*/g, " and ")
+    .replace(/[_/]+/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
- * Accepted `affectedPages` spellings → canonical page key. The planner
- * emits free-form page names, so common aliases map onto the seeded-id
- * derivation below; anything unmapped is skipped with a warning.
+ * Accepted legacy `affectedPages` spellings -> canonical page key.
+ * Common planner prose is stripped/normalized before matching so e.g.
+ * "My Tasks page", "my_tasks" and "dashboard dashboard" all resolve
+ * deterministically instead of being silently skipped.
  */
-const PAGE_KEY_ALIASES: Record<string, string> = {
-  dashboard: "dashboard",
-  "my-tasks": "my-tasks",
-  my_tasks: "my-tasks",
-  mytasks: "my-tasks",
-  "my tasks": "my-tasks",
-  reports: "reports",
-  report: "reports",
-  "first-list": "first-list",
-  first_list: "first-list",
-  "first list": "first-list",
-  "first seeded list": "first-list",
-  "seeded list": "first-list",
-  list: "first-list",
-  lists: "first-list",
-  settings: "settings",
-  setting: "settings",
-};
+const PAGE_KEY_ALIASES: Record<string, LegacyPageKey> = {};
+function addPageAlias(alias: string, key: LegacyPageKey): void {
+  const norm = normalizePhrase(alias);
+  if (norm.length > 0) PAGE_KEY_ALIASES[norm] = key;
+}
+for (const alias of [
+  "dashboard",
+  "dashboards",
+  "dashboard page",
+  "dashboard route",
+  "dashboard view",
+  "home",
+  "home page",
+  "homepage",
+  "overview",
+  "app dashboard",
+  "main dashboard",
+]) addPageAlias(alias, "dashboard");
+for (const alias of ["my-tasks", "my_tasks", "mytasks", "my tasks", "my task", "my tasks page", "tasks page"]) {
+  addPageAlias(alias, "my-tasks");
+}
+for (const alias of ["reports", "report", "reports page", "report page", "reporting", "analytics", "reports and analytics"]) {
+  addPageAlias(alias, "reports");
+}
+for (const alias of [
+  "first-list",
+  "first_list",
+  "first list",
+  "first seeded list",
+  "seeded list",
+  "first client list",
+  "default list",
+  "list",
+  "lists",
+  "list page",
+]) addPageAlias(alias, "first-list");
+for (const alias of ["settings", "setting", "settings page", "preferences", "org settings", "organization settings", "workspace settings"]) {
+  addPageAlias(alias, "settings");
+}
 
 /** Seeded preview org id (same derivation as lib/seed.ts `seedUuid(slug, "org")`). */
 function seededOrgId(slug: string): string {
   return seedUuid(slug, "org");
 }
 
-/** Path for one canonical page key, built from the seeded ids for `slug`. */
-function targetForKey(slug: string, key: string): ReviewTarget {
+function safeEntityKey(entityKey: string): string {
+  return entityKey.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "entity";
+}
+
+/** Path for one legacy canonical page key, built from the seeded ids for `slug`. */
+function legacyTargetForKey(slug: string, key: LegacyPageKey): ReviewTarget {
   const orgId = seededOrgId(slug);
   switch (key) {
     case "dashboard":
@@ -87,28 +158,452 @@ function targetForKey(slug: string, key: string): ReviewTarget {
       return { key, path: `/orgs/${orgId}/lists/${seedUuid(slug, "list", "client", "0")}` };
     case "settings":
       return { key, path: `/orgs/${orgId}/settings` };
-    default:
-      throw new Error(`unknown review page key ${JSON.stringify(key)}`);
   }
 }
 
-function targetsForKeys(slug: string, keys: string[]): ReviewTarget[] {
+function legacyDashboardTargetForRoute(slug: string, explicitLegacyRoute: boolean): ReviewTarget {
+  const orgId = seededOrgId(slug);
+  // Explicit `/orgs/<orgId>/dashboard` requests stay on the legacy route;
+  // prose "dashboard"/app-context requests use the App Spec landing route.
+  return explicitLegacyRoute
+    ? { key: "dashboard", path: `/orgs/${orgId}/dashboard` }
+    : { key: "dashboard", path: `/orgs/${orgId}/app` };
+}
+
+function appSpecEntityTarget(slug: string, entityKey: string): ReviewTarget {
+  const orgId = seededOrgId(slug);
+  return {
+    key: `entity-${safeEntityKey(entityKey)}`,
+    path: `/orgs/${orgId}/app/${encodeURIComponent(entityKey)}`,
+  };
+}
+
+interface SpecEntityInfo {
+  key: string;
+  aliases: string[];
+}
+
+interface ReviewTargetContext {
+  slug: string;
+  spec: unknown | null;
+  hasSpec: boolean;
+  entities: SpecEntityInfo[];
+}
+
+function stripParentheticals(value: string): string {
+  let out = value.trim();
+  // Strip markdown wrappers and repeated parenthetical prose descriptions.
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(/\s*\([^()]*\)/g, " ");
+    if (next === out) break;
+    out = next;
+  }
+  return out
+    .replace(/^[`"']+|[`"']+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function asEntityKey(value: unknown): string | null {
+  const raw = asString(value);
+  return raw;
+}
+
+function specEntityAliases(
+  key: string,
+  spec: unknown
+): string[] {
+  const aliases = new Set<string>();
+  const add = (value: unknown): void => {
+    const str = asString(value);
+    if (!str) return;
+    aliases.add(str);
+    const normalized = normalizePhrase(str);
+    if (normalized) aliases.add(normalized);
+  };
+  add(key);
+  add(key.replace(/_/g, " "));
+  add(key.replace(/_/g, "-"));
+  add(`entity-${safeEntityKey(key)}`);
+  add(`entity ${key.replace(/_/g, " ")}`);
+  add(`entity key ${key.replace(/_/g, " ")}`);
+  if (key.length > 2 && key.toLowerCase().endsWith("s")) add(key.slice(0, -1));
+  else add(`${key}s`);
+  if (isRecord(spec)) {
+    const entityContainers = [spec.entities, isRecord(spec.dataModel) ? spec.dataModel.entities : undefined];
+    const app = isRecord(spec.app) ? spec.app : null;
+    if (app) entityContainers.push(isRecord(app.dataModel) ? app.dataModel.entities : undefined);
+    for (const container of entityContainers) {
+      if (Array.isArray(container)) {
+        for (const item of container) {
+          if (!isRecord(item)) continue;
+          const itemKey = asEntityKey(item.key ?? item.entityKey ?? item.entity_key ?? item.slug ?? item.id);
+          if (itemKey !== key) continue;
+          add(item.name);
+          add(item.pluralName);
+          add(item.plural_name);
+          add(item.label);
+        }
+      } else if (isRecord(container)) {
+        const item = container[key];
+        if (isRecord(item)) {
+          add(item.name);
+          add(item.pluralName);
+          add(item.plural_name);
+          add(item.label);
+        }
+      }
+    }
+    const navigation = spec.navigation ?? spec.nav ?? app?.navigation ?? app?.nav;
+    const navItems = isRecord(navigation)
+      ? Array.isArray(navigation.items)
+        ? navigation.items
+        : Array.isArray(navigation.entries)
+          ? navigation.entries
+          : []
+      : Array.isArray(navigation)
+        ? navigation
+        : [];
+    for (const item of navItems) {
+      if (!isRecord(item)) continue;
+      const itemEntity = asEntityKey(item.entity ?? item.entityKey ?? item.entity_key ?? item.key ?? item.slug);
+      if (itemEntity === key) add(item.label ?? item.name);
+    }
+  }
+  return [...aliases];
+}
+
+function specEntityInfos(spec: unknown): SpecEntityInfo[] {
+  if (!isRecord(spec)) return [];
+  const keys = entityKeysFromSpec(spec);
+  return keys.map((key) => ({ key, aliases: specEntityAliases(key, spec) }));
+}
+
+function buildTargetContext(slug: string, spec: unknown): ReviewTargetContext {
+  const hasSpec = isRecord(spec);
+  return {
+    slug,
+    spec: hasSpec ? spec : null,
+    hasSpec,
+    entities: hasSpec ? specEntityInfos(spec) : [],
+  };
+}
+
+function entityTargetsForContext(ctx: ReviewTargetContext): ReviewTarget[] {
+  return ctx.entities.map((entity) => appSpecEntityTarget(ctx.slug, entity.key));
+}
+
+function matchEntityKeysFromPhrase(phrase: string, ctx: ReviewTargetContext): string[] {
+  if (ctx.entities.length === 0) return [];
+  const padded = ` ${phrase} `;
+  const matched: string[] = [];
+  for (const entity of ctx.entities) {
+    for (const alias of entity.aliases) {
+      const norm = normalizePhrase(alias);
+      if (norm.length < 2) continue;
+      if (padded.includes(` ${norm} `)) {
+        matched.push(entity.key);
+        break;
+      }
+    }
+  }
+  return matched;
+}
+
+function entityTargetsForKeys(ctx: ReviewTargetContext, keys: string[]): ReviewTarget[] {
   const out: ReviewTarget[] = [];
   const seen = new Set<string>();
-  for (const raw of keys) {
-    const canonical = PAGE_KEY_ALIASES[raw.trim().toLowerCase()];
-    if (!canonical) {
-      console.warn(`[capture-review] unknown review page key ${JSON.stringify(raw)} for ${slug}; skipped`);
-      continue;
-    }
-    if (seen.has(canonical)) continue;
-    seen.add(canonical);
-    out.push(targetForKey(slug, canonical));
+  for (const key of keys) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(appSpecEntityTarget(ctx.slug, key));
   }
   return out;
 }
 
-/** True when the org's preview data environment is marked seeded in the Builder DB. */
+const ROUTE_PLACEHOLDERS = new Set([
+  "orgid",
+  "organizationid",
+  "organisationid",
+  "slug",
+  "entitykey",
+  "entity",
+  "entityid",
+  "recordid",
+  "record",
+  "id",
+  "listid",
+]);
+
+function isPlaceholderSegment(segment: string): boolean {
+  const lower = segment.trim().toLowerCase();
+  if (!lower) return true;
+  if (lower === "*" || lower.startsWith("$") || lower.startsWith(":")) return true;
+  if (/^\[.*\]$/.test(lower) || /^<.*>$/.test(lower) || /^\{.*\}$/.test(lower)) return true;
+  const bare = lower.replace(/^\[|\]$/g, "");
+  return ROUTE_PLACEHOLDERS.has(bare);
+}
+
+function extractRoutePath(raw: string): string | null {
+  const stripped = stripParentheticals(raw);
+  const orgRoute = stripped.match(/(?:^|[\s`'"()\[/])(\/?orgs\/[A-Za-z0-9_\-\[\]<>:{}.$\/]+)/i);
+  if (orgRoute?.[1]) return orgRoute[1];
+  const leadingRoute = stripped.match(/^(\/[A-Za-z0-9_\-\[\]<>:{}.$\/]+)/);
+  if (leadingRoute?.[1]) return leadingRoute[1];
+  return null;
+}
+
+type RawPageResolution =
+  | { ok: true; targets: ReviewTarget[]; via: string }
+  | { ok: false; reason: string }
+  | null;
+
+function resolveRoutePage(raw: string, ctx: ReviewTargetContext): RawPageResolution {
+  const route = extractRoutePath(raw);
+  if (!route) return null;
+  let path = route.trim().split(/[?#]/, 1)[0] ?? route.trim();
+  if (!path.startsWith("/")) path = `/${path}`;
+  let segments = path.split("/").filter((segment) => segment.length > 0);
+  const orgsIndex = segments.findIndex((segment) => segment.toLowerCase() === "orgs");
+  if (orgsIndex >= 0) {
+    segments = segments.slice(orgsIndex);
+    if (segments.length < 3) {
+      return { ok: false, reason: `route ${JSON.stringify(route)} is not a canonical review route` };
+    }
+    // `/orgs/<orgId>/...` — the second segment is the org id/placeholder.
+    const rest = segments.slice(2);
+    const first = rest[0]!.toLowerCase();
+    const explicitRoute = true;
+    if (first === "dashboard") return { ok: true, targets: [legacyTargetForKey(ctx.slug, "dashboard")], via: "route:dashboard" };
+    if (first === "my-tasks" || first === "my_tasks" || first === "mytasks") {
+      return { ok: true, targets: [legacyTargetForKey(ctx.slug, "my-tasks")], via: "route:my-tasks" };
+    }
+    if (first === "reports" || first === "report") {
+      return { ok: true, targets: [legacyTargetForKey(ctx.slug, "reports")], via: "route:reports" };
+    }
+    if (first === "settings") return { ok: true, targets: [legacyTargetForKey(ctx.slug, "settings")], via: "route:settings" };
+    if (first === "lists") return { ok: true, targets: [legacyTargetForKey(ctx.slug, "first-list")], via: "route:first-list" };
+    if (first === "app") {
+      if (rest.length === 1 || (rest.length === 2 && rest[1]!.toLowerCase() === "dashboard")) {
+        // App Spec landing/dashboard route.
+        const target = ctx.hasSpec
+          ? { key: "dashboard", path: `/orgs/${seededOrgId(ctx.slug)}/app` }
+          : explicitRoute
+            ? legacyDashboardTargetForRoute(ctx.slug, false)
+            : legacyDashboardTargetForRoute(ctx.slug, true);
+        return { ok: true, targets: [target], via: "route:app" };
+      }
+      const entitySegment = rest[1]!;
+      const hasRecordSegment = rest.length >= 3;
+      if (isPlaceholderSegment(entitySegment)) {
+        if (!ctx.hasSpec || ctx.entities.length === 0) {
+          return {
+            ok: false,
+            reason: `route ${JSON.stringify(route)} targets a generic entity route but no App Spec entities are available`,
+          };
+        }
+        // Generic list/detail route templates cover every App Spec entity list.
+        return { ok: true, targets: entityTargetsForContext(ctx), via: hasRecordSegment ? "route:entity-detail" : "route:entity-list" };
+      }
+      const literal = entitySegment;
+      const literalPhrase = normalizePhrase(literal);
+      const exactEntityKeys = ctx.entities
+        .filter((entity) =>
+          entity.aliases.some((alias) => {
+            const norm = normalizePhrase(alias);
+            return norm === literalPhrase || alias.toLowerCase() === literal.toLowerCase();
+          })
+        )
+        .map((entity) => entity.key);
+      if (exactEntityKeys.length > 0) {
+        return { ok: true, targets: entityTargetsForKeys(ctx, exactEntityKeys), via: "route:entity" };
+      }
+      if (ctx.hasSpec) {
+        return {
+          ok: false,
+          reason: `route ${JSON.stringify(route)} names entity ${JSON.stringify(literal)} which is not declared in the App Spec`,
+        };
+      }
+      if (/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(literal)) {
+        return { ok: true, targets: [appSpecEntityTarget(ctx.slug, literal)], via: "route:entity" };
+      }
+      return { ok: false, reason: `route ${JSON.stringify(route)} is not a canonical review route` };
+    }
+    return { ok: false, reason: `route ${JSON.stringify(route)} is not a canonical review route` };
+  }
+
+  // Non-org route (`/dashboard`, `/my-tasks`, ...): only explicit legacy routes.
+  const segs = segments.map((segment) => segment.toLowerCase());
+  if (segs.length === 1) {
+    const key = PAGE_KEY_ALIASES[normalizePhrase(segs[0]!)];
+    if (key) return { ok: true, targets: [legacyTargetForKey(ctx.slug, key)], via: `route:${key}` };
+  }
+  return null;
+}
+
+function resolveRawPage(raw: string, ctx: ReviewTargetContext): RawPageResolution {
+  const routeResult = resolveRoutePage(raw, ctx);
+  if (routeResult) return routeResult;
+
+  const stripped = stripParentheticals(raw);
+  const phrase = normalizePhrase(stripped);
+  if (!phrase) return null;
+
+  // Exact legacy key/alias match.
+  const legacy = PAGE_KEY_ALIASES[phrase];
+  if (legacy) {
+    if (legacy === "dashboard") {
+      const target = ctx.hasSpec
+        ? { key: "dashboard", path: `/orgs/${seededOrgId(ctx.slug)}/app` }
+        : legacyTargetForKey(ctx.slug, legacy);
+      return { ok: true, targets: [target], via: `alias:${legacy}` };
+    }
+    return { ok: true, targets: [legacyTargetForKey(ctx.slug, legacy)], via: `alias:${legacy}` };
+  }
+
+  // Exact App Spec entity alias match (key, name, pluralName, nav label, entity-*).
+  if (ctx.entities.length > 0) {
+    const exactEntityKeys = ctx.entities
+      .filter((entity) => entity.aliases.some((alias) => normalizePhrase(alias) === phrase))
+      .map((entity) => entity.key);
+    if (exactEntityKeys.length > 0) {
+      return { ok: true, targets: entityTargetsForKeys(ctx, exactEntityKeys), via: "entity-alias" };
+    }
+  }
+
+  // Explicit `entity-<key>` / `entity: <key>` keys are deterministic even
+  // without an App Spec (e.g. re-requesting an earlier canonical capture key).
+  const explicitEntity = /^entity(?:\s+key)?[\s:_-]+(.+)$/i.exec(stripped.trim());
+  if (explicitEntity?.[1]) {
+    const entityKey = explicitEntity[1].trim().replace(/\s+/g, "_");
+    if (/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(entityKey)) {
+      return { ok: true, targets: [appSpecEntityTarget(ctx.slug, entityKey)], via: "entity-key" };
+    }
+  }
+
+  // Legacy page prose (e.g. "Dashboard page showing metric counts").
+  const legacyProse: [RegExp, LegacyPageKey][] = [
+    [/\bmy[ -]?tasks?\b/, "my-tasks"],
+    [/\breports?\b|\banalytics\b/, "reports"],
+    [/\bsettings?\b|\bpreferences\b/, "settings"],
+    [/\bfirst (?:seeded )?(?:client )?list\b|\bseeded list\b/, "first-list"],
+    [/\bdashboard\b|\boverview\b|\bhome ?page\b/, "dashboard"],
+  ];
+  for (const [pattern, key] of legacyProse) {
+    if (!pattern.test(phrase)) continue;
+    if (key === "dashboard" && ctx.hasSpec) {
+      return {
+        ok: true,
+        targets: [{ key: "dashboard", path: `/orgs/${seededOrgId(ctx.slug)}/app` }],
+        via: "prose:dashboard",
+      };
+    }
+    return { ok: true, targets: [legacyTargetForKey(ctx.slug, key)], via: `prose:${key}` };
+  }
+
+  // Entity prose (e.g. "Clients entity table/list/board/calendar views").
+  const matchedEntityKeys = matchEntityKeysFromPhrase(phrase, ctx);
+  if (matchedEntityKeys.length > 0) {
+    return { ok: true, targets: entityTargetsForKeys(ctx, matchedEntityKeys), via: "prose:entity" };
+  }
+
+  return null;
+}
+
+function addTargetUnique(
+  targets: ReviewTarget[],
+  seenKeys: Map<string, string>,
+  seenPaths: Set<string>,
+  target: ReviewTarget
+): ReviewTarget | null {
+  const existingPath = seenKeys.get(target.key);
+  if (existingPath !== undefined && existingPath === target.path) return null;
+  if (seenPaths.has(target.path)) return null;
+  let key = target.key;
+  if (seenKeys.has(key)) {
+    let suffix = 2;
+    while (seenKeys.has(`${target.key}-${suffix}`)) suffix += 1;
+    key = `${target.key}-${suffix}`;
+  }
+  const unique: ReviewTarget = { key, path: target.path };
+  seenKeys.set(key, target.path);
+  seenPaths.add(target.path);
+  targets.push(unique);
+  return unique;
+}
+
+/**
+ * Resolve review targets with diagnostics instead of silently skipping
+ * unsupported planner prose. App Spec targets (dashboard + entity list
+ * pages) are always included when a spec is available, then requested
+ * contract pages are canonically merged so required coverage cannot
+ * disappear because of key spelling.
+ */
+export function resolveReviewTargetsDetailed(
+  contract: TaskContract | null,
+  slug: string,
+  options: { spec?: unknown | null } = {}
+): ReviewTargetResolution {
+  const rawSpec = options.spec !== undefined ? options.spec : contract?.appSpec;
+  const spec = isRecord(rawSpec) ? rawSpec : null;
+  const ctx = buildTargetContext(slug, spec);
+  const targets: ReviewTarget[] = [];
+  const seenKeys = new Map<string, string>();
+  const seenPaths = new Set<string>();
+  const add = (target: ReviewTarget): ReviewTarget | null =>
+    addTargetUnique(targets, seenKeys, seenPaths, target);
+
+  if (ctx.hasSpec) {
+    for (const target of resolveAppSpecReviewTargets(null, slug, spec)) add(target);
+  }
+
+  const pages = (contract?.affectedPages ?? []).filter((p) => typeof p === "string" && p.trim().length > 0);
+  const rejected: ReviewTargetRejection[] = [];
+  const normalized: { raw: string; keys: string[] }[] = [];
+
+  if (pages.length === 0) {
+    if (!ctx.hasSpec) {
+      for (const target of defaultReviewTargets(slug)) add(target);
+    }
+  } else {
+    for (const raw of pages) {
+      const trimmed = raw.trim();
+      const resolved = resolveRawPage(trimmed, ctx);
+      if (!resolved) {
+        rejected.push({
+          raw: trimmed,
+          reason: "no canonical page key, App Spec entity, or route matches",
+        });
+        continue;
+      }
+      if (!resolved.ok) {
+        rejected.push({ raw: trimmed, reason: resolved.reason });
+        continue;
+      }
+      if (resolved.targets.length === 0) {
+        rejected.push({ raw: trimmed, reason: "resolved to no review targets" });
+        continue;
+      }
+      const addedKeys: string[] = [];
+      for (const target of resolved.targets) {
+        const added = add(target);
+        if (added) addedKeys.push(added.key);
+      }
+      normalized.push({ raw: trimmed, keys: [...new Set(addedKeys)] });
+    }
+  }
+
+  return {
+    targets,
+    rejected,
+    normalized,
+    source: ctx.hasSpec ? "app-spec" : pages.length > 0 ? "contract" : "default",
+  };
+}
+
+/**
+ * True when the org's preview data environment is marked seeded in the Builder DB.
+ */
 function isSeeded(slug: string): boolean {
   runMigrations();
   const org = getDb().prepare("SELECT id FROM organizations WHERE slug = ?").get(slug) as { id: number } | undefined;
@@ -130,20 +625,34 @@ export function defaultReviewTargets(slug: string): ReviewTarget[] {
     console.warn(`[capture-review] no seeded preview data for ${slug}; default review targets unavailable`);
     return [];
   }
-  return targetsForKeys(slug, [...DEFAULT_REVIEW_PAGE_KEYS]);
+  const out: ReviewTarget[] = [];
+  const seen = new Set<string>();
+  for (const key of DEFAULT_REVIEW_PAGE_KEYS) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(legacyTargetForKey(slug, key));
+  }
+  return out;
 }
 
 /**
- * Resolve the capture set for one iteration: a non-empty contract
- * `affectedPages` REPLACES the defaults (unknown keys skipped with a
- * warning — the warning is logged here; the pipeline stage artifact
- * records the resolution outcome in Task 10). Null/empty falls back
- * to {@link defaultReviewTargets}.
+ * Resolve the capture set for one iteration. With an App Spec, canonical
+ * spec targets are the base and requested contract pages are merged on
+ * top. Without a spec, a non-empty contract `affectedPages` replaces the
+ * defaults. Common planner prose/aliases/entity keys/routes map
+ * deterministically; anything unresolved throws a `ReviewTargetError`
+ * naming the offending key (never silently skipped).
  */
-export function resolveReviewTargets(contract: TaskContract | null, slug: string): ReviewTarget[] {
-  const pages = (contract?.affectedPages ?? []).filter((p) => typeof p === "string" && p.trim().length > 0);
-  if (pages.length === 0) return defaultReviewTargets(slug);
-  return targetsForKeys(slug, pages);
+export function resolveReviewTargets(
+  contract: TaskContract | null,
+  slug: string,
+  options: { spec?: unknown | null } = {}
+): ReviewTarget[] {
+  const resolution = resolveReviewTargetsDetailed(contract, slug, options);
+  if (resolution.rejected.length > 0) {
+    throw new ReviewTargetError(slug, resolution.rejected);
+  }
+  return resolution.targets;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -339,6 +848,8 @@ export interface ReviewPage {
 export interface ReviewContext {
   newPage(): Promise<ReviewPage>;
   close(): Promise<unknown>;
+  /** Optional Playwright context hook used by authenticated preflight. */
+  cookies?(): Promise<{ name: string; value: string }[]>;
 }
 
 export interface ReviewBrowser {
@@ -358,6 +869,7 @@ export interface CaptureTuning {
   gotoTimeoutMs: number;
   readinessTimeoutMs: number;
   loginTimeoutMs: number;
+  preflightTimeoutMs: number;
   settleMs: number;
   retries: number;
   retryBackoffMs: number;
@@ -378,6 +890,7 @@ export function captureTuning(): CaptureTuning {
     gotoTimeoutMs: envInt("REVIEW_CAPTURE_GOTO_TIMEOUT_MS", 45_000, 1),
     readinessTimeoutMs: envInt("REVIEW_CAPTURE_READINESS_TIMEOUT_MS", 20_000, 1),
     loginTimeoutMs: envInt("REVIEW_CAPTURE_LOGIN_TIMEOUT_MS", 20_000, 1),
+    preflightTimeoutMs: envInt("REVIEW_CAPTURE_PREFLIGHT_TIMEOUT_MS", 8_000, 1),
     settleMs: envInt("REVIEW_CAPTURE_SETTLE_MS", 300),
     retries: envInt("REVIEW_CAPTURE_RETRIES", 2),
     retryBackoffMs: envInt("REVIEW_CAPTURE_RETRY_BACKOFF_MS", 500),
@@ -719,7 +1232,7 @@ async function seededLogin(page: ReviewPage, slug: string, tuning: CaptureTuning
   try {
     await page.goto(`${reviewPreviewBaseUrl(slug)}/login`, {
       waitUntil: "domcontentloaded",
-      timeout: tuning.gotoTimeoutMs,
+      timeout: Math.min(tuning.gotoTimeoutMs, tuning.preflightTimeoutMs),
     });
     await page.fill('input[type="email"]', seededLoginEmail(slug));
     await page.fill('input[type="password"]', SEED_DEV_PASSWORD);
@@ -728,6 +1241,333 @@ async function seededLogin(page: ReviewPage, slug: string, tuning: CaptureTuning
   } catch (err) {
     throw new Error(`capture login failed for ${slug}: ${(err as Error).message ?? String(err)}`);
   }
+}
+
+export type CapturePreflightCheckName =
+  | "candidate-route"
+  | "candidate-api-readyz"
+  | "target-reachability"
+  | "authenticated-target-reachability";
+
+export interface CapturePreflightCheck {
+  check: CapturePreflightCheckName;
+  ok: true;
+  url?: string;
+  target?: string;
+  status?: number;
+}
+
+export interface CapturePreflightResult {
+  baseUrl: string;
+  checks: CapturePreflightCheck[];
+  durationMs: number;
+}
+
+export class CapturePreflightError extends Error {
+  readonly check: string;
+  readonly url?: string;
+  readonly target?: string;
+  readonly status?: number;
+
+  constructor(
+    message: string,
+    info: { check: string; url?: string; target?: string; status?: number } = { check: "preflight" }
+  ) {
+    super(message);
+    this.name = "CapturePreflightError";
+    this.check = info.check;
+    this.url = info.url;
+    this.target = info.target;
+    this.status = info.status;
+  }
+}
+
+export interface CapturePreflightOptions {
+  slug: string;
+  versionId: number;
+  attempt: number;
+  targets: ReviewTarget[];
+  token: string;
+  baseUrl?: string;
+  tuning?: CaptureTuning;
+  /** Injectable fetch for deterministic tests. */
+  fetchFn?: typeof fetch;
+  /** Optional session cookie header for authenticated target probes. */
+  cookieHeader?: string;
+  /** Reject redirects to /login and auth failures (post-login checks). */
+  authenticated?: boolean;
+  checks?: { route?: boolean; readyz?: boolean; targets?: boolean };
+}
+
+function targetUrlFor(baseUrl: string, target: ReviewTarget): string {
+  const path = target.path.startsWith("/") ? target.path : `/${target.path}`;
+  return `${baseUrl.replace(/\/+$/, "")}${path}`;
+}
+
+function responseHeader(response: unknown, name: string): string | null {
+  const headers = (response as { headers?: unknown } | null)?.headers;
+  if (!headers) return null;
+  if (typeof (headers as { get?: unknown }).get === "function") {
+    try {
+      return (headers as { get: (key: string) => string | null }).get(name);
+    } catch {
+      return null;
+    }
+  }
+  if (isRecord(headers)) {
+    const value = headers[name] ?? headers[name.toLowerCase()];
+    return typeof value === "string" ? value : null;
+  }
+  return null;
+}
+
+function redirectLocationPath(location: string | null, baseUrl: string): string | null {
+  if (!location) return null;
+  try {
+    return new URL(location, baseUrl).pathname.replace(/\/+$/, "") || "/";
+  } catch {
+    return location.split("?")[0] || location;
+  }
+}
+
+interface BoundedProbeResponse {
+  status: number;
+  ok: boolean;
+  location: string | null;
+}
+
+async function boundedPreflightFetch(
+  fetchFn: typeof fetch,
+  url: string,
+  init: { headers: Record<string, string>; redirect: "manual" },
+  timeoutMs: number,
+  info: { checkName: CapturePreflightCheckName; target?: string; description: string; slug: string; versionId: number; attempt: number }
+): Promise<BoundedProbeResponse> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error(`timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    });
+    const response = (await Promise.race([
+      fetchFn(url, {
+        method: "GET",
+        headers: init.headers,
+        redirect: init.redirect,
+        signal: controller.signal,
+      } as RequestInit),
+      timeout,
+    ])) as unknown as { status?: number; ok?: boolean; headers?: unknown };
+    const status = typeof response?.status === "number" ? response.status : response?.ok ? 200 : 0;
+    const ok =
+      typeof response?.ok === "boolean" ? response.ok : status >= 200 && status < 300;
+    return { status, ok, location: responseHeader(response, "location") };
+  } catch (err) {
+    throw new CapturePreflightError(
+      `capture preflight failed for ${info.slug} (version ${info.versionId} attempt ${info.attempt}): ` +
+        `${info.description} ${url} failed: ${(err as Error).message ?? String(err)}`,
+      { check: info.checkName, url, target: info.target }
+    );
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function assertProbeReachable(
+  probe: BoundedProbeResponse,
+  opts: {
+    url: string;
+    target?: string;
+    authenticated: boolean;
+    slug: string;
+    versionId: number;
+    attempt: number;
+  }
+): void {
+  const locationPath = redirectLocationPath(probe.location, opts.url);
+  const targetLabel = opts.target ? `target ${opts.target} ` : "";
+  if (opts.authenticated && locationPath === "/login") {
+    throw new CapturePreflightError(
+      `capture preflight failed for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}): ` +
+        `${targetLabel}${opts.url} redirected to /login after seeded login (unauthenticated candidate)`,
+      { check: "authenticated-target-reachability", url: opts.url, target: opts.target, status: probe.status }
+    );
+  }
+  if (probe.status >= 400) {
+    if (!opts.authenticated && (probe.status === 401 || probe.status === 403)) {
+      // Authenticated reachability is checked after seeded login.
+      return;
+    }
+    throw new CapturePreflightError(
+      `capture preflight failed for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}): ` +
+        `${targetLabel}${opts.url} returned HTTP ${probe.status}`,
+      {
+        check: opts.authenticated ? "authenticated-target-reachability" : "target-reachability",
+        url: opts.url,
+        target: opts.target,
+        status: probe.status,
+      }
+    );
+  }
+  if (!probe.ok && !(probe.status >= 200 && probe.status < 400)) {
+    throw new CapturePreflightError(
+      `capture preflight failed for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}): ` +
+        `${targetLabel}${opts.url} returned HTTP ${probe.status}`,
+      {
+        check: opts.authenticated ? "authenticated-target-reachability" : "target-reachability",
+        url: opts.url,
+        target: opts.target,
+        status: probe.status,
+      }
+    );
+  }
+}
+
+/**
+ * Bounded capture preflight: verify the candidate token route, candidate
+ * API readyz through the preview proxy, and target reachability before a
+ * full multi-page/viewport capture. Every failure names the check, failing
+ * target/URL (and HTTP status where available) so dead or unauthenticated
+ * candidates fail fast instead of burning the full capture budget.
+ */
+export async function capturePreflight(opts: CapturePreflightOptions): Promise<CapturePreflightResult> {
+  const started = Date.now();
+  const tuning = opts.tuning ?? captureTuning();
+  const baseUrl = (opts.baseUrl ?? reviewPreviewBaseUrl(opts.slug)).replace(/\/+$/, "");
+  const fetchFn = opts.fetchFn ?? fetch;
+  const checks = opts.checks ?? {};
+  const doRoute = checks.route !== false;
+  const doReadyz = checks.readyz !== false;
+  const doTargets = checks.targets !== false;
+  const authenticated = opts.authenticated === true;
+  const completed: CapturePreflightCheck[] = [];
+
+  if (!opts.slug || opts.slug.trim().length === 0) {
+    throw new CapturePreflightError("capture preflight failed: slug must not be empty", { check: "preflight" });
+  }
+  if (!opts.token || opts.token.trim().length === 0) {
+    throw new CapturePreflightError(
+      `capture preflight failed for ${opts.slug}: missing candidate token`,
+      { check: "candidate-route" }
+    );
+  }
+  if (!opts.targets || opts.targets.length === 0) {
+    throw new CapturePreflightError(
+      `capture preflight failed for ${opts.slug}: no review targets to probe`,
+      { check: "target-reachability" }
+    );
+  }
+
+  if (doRoute) {
+    runMigrations();
+    const row = getDb()
+      .prepare("SELECT state, review_token AS reviewToken FROM preview_versions WHERE id = ?")
+      .get(opts.versionId) as { state: string; reviewToken: string | null } | undefined;
+    if (!row) {
+      throw new CapturePreflightError(
+        `capture preflight failed for ${opts.slug}: unknown preview version ${opts.versionId}`,
+        { check: "candidate-route" }
+      );
+    }
+    // Enforce exact candidate-token routing whenever the stored version is a
+    // staged candidate (or carries a review token). Legacy/direct unit
+    // fixtures without a staged candidate row still probe the proxy URL.
+    if (row.state === "candidate" || row.reviewToken != null) {
+      const host = previewHostFor(opts.slug);
+      const resolved = routeForRequest(host, opts.token);
+      if (!resolved || resolved.version !== opts.versionId || resolved.orgSlug !== opts.slug) {
+        const got = resolved ? `version ${resolved.version} for ${resolved.orgSlug}` : "no candidate route";
+        throw new CapturePreflightError(
+          `capture preflight failed for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}): ` +
+            `candidate proxy route for http://${host} with the provided token resolved to ${got}, ` +
+            `expected version ${opts.versionId} for ${opts.slug}`,
+          { check: "candidate-route", url: `http://${host}` }
+        );
+      }
+      completed.push({ check: "candidate-route", ok: true, url: `http://${host}` });
+    }
+  }
+
+  if (doReadyz) {
+    const readyzUrl = `${baseUrl}/api/v1/readyz`;
+    const probe = await boundedPreflightFetch(
+      fetchFn,
+      readyzUrl,
+      {
+        headers: { "x-veyra-candidate": opts.token, accept: "application/json" },
+        redirect: "manual",
+      },
+      tuning.preflightTimeoutMs,
+      {
+        checkName: "candidate-api-readyz",
+        description: "candidate API readyz",
+        slug: opts.slug,
+        versionId: opts.versionId,
+        attempt: opts.attempt,
+      }
+    );
+    const readyzLocationPath = redirectLocationPath(probe.location, readyzUrl);
+    if (readyzLocationPath === "/login") {
+      throw new CapturePreflightError(
+        `capture preflight failed for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}): ` +
+          `candidate API readyz ${readyzUrl} redirected to /login (candidate route/token not applied)`,
+        { check: "candidate-api-readyz", url: readyzUrl, status: probe.status }
+      );
+    }
+    if (!probe.ok || probe.status >= 400) {
+      throw new CapturePreflightError(
+        `capture preflight failed for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}): ` +
+          `candidate API readyz ${readyzUrl} returned HTTP ${probe.status || "error"}`,
+        { check: "candidate-api-readyz", url: readyzUrl, status: probe.status }
+      );
+    }
+    completed.push({ check: "candidate-api-readyz", ok: true, url: readyzUrl, status: probe.status });
+  }
+
+  if (doTargets) {
+    const headers: Record<string, string> = { "x-veyra-candidate": opts.token };
+    if (opts.cookieHeader) headers.cookie = opts.cookieHeader;
+    for (const target of opts.targets) {
+      const url = targetUrlFor(baseUrl, target);
+      const info = {
+        checkName: (authenticated
+          ? "authenticated-target-reachability"
+          : "target-reachability") as CapturePreflightCheckName,
+        target: target.key,
+        description: `target ${target.key}`,
+        slug: opts.slug,
+        versionId: opts.versionId,
+        attempt: opts.attempt,
+      };
+      const probe = await boundedPreflightFetch(
+        fetchFn,
+        url,
+        { headers, redirect: "manual" },
+        tuning.preflightTimeoutMs,
+        info
+      );
+      assertProbeReachable(probe, {
+        url,
+        target: target.key,
+        authenticated,
+        slug: opts.slug,
+        versionId: opts.versionId,
+        attempt: opts.attempt,
+      });
+      completed.push({
+        check: info.checkName,
+        ok: true,
+        url,
+        target: target.key,
+        status: probe.status,
+      });
+    }
+  }
+
+  return { baseUrl, checks: completed, durationMs: Date.now() - started };
 }
 
 export interface CaptureReviewSetOptions {
@@ -741,6 +1581,8 @@ export interface CaptureReviewSetOptions {
   browserFactory?: ReviewBrowserFactory;
   /** Injectable login (default: seeded dev login on the preview host). */
   login?: (page: ReviewPage) => Promise<void>;
+  /** Injectable fetch for bounded capture preflight probes (tests stub without sockets). */
+  preflightFetch?: typeof fetch;
 }
 
 function safeFileKey(key: string): string {
@@ -782,14 +1624,21 @@ export async function captureReviewSet(opts: CaptureReviewSetOptions): Promise<s
       `unknown preview version ${opts.versionId} for ${opts.slug}: cannot record review captures against a version that does not exist`
     );
   }
-  // Resume idempotency: a rerun of this attempt replaces its prior rows
-  // (the PNG files below are overwritten at the same paths).
-  getDb()
-    .prepare("DELETE FROM review_captures WHERE version_id = ? AND attempt = ? AND kind = 'candidate'")
-    .run(opts.versionId, opts.attempt);
-
   const base = reviewPreviewBaseUrl(opts.slug);
   const tuning = captureTuning();
+  // Fast, bounded preflight before touching stored rows or launching a
+  // full multi-page capture: candidate route/token, API readyz through the
+  // proxy, and every target's reachability.
+  await capturePreflight({
+    slug: opts.slug,
+    versionId: opts.versionId,
+    attempt: opts.attempt,
+    targets: opts.targets,
+    token: opts.token,
+    baseUrl: base,
+    tuning,
+    fetchFn: opts.preflightFetch,
+  });
   const browser = await (opts.browserFactory ?? defaultBrowserFactory)();
   const dir = join(dataDir(), "reviews", String(opts.versionId), `attempt-${opts.attempt}`);
   mkdirSync(dir, { recursive: true });
@@ -956,7 +1805,45 @@ export async function captureReviewSet(opts: CaptureReviewSetOptions): Promise<s
     });
     try {
       const loginPage = await context.newPage();
-      await (opts.login ?? ((page: ReviewPage) => seededLogin(page, opts.slug, tuning)))(loginPage);
+      try {
+        await (opts.login ?? ((page: ReviewPage) => seededLogin(page, opts.slug, tuning)))(loginPage);
+      } catch (err) {
+        const message = (err as Error).message ?? String(err);
+        throw new CapturePreflightError(
+          `capture preflight failed for ${opts.slug} (version ${opts.versionId} attempt ${opts.attempt}): ${message}`,
+          { check: "login" }
+        );
+      }
+      // When the browser context exposes session cookies, verify targets
+      // authenticated before launching the multi-viewport capture jobs.
+      if (typeof context.cookies === "function") {
+        let cookieHeader = "";
+        try {
+          const cookies = await context.cookies();
+          cookieHeader = cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
+        } catch {
+          cookieHeader = "";
+        }
+        await capturePreflight({
+          slug: opts.slug,
+          versionId: opts.versionId,
+          attempt: opts.attempt,
+          targets: opts.targets,
+          token: opts.token,
+          baseUrl: base,
+          tuning,
+          fetchFn: opts.preflightFetch,
+          cookieHeader,
+          authenticated: true,
+          checks: { route: false, readyz: false, targets: true },
+        });
+      }
+      // Resume idempotency: a rerun of this attempt replaces its prior rows
+      // only after preflight/login succeeded (the PNG files below are
+      // overwritten at the same paths).
+      getDb()
+        .prepare("DELETE FROM review_captures WHERE version_id = ? AND attempt = ? AND kind = 'candidate'")
+        .run(opts.versionId, opts.attempt);
 
       const captured: (CapturedShot | undefined)[] = new Array(jobs.length);
       const failures: (Error | undefined)[] = new Array(jobs.length);

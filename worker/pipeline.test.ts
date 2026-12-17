@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeAll, beforeEach } from "vitest";
+import { describe, expect, test, beforeAll, beforeEach, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -13,7 +13,7 @@ import { failStage, passStage, resumePoint, startStage, transitionIteration } fr
 import { recordVersion, type ValidationResult } from "./validate";
 import { publishVersion, __resetPublishForTests, type PublishDeps } from "./publish";
 import { resetRoutesForTests, route } from "./proxy";
-import { DEFAULT_VIEWPORTS } from "./capture-review";
+import { DEFAULT_VIEWPORTS, captureReviewSet } from "./capture-review";
 import type { AgentResult, RunAgentArgs } from "./agent";
 import type { ReviewDefect, ReviewReport } from "./review";
 import {
@@ -870,15 +870,20 @@ describe("pipeline capture/review wiring", () => {
     expect(JSON.stringify(artifact.alignment.unmatchedCandidates)).toContain("settings");
   });
 
-  test("unknown affected_pages keys are recorded as skipped in the capture artifact", async () => {
+  test("unknown affected_pages keys fail the capture stage visibly and name the offending key", async () => {
     const { feedbackIds } = await seedOrg("skip-org");
     const h = harness({ contract: contractFixture({ affectedPages: ["dashboard", "bogus-page", "settings"] }) });
     const iterationId = createIteration("skip-org", feedbackIds);
     await runPipeline({ iterationId, slug: "skip-org", kind: "iteration", feedbackIds, deps: h.deps });
 
-    expect(iterationRow(iterationId).status).toBe("completed");
-    const artifact = stageArtifact(iterationId, "capture")!;
-    expect(artifact.skippedKeys).toEqual(["bogus-page"]);
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(h.calls.capture).toEqual([]);
+    expect(iterationRow(iterationId).error).toMatch(/bogus-page/);
+    const stage = getDb()
+      .prepare("SELECT status, error FROM iteration_stages WHERE iteration_id = ? AND stage = 'capture' ORDER BY id DESC LIMIT 1")
+      .get(iterationId) as { status: string; error: string | null };
+    expect(stage.status).toBe("failed");
+    expect(stage.error).toMatch(/bogus-page/);
   });
 });
 
@@ -3216,5 +3221,95 @@ describe("deterministic acceptance checks in the review stage", () => {
     expect(done.attempt).toBe(0);
     expect(h.calls.promote).toEqual([done.version_id]);
     expect(JSON.parse(done.review_json!)).toMatchObject({ verdict: "pass", defects: [] });
+  });
+
+  test("capture canonicalizes planner route prose and merges with App Spec targets without skipped warnings", async () => {
+    const slug = "brief-prose-targets-org";
+    const { feedbackIds } = await seedOrg(slug, ["update dashboard cards"]);
+    const wt = worktreePathFor(slug);
+    mkdirSync(join(wt, "app-spec"), { recursive: true });
+    writeFileSync(join(wt, "app-spec", "app.json"), JSON.stringify(SAMPLE_SPEC));
+    const h = harness({
+      contract: contractFixture({
+        affectedPages: [
+          "orgs/[orgId]/app (dashboard metric counts and list cards)",
+          "orgs/[orgId]/app/[entityKey] (entity table/list/board/calendar views...)",
+          "orgs/[orgId]/app/[entityKey]/[recordId] (record detail state and edit-form relation lookups)",
+        ],
+      }),
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.capture).toHaveLength(1);
+    expect(h.calls.capture[0]!.targets).toEqual(["dashboard", "entity-clients", "entity-deals"]);
+    const artifact = stageArtifact(iterationId, "capture")!;
+    expect(artifact.targetSource).toBe("app-spec");
+    expect(artifact.skippedKeys).toEqual([]);
+    expect(artifact.targetResolution.rejected).toEqual([]);
+    expect(warn.mock.calls.flat().join(" ")).not.toMatch(/unknown review page key/);
+    warn.mockRestore();
+  });
+
+  test("capture fails closed when a required canonical target is missing from captured rows", async () => {
+    const slug = "missing-coverage-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({
+      contract: contractFixture({ affectedPages: ["dashboard", "settings"] }),
+    });
+    h.deps.captureReviewSet = async (copts) => {
+      const dir = join(dataDir(), "reviews", String(copts.versionId), `attempt-${copts.attempt}`);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, "dashboard-1440x900.png");
+      writeShot(path);
+      recordCapture({
+        versionId: copts.versionId,
+        attempt: copts.attempt,
+        kind: "candidate",
+        pageKey: "dashboard",
+        viewport: { ...DEFAULT_VIEWPORTS[0] },
+        path,
+      });
+      return [path];
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/required review targets missing/);
+    expect(iterationRow(iterationId).error).toMatch(/settings/);
+    expect(h.calls.review).toEqual([]);
+    expect(h.calls.promote).toEqual([]);
+  });
+
+  test("capture preflight failure pauses before full capture without recording candidate captures", async () => {
+    const slug = "preflight-fail-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness();
+    const realCapture = captureReviewSet;
+    let browserLaunched = false;
+    h.deps.captureReviewSet = async (copts) =>
+      realCapture({
+        ...copts,
+        browserFactory: async () => {
+          browserLaunched = true;
+          throw new Error("browser should not launch after failed preflight");
+        },
+        preflightFetch: (async () => new Response("down", { status: 503 })) as typeof fetch,
+      });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/capture preflight failed/i);
+    expect(iterationRow(iterationId).error).toMatch(/readyz/);
+    expect(iterationRow(iterationId).error).toMatch(/HTTP 503/);
+    expect(browserLaunched).toBe(false);
+    expect(h.calls.review).toEqual([]);
+    expect(h.calls.promote).toEqual([]);
+    const versionId = iterationRow(iterationId).version_id;
+    if (versionId !== null) expect(capturesForVersion(versionId, { kind: "candidate" })).toEqual([]);
   });
 });

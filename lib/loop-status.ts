@@ -114,6 +114,8 @@ export interface OperatorStageSnapshot {
 export interface OperatorStageRow {
   stage: string;
   status: string;
+  /** Display-only label when status alone is misleading (e.g. gates corrected). */
+  displayStatus?: "corrected";
   error: string | null;
   /** Present when a failed implement stage preserved uncommitted edits. */
   snapshot?: OperatorStageSnapshot;
@@ -217,6 +219,13 @@ export function iterationStatusByIdFor(iterationId: number): LoopIterationStatus
   return row ? toLoopIterationStatus(row) : null;
 }
 
+function gatesArtifactFailed(artifact: Record<string, unknown> | null): boolean {
+  return (
+    !!artifact &&
+    (artifact.ok === false || (Array.isArray(artifact.failures) && artifact.failures.length > 0))
+  );
+}
+
 function buildOperatorDetail(row: OperatorIterationRow): IterationOperatorDetail {
   const base = toLoopIterationStatus(row);
   const stageRows = getDb()
@@ -258,6 +267,9 @@ function buildOperatorDetail(row: OperatorIterationRow): IterationOperatorDetail
     }
     const failure = asRecord(artifact?.failure);
     if (failure && typeof failure.kind === "string") row.failureKind = failure.kind;
+    if (stage === "gates" && latest.status === "passed" && gatesArtifactFailed(artifact)) {
+      row.displayStatus = "corrected";
+    }
     return row;
   });
 
@@ -269,8 +281,7 @@ function buildOperatorDetail(row: OperatorIterationRow): IterationOperatorDetail
   const blocking = report ? blockingDefectsOf(report) : [];
 
   const gates = parseArtifactRecord(latestByStage.get("gates")?.artifactJson ?? null);
-  const gatesFailed =
-    !!gates && (gates.ok === false || (Array.isArray(gates.failures) && gates.failures.length > 0));
+  const gatesFailed = gatesArtifactFailed(gates);
 
   return {
     ...base,

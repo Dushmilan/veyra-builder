@@ -289,7 +289,9 @@ export default async function OrgDashboardPage({
                     <tr key={stage.stage} data-testid={`stage-${stage.stage}`}>
                       <td>{stage.stage}</td>
                       <td>
-                        {stage.status === "passed" ? (
+                        {stage.displayStatus === "corrected" ? (
+                          <span style={{ color: "#b45309" }}>corrected</span>
+                        ) : stage.status === "passed" ? (
                           <span style={{ color: "#15803d" }}>passed</span>
                         ) : stage.status === "failed" ? (
                           <span style={{ color: "#b91c1c" }}>failed</span>

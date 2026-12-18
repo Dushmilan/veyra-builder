@@ -114,6 +114,36 @@ describe("iterationOperatorDetailFor", () => {
     expect(iterationOperatorDetailFor(seedOrg())).toBeNull();
   });
 
+  test("failed gates artifact displays corrected while persisted stage status stays passed", () => {
+    const orgId = seedOrg();
+    const id = seedIteration(orgId, { status: "completed", attempt: 0 });
+    seedStage(id, 0, "plan", "passed");
+    seedStage(id, 0, "gates", "passed", {
+      artifact: { ok: false, failures: ["validation check build failed"] },
+    });
+
+    const detail = iterationOperatorDetailFor(orgId);
+
+    expect(detail?.stages).toEqual([
+      { stage: "plan", status: "passed", error: null },
+      { stage: "gates", status: "passed", error: null, displayStatus: "corrected" },
+    ]);
+    const persisted = getDb()
+      .prepare("SELECT status FROM iteration_stages WHERE iteration_id = ? AND stage = 'gates'")
+      .get(id) as { status: string };
+    expect(persisted.status).toBe("passed");
+  });
+
+  test("passing gates artifact keeps the passed display status", () => {
+    const orgId = seedOrg();
+    const id = seedIteration(orgId, { status: "completed", attempt: 0 });
+    seedStage(id, 0, "gates", "passed", { artifact: { ok: true, failures: [] } });
+
+    const detail = iterationOperatorDetailFor(orgId);
+
+    expect(detail?.stages).toEqual([{ stage: "gates", status: "passed", error: null }]);
+  });
+
   test("stage list is the latest row per stage in the current attempt, in canonical order", () => {
     const orgId = seedOrg();
     const id = seedIteration(orgId, { status: "paused", phase: "implement", attempt: 1 });

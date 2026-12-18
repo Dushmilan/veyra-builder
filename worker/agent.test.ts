@@ -1115,11 +1115,11 @@ describe("agent stream parser and guard config", () => {
   });
 
   test("guard config env resolvers use defaults, allow 0 to disable, ignore invalid", () => {
-    expect(maxToolCallsBeforeEdit({})).toBe(40);
+    expect(maxToolCallsBeforeEdit({})).toBe(60);
     expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "7" })).toBe(7);
     expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "0" })).toBe(0);
-    expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "-1" })).toBe(40);
-    expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "nope" })).toBe(40);
+    expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "-1" })).toBe(60);
+    expect(maxToolCallsBeforeEdit({ BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT: "nope" })).toBe(60);
     expect(stagnationMs({})).toBe(180_000);
     expect(stagnationMs({ BUILDER_STAGNATION_MS: "1234" })).toBe(1234);
     expect(stagnationMs({ BUILDER_STAGNATION_MS: "0" })).toBe(0);

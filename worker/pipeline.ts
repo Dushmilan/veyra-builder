@@ -41,6 +41,7 @@ import {
 import { runAgent as realRunAgent, type AgentResult, type RunAgentArgs } from "./agent";
 import { resolveStageTimeoutMs, type AgentRole } from "../lib/models";
 import { isTransientInfraError, transientRetryBackoffMs, transientRetryMax } from "../lib/transient-retry";
+import { syncGenerationJobForIteration } from "../lib/generation-job";
 import { buildSeedPlan, seedPreviewDb, seedUuid } from "../lib/seed";
 import type { BusinessProfile } from "../lib/seed-templates/types";
 import { validateAppSpec, type AppSpec } from "../lib/app-spec";
@@ -2733,6 +2734,7 @@ function completeIteration(ctx: ExecContext): void {
   });
   const note = `shipped in preview version ${versionId}`;
   for (const fid of ctx.feedbackIds) settleFeedback(ctx.iterationId, fid, "completed", note);
+  syncGenerationJobForIteration(ctx.iterationId, ctx.slug, "done");
 }
 
 function escalateIteration(ctx: ExecContext, summary: string): void {
@@ -2741,6 +2743,7 @@ function escalateIteration(ctx: ExecContext, summary: string): void {
     ...(ctx.report ? { reviewJson: ctx.report as unknown as Record<string, unknown> } : {}),
   });
   for (const fid of ctx.feedbackIds) settleFeedback(ctx.iterationId, fid, "needs-clarification", truncate(summary, 4000));
+  syncGenerationJobForIteration(ctx.iterationId, ctx.slug, "failed", summary);
 }
 
 async function pauseAt(
@@ -2751,6 +2754,7 @@ async function pauseAt(
 ): Promise<void> {
   failStage(stageId, error, artifact);
   transitionIteration(ctx.iterationId, "paused", { error: truncate(error, 4000) });
+  syncGenerationJobForIteration(ctx.iterationId, ctx.slug, "failed", error);
   const retryMax = transientRetryMax(process.env);
   if (retryMax <= 0 || !isTransientInfraError(error)) return;
   const stage = getDb()
@@ -3226,6 +3230,7 @@ export async function resumeIteration(iterationId: number, deps?: PipelineDeps):
   const feedbackIds = feedbackIdsFor(iterationId);
   const kind: PipelineKind = feedbackIds.length > 0 ? "iteration" : "generate";
   const profile = kind === "generate" ? getOrganization(slug)?.project?.profile : undefined;
+  syncGenerationJobForIteration(iterationId, slug, "running");
   const overrideStage = latestOverrideStage(iterationId, row.attempt);
   if (overrideStage) {
     let artifact: OverrideArtifact;
@@ -3249,6 +3254,7 @@ export async function resumeIteration(iterationId: number, deps?: PipelineDeps):
       const message = `override resume failed: ${errMessage(err)}`;
       failStage(overrideStage.id, message);
       transitionIteration(iterationId, "paused", { error: truncate(message, 4000) });
+      syncGenerationJobForIteration(iterationId, slug, "failed", message);
     } finally {
       recordContextDedupOutcome(ctx);
     }
@@ -3302,6 +3308,7 @@ export async function retryEscalated(iterationId: number, deps?: PipelineDeps): 
     error: null,
     versionId: null,
   });
+  syncGenerationJobForIteration(iterationId, slug, "running");
   for (const fid of feedbackIds) walkFeedback(fid, "accepted");
   const kind: PipelineKind = feedbackIds.length > 0 ? "iteration" : "generate";
   const profile = kind === "generate" ? getOrganization(slug)?.project?.profile : undefined;
@@ -3389,6 +3396,7 @@ async function continueOverride(ctx: ExecContext, stageId: number, artifact: Ove
   transitionIteration(ctx.iterationId, "completed", { versionId, error: null });
   const note = `shipped in preview version ${versionId} (escalation overridden by ${artifact.actor}: ${artifact.reason})`;
   for (const fid of ctx.feedbackIds) settleFeedback(ctx.iterationId, fid, "completed", note);
+  syncGenerationJobForIteration(ctx.iterationId, ctx.slug, "done");
 }
 
 function iterationAttempt(ctx: ExecContext): number {
@@ -3485,6 +3493,7 @@ export async function overrideEscalation(
   const originalError = row.error;
   try {
     transitionIteration(iterationId, "running", { versionId, error: null });
+    syncGenerationJobForIteration(iterationId, slug, "running");
     const overrideStageId = writeOverrideAhead(iterationId, row.attempt, artifact);
     await continueOverride(ctx, overrideStageId, artifact);
   } catch (err) {
@@ -3494,6 +3503,7 @@ export async function overrideEscalation(
       } else {
         transitionIteration(iterationId, "escalated", { versionId, error: originalError });
       }
+      syncGenerationJobForIteration(iterationId, slug, "failed", errMessage(err));
     } catch {
       // Restore/pause is best-effort; preserve the original failure.
     }

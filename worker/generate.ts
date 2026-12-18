@@ -1,4 +1,5 @@
 import { getDb, runMigrations, enqueueJob } from "../lib/db";
+import { linkGenerationJobToIteration } from "../lib/generation-job";
 import { getOrganization } from "../lib/orgs";
 import { runPipeline, type PipelineDeps } from "./pipeline";
 import { getLatestBriefRevision as defaultGetLatestBriefRevision, type BriefRevision } from "../lib/customization-brief";
@@ -246,6 +247,7 @@ export async function generateInitialVersion(
     reserve(sessionId, estimate(prompt));
 
     const iterationId = createGenerateIteration(org.id);
+    linkGenerationJobToIteration(jobId, iterationId);
     const resolveBrief =
       deps.getLatestBriefRevision ?? deps.pipeline?.latestBrief ?? defaultGetLatestBriefRevision;
     const brief = resolveBrief(org.id);

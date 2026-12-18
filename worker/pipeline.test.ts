@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { closeDb, getDb, runMigrations } from "../lib/db";
+import { closeDb, enqueueJob, getDb, runMigrations } from "../lib/db";
 import { dataDir, worktreePathFor } from "../lib/git";
 import { submitFeedback, getFeedback, transitionFeedback } from "../lib/feedback";
 import type { TaskContract } from "../lib/contracts";
@@ -147,6 +147,16 @@ function iterationRow(id: number) {
     planner_spec_json: string | null;
     review_json: string | null;
   };
+}
+
+function generationJobRow(id: number): {
+  status: string;
+  payload: { slug?: string; iterationId?: number; error?: string };
+} {
+  const row = getDb()
+    .prepare("SELECT status, payload_json FROM jobs WHERE id = ?")
+    .get(id) as { status: string; payload_json: string };
+  return { status: row.status, payload: JSON.parse(row.payload_json) };
 }
 
 function activeVersionId(slug: string): number | null {
@@ -3398,5 +3408,99 @@ describe("deterministic acceptance checks in the review stage", () => {
     expect(h.calls.promote).toEqual([]);
     const versionId = iterationRow(iterationId).version_id;
     if (versionId !== null) expect(capturesForVersion(versionId, { kind: "candidate" })).toEqual([]);
+  });
+});
+
+describe("generation job sync", () => {
+  test("pause links the legacy generate job and resume completes it", async () => {
+    const slug = "gen-job-resume-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const jobId = enqueueJob("generate", { slug });
+    const h = harness();
+    const originalReview = h.deps.runReview!;
+    let reviewCalls = 0;
+    h.deps.runReview = async (args) => {
+      reviewCalls += 1;
+      if (reviewCalls === 1) {
+        throw new Error("review idle timeout: no OpenCode event for 600000ms");
+      }
+      return originalReview(args);
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    const pausedJob = generationJobRow(jobId);
+    expect(pausedJob.status).toBe("failed");
+    expect(pausedJob.payload.iterationId).toBe(iterationId);
+    expect(pausedJob.payload.error).toMatch(/review idle timeout/);
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(generationJobRow(jobId)).toEqual({
+      status: "done",
+      payload: { slug, iterationId },
+    });
+  });
+
+  test("a resume that pauses again updates the job with the latest error", async () => {
+    const slug = "gen-job-resume-pause-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const jobId = enqueueJob("generate", { slug });
+    const h = harness();
+    let reviewCalls = 0;
+    h.deps.runReview = async () => {
+      reviewCalls += 1;
+      throw new Error(`review idle timeout: second failure ${reviewCalls}`);
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+    expect(generationJobRow(jobId).status).toBe("failed");
+
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("paused");
+    const job = generationJobRow(jobId);
+    expect(job.status).toBe("failed");
+    expect(job.payload.iterationId).toBe(iterationId);
+    expect(job.payload.error).toMatch(/second failure 2/);
+  });
+
+  test("auto-resume ends with a done generate job and no stale error", async () => {
+    const prevMax = process.env.BUILDER_TRANSIENT_RETRY_MAX;
+    const prevBackoff = process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS;
+    process.env.BUILDER_TRANSIENT_RETRY_MAX = "1";
+    process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS = "0";
+    try {
+      const slug = "gen-job-auto-resume-org";
+      const { feedbackIds } = await seedOrg(slug);
+      const jobId = enqueueJob("generate", { slug, error: "old" });
+      const h = harness();
+      const originalReview = h.deps.runReview!;
+      let reviewCalls = 0;
+      h.deps.runReview = async (args) => {
+        reviewCalls += 1;
+        if (reviewCalls === 1) {
+          throw new Error("review idle timeout: no OpenCode event for 600000ms");
+        }
+        return originalReview(args);
+      };
+      const iterationId = createIteration(slug, feedbackIds);
+
+      await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+      expect(iterationRow(iterationId).status).toBe("completed");
+      expect(generationJobRow(jobId)).toEqual({
+        status: "done",
+        payload: { slug, iterationId },
+      });
+    } finally {
+      if (prevMax === undefined) delete process.env.BUILDER_TRANSIENT_RETRY_MAX;
+      else process.env.BUILDER_TRANSIENT_RETRY_MAX = prevMax;
+      if (prevBackoff === undefined) delete process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS;
+      else process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS = prevBackoff;
+    }
   });
 });

@@ -73,7 +73,7 @@ export interface AgentResult {
 }
 
 /** Default guardrail limits for implement-role turns. Env 0 disables a guard. */
-export const DEFAULT_MAX_TOOL_CALLS_BEFORE_EDIT = 25;
+export const DEFAULT_MAX_TOOL_CALLS_BEFORE_EDIT = 40;
 export const DEFAULT_STAGNATION_MS = 3 * 60_000;
 /**
  * Default review-stream inactivity budget (4 minutes). Review normally emits
@@ -102,7 +102,7 @@ function parseNonNegativeEnvInt(
 
 /**
  * Max tool calls allowed before the first edit in an implement turn
- * (`BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT`, default 25). 0 disables the guard;
+ * (`BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT`, default 40). 0 disables the guard;
  * invalid values fall back to the default.
  */
 export function maxToolCallsBeforeEdit(env: Partial<NodeJS.ProcessEnv> = process.env): number {
@@ -894,7 +894,7 @@ export function stageAgentAttachments(home: string, files: string[]): string[] {
  *
  * Implement-role guardrails: the stdout JSONL stream is parsed incrementally
  * for tool events. If the agent makes more than
- * `BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT` (default 25) tool calls without an
+ * `BUILDER_MAX_TOOL_CALLS_BEFORE_EDIT` (default 40) tool calls without an
  * edit, or makes no new deduplicated tool progress (and no edit) for
  * `BUILDER_STAGNATION_MS` (default 3m), the process group gets SIGTERM then
  * SIGKILL and the run fails fast with `agent stagnation: ...`. Each new

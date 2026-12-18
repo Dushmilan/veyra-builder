@@ -103,6 +103,7 @@ export interface BriefRevision {
   organizationId: number;
   revision: number;
   businessDescription: string;
+  visualDirection: string;
   blueprint: AppBlueprint;
   setupData: SetupData;
   seedRows: SeedRow[];
@@ -114,6 +115,7 @@ export interface BriefRevisionDbRow {
   organization_id: number;
   revision: number;
   business_description: string;
+  visual_direction: string;
   blueprint_json: string;
   setup_data_json: string;
   seed_json: string;
@@ -123,6 +125,7 @@ export interface BriefRevisionDbRow {
 export interface SaveBriefRevisionInput {
   organizationId: number;
   businessDescription?: string;
+  visualDirection?: string;
   blueprint: AppBlueprint;
   setupData?: SetupData;
   seedRows?: SeedRow[];
@@ -387,6 +390,7 @@ export function parseBriefRow(row: BriefRevisionDbRow): BriefRevision {
     organizationId: row.organization_id,
     revision: row.revision,
     businessDescription: row.business_description,
+    visualDirection: row.visual_direction ?? "",
     blueprint,
     setupData,
     seedRows: seedRows as SeedRow[],
@@ -397,7 +401,7 @@ export function parseBriefRow(row: BriefRevisionDbRow): BriefRevision {
 function latestRow(organizationId: number): BriefRevisionDbRow | undefined {
   return getDb()
     .prepare(
-      "SELECT id, organization_id, revision, business_description, blueprint_json, setup_data_json, seed_json, created_at FROM customization_brief_revisions WHERE organization_id = ? ORDER BY revision DESC LIMIT 1"
+      "SELECT id, organization_id, revision, business_description, visual_direction, blueprint_json, setup_data_json, seed_json, created_at FROM customization_brief_revisions WHERE organization_id = ? ORDER BY revision DESC LIMIT 1"
     )
     .get(organizationId) as BriefRevisionDbRow | undefined;
 }
@@ -406,7 +410,7 @@ export function getBriefRevision(id: number): BriefRevision | null {
   runMigrations();
   const row = getDb()
     .prepare(
-      "SELECT id, organization_id, revision, business_description, blueprint_json, setup_data_json, seed_json, created_at FROM customization_brief_revisions WHERE id = ?"
+      "SELECT id, organization_id, revision, business_description, visual_direction, blueprint_json, setup_data_json, seed_json, created_at FROM customization_brief_revisions WHERE id = ?"
     )
     .get(id) as BriefRevisionDbRow | undefined;
   return row ? parseBriefRow(row) : null;
@@ -423,7 +427,7 @@ export function listBriefRevisions(organizationId: number): BriefRevision[] {
   runMigrations();
   const rows = getDb()
     .prepare(
-      "SELECT id, organization_id, revision, business_description, blueprint_json, setup_data_json, seed_json, created_at FROM customization_brief_revisions WHERE organization_id = ? ORDER BY revision DESC"
+      "SELECT id, organization_id, revision, business_description, visual_direction, blueprint_json, setup_data_json, seed_json, created_at FROM customization_brief_revisions WHERE organization_id = ? ORDER BY revision DESC"
     )
     .all(organizationId) as BriefRevisionDbRow[];
   return rows.map(parseBriefRow);
@@ -492,6 +496,10 @@ export function saveBriefRevision(input: SaveBriefRevisionInput): BriefRevision 
       input.businessDescription !== undefined
         ? input.businessDescription
         : (prev?.businessDescription ?? "");
+    const visualDirection =
+      input.visualDirection !== undefined
+        ? input.visualDirection
+        : (prev?.visualDirection ?? "");
     const setupData = input.setupData !== undefined ? input.setupData : (prev?.setupData ?? {});
     if (!isRecord(setupData)) throw new Error("invalid setupData: expected an object");
     const seedRows =
@@ -505,14 +513,15 @@ export function saveBriefRevision(input: SaveBriefRevisionInput): BriefRevision 
     const inserted = db
       .prepare(
         `INSERT INTO customization_brief_revisions
-           (organization_id, revision, business_description, blueprint_json, setup_data_json, seed_json)
-         VALUES (?, ?, ?, ?, ?, ?)
-         RETURNING id, organization_id, revision, business_description, blueprint_json, setup_data_json, seed_json, created_at`
+           (organization_id, revision, business_description, visual_direction, blueprint_json, setup_data_json, seed_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         RETURNING id, organization_id, revision, business_description, visual_direction, blueprint_json, setup_data_json, seed_json, created_at`
       )
       .get(
         input.organizationId,
         nextRevision,
         businessDescription,
+        visualDirection,
         JSON.stringify(blueprint),
         JSON.stringify(setupData),
         JSON.stringify(seedRows)

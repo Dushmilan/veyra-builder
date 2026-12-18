@@ -155,6 +155,7 @@ describe("customization brief revisions", () => {
         "organization_id",
         "revision",
         "business_description",
+        "visual_direction",
         "blueprint_json",
         "setup_data_json",
         "seed_json",
@@ -209,6 +210,42 @@ describe("customization brief revisions", () => {
     expect(getBriefRevision(second.id)?.revision).toBe(2);
     expect(getBriefRevision(99999)).toBeNull();
     expect(listBriefRevisions(orgId).map((r) => r.revision)).toEqual([2, 1]);
+  });
+
+  test("saveBriefRevision persists visualDirection and inherits it when omitted", () => {
+    const orgId = seedOrg();
+    const blueprint = fixtureBlueprint();
+    const first = saveBriefRevision({
+      organizationId: orgId,
+      businessDescription: "Repairs telescopes",
+      visualDirection: "Deep ocean blues, serif headings, compact density.",
+      blueprint,
+    });
+    expect(first.visualDirection).toBe("Deep ocean blues, serif headings, compact density.");
+    expect(getLatestBriefRevision(orgId)?.visualDirection).toBe(
+      "Deep ocean blues, serif headings, compact density."
+    );
+
+    const second = saveBriefRevision({
+      organizationId: orgId,
+      blueprint,
+      setupData: { workspace_label: "Orbit" },
+    });
+    expect(second.visualDirection).toBe("Deep ocean blues, serif headings, compact density.");
+    expect(listBriefRevisions(orgId).map((r) => r.visualDirection)).toEqual([
+      "Deep ocean blues, serif headings, compact density.",
+      "Deep ocean blues, serif headings, compact density.",
+    ]);
+
+    const third = saveBriefRevision({
+      organizationId: orgId,
+      visualDirection: "Warm amber, rounded corners, spacious.",
+      blueprint,
+    });
+    expect(third.visualDirection).toBe("Warm amber, rounded corners, spacious.");
+    expect(getBriefRevision(third.id)?.visualDirection).toBe(
+      "Warm amber, rounded corners, spacious."
+    );
   });
 
   test("preserves a valid optional app.theme and rejects an invalid theme", () => {

@@ -47,6 +47,7 @@ interface Props {
   businessName: string;
   profile: { businessName: string; businessType: string; tagline: string };
   initialDescription: string;
+  initialVisualDirection: string;
   initialRevision: BriefRevision | null;
   revisionCount: number;
 }
@@ -55,10 +56,14 @@ export default function SetupClient({
   slug,
   businessName,
   initialDescription,
+  initialVisualDirection,
   initialRevision,
   revisionCount: initialCount,
 }: Props) {
   const [description, setDescription] = useState(initialDescription);
+  const [visualDirection, setVisualDirection] = useState(
+    initialRevision?.visualDirection ?? initialVisualDirection
+  );
   const [blueprint, setBlueprint] = useState<AppBlueprint | null>(
     initialRevision?.blueprint ?? null
   );
@@ -84,6 +89,7 @@ export default function SetupClient({
     setError(null);
     setRevision(result.revision);
     setBlueprint(result.blueprint);
+    setVisualDirection(result.revision.visualDirection);
     setBlueprintText(pretty(result.blueprint));
     setSetupData(result.setupData);
     setRevisionCount((prev) => Math.max(prev, result.revision.revision));
@@ -103,6 +109,7 @@ export default function SetupClient({
     try {
       const fd = new FormData();
       fd.set("businessDescription", desc);
+      fd.set("visualDirection", visualDirection.trim());
       const result = await generateBlueprintAction(slug, fd);
       if (applyResult(result, "Blueprint generated")) {
         setCsvInputs({});
@@ -125,6 +132,7 @@ export default function SetupClient({
     try {
       const fd = new FormData();
       fd.set("businessDescription", description.trim());
+      fd.set("visualDirection", visualDirection.trim());
       fd.set("blueprintJson", blueprintText);
       fd.set("setupDataJson", JSON.stringify(setupData));
       const result = await saveBlueprintAction(slug, fd);
@@ -152,6 +160,7 @@ export default function SetupClient({
     try {
       const fd = new FormData();
       fd.set("businessDescription", description.trim());
+      fd.set("visualDirection", visualDirection.trim());
       fd.set("blueprintJson", blueprintText || pretty(blueprint));
       fd.set("setupDataJson", JSON.stringify(setupData));
       const result = await saveSetupAction(slug, fd);
@@ -230,6 +239,20 @@ export default function SetupClient({
             data-testid="setup-description"
           />
         </label>
+        <label style={{ ...fieldStyle, marginBottom: 12 }}>
+          Visual direction (colors, typography, density, mood)
+          <textarea
+            style={{ ...inputStyle, minHeight: 70 }}
+            value={visualDirection}
+            onChange={(e) => setVisualDirection(e.target.value)}
+            placeholder="Example: calm deep-green palette, serif headings, compact tables, understated cards. Or: bold navy and amber, rounded corners, spacious layout."
+            data-testid="setup-visual-direction"
+          />
+          <span style={{ fontSize: 12, color: "#5b6577" }}>
+            Discovery turns this into the app theme (colors, typography, density, radius).
+            Leave blank to let discovery pick a visual style from the business description.
+          </span>
+        </label>
         <div className="vb-btn-row">
           <button
             className="vb-btn"
@@ -282,6 +305,9 @@ export default function SetupClient({
               {blueprint.spec.rules?.length ?? 0} rules ·{" "}
               {blueprint.spec.dashboards?.length ?? 0} dashboards ·{" "}
               {blueprint.spec.navigation?.length ?? 0} nav items
+              {blueprint.spec.app.theme
+                ? ` · theme accent ${blueprint.spec.app.theme.palette.light.accent} · ${blueprint.spec.app.theme.typography ?? "sans"} · ${blueprint.spec.app.theme.density ?? "comfortable"}`
+                : " · no theme"}
             </p>
             {blueprint.spec.entities.map((entity) => (
               <div

@@ -43,6 +43,7 @@ export interface FidelityReport {
 
 export interface FidelityBrief {
   description: string;
+  visualDirection?: string;
   profile: {
     businessName: string;
     businessType: string;
@@ -197,7 +198,8 @@ export const DISCOVERY_OUTPUT_CONTRACT = [
   '{"spec": <AppSpec v1>, "setupForm": {"sections": [<SetupFormSection>]}}',
   "",
   "AppSpec v1 shape:",
-  '- {"specVersion": 1, "app": {"name": string, "tagline": string, "timezone": string (IANA e.g. "UTC"), "currency": string (ISO 4217 e.g. "USD")}, "entities": [Entity], "rules": [Rule], "dashboards": [Dashboard], "navigation": [{"label": string, "entity": entityKey, "icon"?: string}]}',
+  '- {"specVersion": 1, "app": {"name": string, "tagline": string, "timezone": string (IANA e.g. "UTC"), "currency": string (ISO 4217 e.g. "USD"), "theme"?: Theme}, "entities": [Entity], "rules": [Rule], "dashboards": [Dashboard], "navigation": [{"label": string, "entity": entityKey, "icon"?: string}]}',
+  '- Theme: {"palette": {"light": Palette, "dark": Palette}, "typography"?: "sans"|"serif"|"mixed", "density"?: "compact"|"comfortable"|"spacious", "radius"?: "sharp"|"soft"|"rounded"} where Palette has hex #rrggbb colors: {"background": string, "surface": string, "text": string, "textMuted": string, "accent": string, "accentForeground": string, "border": string}. Theme colors MUST meet WCAG >= 4.5:1 contrast for text/background, text/surface, textMuted/background, textMuted/surface, accent/background, accent/surface, and accentForeground/accent.',
   '- Entity: {"key": snake_case, "name": string, "pluralName": string, "icon"?: string, "titleField": fieldKey, "fields": [Field], "workflow"?: {"field": "status", "initial": stateKey, "states": [{"key": snake_case, "label": string, "category": "not_started"|"active"|"done"|"cancelled"}], "transitions": [{"from": stateKey|"*", "to": stateKey, "roles"?: string[]}]}, "views": [{"key": string, "name": string, "type": "table"|"list"|"board"|"calendar", "columns"?: fieldKey[], "groupBy"?: fieldKey, "dateField"?: fieldKey, "filters"?: [{"field": fieldKey, "op": "eq"|"neq"|"gt"|"gte"|"lt"|"lte"|"in"|"contains", "value": unknown}], "sort"?: [{"field": fieldKey, "direction": "asc"|"desc"}]}], "permissions"?: Record<string, string[]>}',
   '- Field: {"key": snake_case, "label": string, "type": "text"|"long_text"|"number"|"currency"|"boolean"|"date"|"datetime"|"select"|"multi_select"|"relation"|"user", "required"?: boolean, "options"?: string[], "relation"?: {"entity": entityKey, "multiple"?: boolean}, "default"?: unknown, "constraints"?: {"min"?: number, "max"?: number, "minLength"?: number, "maxLength"?: number, "pattern"?: string}}',
   "- Rules: {} entries with key, optional name, trigger {entity, event: create|update|delete|transition}, guards, optional conditions, optional effects.",
@@ -220,6 +222,7 @@ export const DISCOVERY_FIDELITY_POLICY = [
   "- Still include EVERY explicitly requested need and cover it completely at baseline architecture depth (every requested entity, field, relation, workflow, rule, view, dashboard, navigation entry, and setup question).",
   "- Structurally necessary elements are allowed: each entity's `titleField` and key field, relation fields needed to link requested entities, a `status` select field when a workflow is requested, at least one basic `table` view per entity, and setup table columns that reference existing fields.",
   "- Platform/baseline safety invariants (validation, auth/RLS, migrations/data safety) are enforced by the platform and are never app features to emit, remove, or flag as overreach.",
+  "- `app.theme` is visual customization, not a domain feature: never flag the theme, palette, typography, density, or radius as overreach. The theme MUST be present, reflect the business/visual direction, and meet App Spec v1 theme validation (light and dark palettes + WCAG contrast).",
 ].join("\n");
 
 /**
@@ -233,6 +236,7 @@ export function buildFidelityAuditPrompt(
 ): string {
   const data = {
     businessDescription: brief.description,
+    visualDirection: brief.visualDirection ?? "",
     profile: {
       businessName: brief.profile.businessName,
       businessType: brief.profile.businessType,
@@ -259,6 +263,7 @@ export function buildFidelityAuditPrompt(
     "AUDIT TASK:",
     "- Report overreach for anything in the candidate blueprint that is not explicitly requested in the brief and not structurally necessary: extra entities, fields, relations, workflows/state machines, rules/guards/effects, views, dashboards/cards, navigation items, setup questions, or setup columns. The path must identify the exact blueprint location (for example spec.entities[0].workflow, spec.rules[0], spec.dashboards[0].cards[0], setupForm.sections[0].questions[0]).",
     "- Report a coverage_gap for any explicitly requested need that is missing or incomplete in the blueprint or setup form (requested entity, field, relation, workflow, rule, view, dashboard, navigation item, or setup/seed question). The path must point to the blueprint location that should change (for example spec.entities, spec.entities[0].fields, setupForm.sections).",
+    "- Also report a coverage_gap at path spec.app.theme when the blueprint omits app.theme or its visual style clearly fails to reflect the requested visual direction (for example a brief asking for a calm minimal look gets a loud clashing palette).",
     "- Ambiguous inferred rules: if a rule/effect/guard could be inferred from the brief but is not explicitly stated, do NOT classify it as removable overreach and do NOT delete it. Report it as operator_decision (path spec.rules[i]) describing the exact ambiguity and the decision the operator must make.",
     "- Platform/baseline safety invariants (validation, auth/RLS, migrations/data safety) are never removable and must not be reported as overreach.",
     "- Structurally necessary App Spec v1 elements (titleField, key/relation fields needed by requested links, a workflow status select matching workflow state keys, at least one basic table view per entity, setup table columns referencing existing fields) are not overreach.",
@@ -288,6 +293,7 @@ export function buildFidelityRepairPrompt(
 ): string {
   const data = {
     businessDescription: brief.description,
+    visualDirection: brief.visualDirection ?? "",
     profile: {
       businessName: brief.profile.businessName,
       businessType: brief.profile.businessType,
@@ -318,6 +324,7 @@ export function buildFidelityRepairPrompt(
     "",
     "REPAIR RULES:",
     "- Fix every listed overreach issue by removing only the unrequested or non-structural element at the given path. Do not remove anything explicitly requested or structurally necessary.",
+    "- Never remove app.theme unless an issue explicitly identifies a specific domain overreach inside it; preserve or add a valid accessible theme that reflects the brief and visual direction.",
     "- Fix every listed coverage_gap issue by adding the missing explicitly requested need at baseline architecture depth.",
     "- Keep all other explicitly requested features intact; do not invent new features, fields, cards, dashboards, automations, or setup questions beyond the brief and the listed fixes.",
     "- Never remove platform/baseline safety invariants (validation, auth/RLS, migrations/data safety).",

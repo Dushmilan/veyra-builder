@@ -63,6 +63,10 @@ function defaultDescription(org: OrganizationWithProject): string {
   );
 }
 
+function defaultVisualDirection(org: OrganizationWithProject): string {
+  return getLatestBriefRevision(org.id)?.visualDirection ?? "";
+}
+
 function revalidate(slug: string): void {
   revalidatePath(`/orgs/${slug}/setup`);
   revalidatePath(`/orgs/${slug}`);
@@ -92,14 +96,18 @@ export async function generateBlueprintAction(
     if (!description) {
       return { error: "describe the business before generating a blueprint" };
     }
+    const visualDirection =
+      formString(formData, "visualDirection") || defaultVisualDirection(org);
     const blueprint = await discoverAppBlueprint({
       description,
       profile: discoveryProfile(org),
+      visualDirection,
       slug,
     });
     const revision = saveBriefRevision({
       organizationId: org.id,
       businessDescription: description,
+      visualDirection,
       blueprint,
       setupData: {},
       seedRows: [],
@@ -124,6 +132,8 @@ export async function saveBlueprintAction(
     const blueprint = assertValidBlueprint(parseJson(blueprintJson, "blueprint"));
     const description =
       formString(formData, "businessDescription") || defaultDescription(org);
+    const visualDirection =
+      formString(formData, "visualDirection") || defaultVisualDirection(org);
     const setupDataJson = formString(formData, "setupDataJson");
     let setupData: SetupData | undefined;
     if (setupDataJson) {
@@ -136,6 +146,7 @@ export async function saveBlueprintAction(
     const revision = saveBriefRevision({
       organizationId: org.id,
       businessDescription: description,
+      visualDirection,
       blueprint,
       ...(setupData !== undefined ? { setupData } : {}),
     });
@@ -178,9 +189,12 @@ export async function saveSetupAction(
       return { error: `Setup validation failed: ${problems.join("; ")}` };
     }
     const seedRows = buildSeedRows(blueprint, setupData);
+    const visualDirection =
+      formString(formData, "visualDirection") || defaultVisualDirection(org);
     const revision = saveBriefRevision({
       organizationId: org.id,
       businessDescription: description,
+      visualDirection,
       blueprint,
       setupData,
       seedRows,

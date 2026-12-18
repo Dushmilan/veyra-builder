@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { hostAuthPath } from "../lib/sandbox";
 import { agentTimeoutMs } from "../lib/models";
 import { assertValidBlueprint, type AppBlueprint } from "../lib/customization-brief";
+import { fallbackAppTheme } from "../lib/app-theme";
 import { runAgent } from "./agent";
 import {
   DISCOVERY_FIDELITY_POLICY,
@@ -49,6 +50,8 @@ export interface DiscoveryProfile {
 export interface DiscoverAppBlueprintInput {
   description: string;
   profile: DiscoveryProfile;
+  /** Optional customer visual direction (colors, typography, mood). */
+  visualDirection?: string;
   /** Optional org slug used when the default sandboxed runner launches. */
   slug?: string;
 }
@@ -86,6 +89,7 @@ export function discoveryTimeoutMs(env: Partial<NodeJS.ProcessEnv> = process.env
 export function buildDiscoveryPrompt(input: DiscoverAppBlueprintInput): string {
   const data = {
     businessDescription: input.description,
+    visualDirection: input.visualDirection ?? "",
     profile: {
       businessName: input.profile.businessName,
       businessType: input.profile.businessType,
@@ -108,6 +112,7 @@ export function buildDiscoveryPrompt(input: DiscoverAppBlueprintInput): string {
     "- Setup form must let the customer configure the app before generation: include ONLY scalar configuration questions for configuration the brief explicitly requests (and bind them to entity fields when they configure a concrete field) plus table questions for seed/master data the brief explicitly mentions. Do not invent setup questions for unrequested features. Every table question must target an entity in the spec and every table column's field must exist on the question's entity.",
     "- Include at least one basic table view per entity unless the brief explicitly requests other view types. Add list/board/calendar views, filters, sort, dashboards, cards, navigation items, workflows, and rules ONLY when the brief explicitly requests them or they are structurally necessary.",
     "- Reference entities via relation fields should use the relation entity key and that entity's key field.",
+    "- Give every blueprint an `app.theme` that makes the app visually distinct and reflects the business, brand, and visual direction: `palette.light` and `palette.dark` with #rrggbb colors (background, surface, text, textMuted, accent, accentForeground, border) plus `typography` (sans | serif | mixed), `density` (compact | comfortable | spacious), and `radius` (sharp | soft | rounded). Every text/accent pair must meet WCAG >= 4.5:1 contrast. Use visual direction when supplied; never apply vertical-specific presets or copy a boilerplate palette.",
     "",
     "DATA:",
     "```json",
@@ -232,6 +237,7 @@ export function fallbackBlueprint(input: DiscoverAppBlueprintInput): AppBlueprin
         tagline,
         timezone: "UTC",
         currency: "USD",
+        theme: fallbackAppTheme(`${name}|${input.visualDirection ?? ""}`),
       },
       entities: [
         {
@@ -547,6 +553,8 @@ export async function discoverAppBlueprint(
   const normalizedInput: DiscoverAppBlueprintInput = {
     ...input,
     description,
+    visualDirection:
+      typeof input.visualDirection === "string" ? input.visualDirection.trim() : "",
     profile: {
       businessName: input.profile?.businessName ?? "",
       businessType: input.profile?.businessType ?? "",

@@ -48,6 +48,7 @@ export default async function OrgSetupPage({
         businessName={org.name}
         profile={profile}
         initialDescription={initialDescription}
+        initialVisualDirection={latest?.visualDirection ?? ""}
         initialRevision={latest}
         revisionCount={revisions.length}
       />

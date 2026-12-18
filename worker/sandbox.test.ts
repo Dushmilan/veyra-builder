@@ -303,6 +303,30 @@ describeSandbox("sandbox filesystem isolation", () => {
     }
   });
 
+  test("linked worktree .git gitfile is read-only inside the sandbox", () => {
+    const s = mkScratch("gitfile");
+    const gitfile = join(s.work, ".git");
+    const original = "gitdir: /host/mirror.git/worktrees/demo\n";
+    writeFileSync(gitfile, original, "utf8");
+    try {
+      const r = runBoxed({
+        work: s.work,
+        home: s.home,
+        command: "/bin/sh",
+        cmdArgs: [
+          "-c",
+          "rm -f .git 2>/dev/null; printf tamper > .git 2>/dev/null; cat .git",
+        ],
+        sandboxEnv: { PATH: "/usr/bin:/bin", HOME: s.home },
+      });
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain(original.trim());
+      expect(readFileSync(gitfile, "utf8")).toBe(original);
+    } finally {
+      rmSync(s.root, { recursive: true, force: true });
+    }
+  });
+
   test("sandbox env is allowlisted: host secrets do not cross", () => {
     const s = mkScratch("env");
     try {

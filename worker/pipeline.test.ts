@@ -1970,7 +1970,12 @@ describe("correction evidence package and implement prompt", () => {
     expect(prompt).toMatch(/whole-repository exploration/i);
     expect(prompt).toMatch(/repeated failing commands/i);
     expect(prompt).toMatch(/do not rerun full builds or test suites/i);
-    expect(prompt).toMatch(/commit promptly, and finish/i);
+    expect(prompt).toMatch(/finish promptly/i);
+    expect(prompt).toMatch(/do not run git commands or modify\/delete `?\.git`?/i);
+    expect(prompt).toMatch(/pipeline commits your (worktree )?changes on your behalf/i);
+    expect(prompt).not.toMatch(/commit promptly/i);
+    expect(prompt).not.toMatch(/and commit your changes/i);
+    expect(prompt).not.toMatch(/and commit the result/i);
     expect(prompt).toMatch(/first edit early/i);
     expect(prompt).not.toMatch(/new migration files are allowed/i);
     expect(prompt).toMatch(/no new, edited, or deleted migrations/i);

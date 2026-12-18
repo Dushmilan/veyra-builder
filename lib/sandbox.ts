@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -476,6 +477,17 @@ export function buildSandboxArgv(
     // Non-fatal: non-node commands don't need this.
   }
   args.push(target.worktreeReadOnly ? "--ro-bind" : "--bind", target.worktree, target.worktree);
+  // Linked-worktree metadata is a host gitfile pointing outside the sandbox.
+  // Re-bind it read-only over the rw worktree bind so an agent cannot delete
+  // or replace it with a standalone `git init` repository.
+  if (!target.worktreeReadOnly) {
+    const gitEntry = join(target.worktree, ".git");
+    try {
+      if (lstatSync(gitEntry).isFile()) args.push("--ro-bind", gitEntry, gitEntry);
+    } catch {
+      // Missing .git is handled fail-closed by the pre-run worktree guard.
+    }
+  }
   for (const p of target.extraRoBinds ?? []) args.push("--ro-bind", p, p);
   args.push("--bind", target.home, target.home);
   for (const p of target.extraRwBinds ?? []) args.push("--bind", p, p);

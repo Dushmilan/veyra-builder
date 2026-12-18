@@ -702,6 +702,84 @@ describe("pipeline resume", () => {
     expect(h.calls.promote).toEqual([]);
   });
 
+  test("opt-in transient retry auto-resumes a review idle timeout once, bounded and fail-closed", async () => {
+    const prevMax = process.env.BUILDER_TRANSIENT_RETRY_MAX;
+    const prevBackoff = process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS;
+    process.env.BUILDER_TRANSIENT_RETRY_MAX = "1";
+    process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS = "0";
+    try {
+      const slug = "transient-retry-success-org";
+      const { feedbackIds } = await seedOrg(slug);
+      const h = harness();
+      const originalReview = h.deps.runReview!;
+      let reviewCalls = 0;
+      h.deps.runReview = async (args) => {
+        reviewCalls += 1;
+        if (reviewCalls === 1) {
+          throw new Error("review idle timeout: no OpenCode event for 600000ms");
+        }
+        return originalReview(args);
+      };
+      const iterationId = createIteration(slug, feedbackIds);
+
+      await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+      expect(iterationRow(iterationId).status).toBe("completed");
+      expect(reviewCalls).toBe(2);
+      expect(h.calls.review).toHaveLength(1);
+      expect(h.calls.implement).toHaveLength(1);
+      expect(h.calls.capture).toHaveLength(1);
+      expect(h.calls.promote).toEqual([iterationRow(iterationId).version_id]);
+    } finally {
+      if (prevMax === undefined) delete process.env.BUILDER_TRANSIENT_RETRY_MAX;
+      else process.env.BUILDER_TRANSIENT_RETRY_MAX = prevMax;
+      if (prevBackoff === undefined) delete process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS;
+      else process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS = prevBackoff;
+    }
+  });
+
+  test("transient retry budget exhausted stays paused until explicit operator resume", async () => {
+    const prevMax = process.env.BUILDER_TRANSIENT_RETRY_MAX;
+    const prevBackoff = process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS;
+    process.env.BUILDER_TRANSIENT_RETRY_MAX = "1";
+    process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS = "0";
+    try {
+      const slug = "transient-retry-exhausted-org";
+      const { feedbackIds } = await seedOrg(slug);
+      const h = harness();
+      const originalReview = h.deps.runReview!;
+      let reviewCalls = 0;
+      h.deps.runReview = async (args) => {
+        reviewCalls += 1;
+        if (reviewCalls <= 2) {
+          throw new Error("review idle timeout: no OpenCode event for 600000ms");
+        }
+        return originalReview(args);
+      };
+      const iterationId = createIteration(slug, feedbackIds);
+
+      await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+      const paused = iterationRow(iterationId);
+      expect(paused.status).toBe("paused");
+      expect(paused.error).toMatch(/review idle timeout: no OpenCode event/);
+      expect(reviewCalls).toBe(2);
+      expect(h.calls.review).toHaveLength(0);
+      expect(h.calls.promote).toEqual([]);
+      expect(resumePoint(iterationId)).toEqual({ attempt: 0, stage: "review" });
+
+      await resumeIteration(iterationId, h.deps);
+      expect(iterationRow(iterationId).status).toBe("completed");
+      expect(reviewCalls).toBe(3);
+      expect(h.calls.review).toHaveLength(1);
+    } finally {
+      if (prevMax === undefined) delete process.env.BUILDER_TRANSIENT_RETRY_MAX;
+      else process.env.BUILDER_TRANSIENT_RETRY_MAX = prevMax;
+      if (prevBackoff === undefined) delete process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS;
+      else process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS = prevBackoff;
+    }
+  });
+
   test("review idle timeout is an infra pause at review with candidate preserved and resume restarts review", async () => {
     const slug = "review-idle-timeout-org";
     const { versionId: activeBefore, feedbackIds } = await seedOrg(slug);
@@ -1879,6 +1957,10 @@ describe("correction evidence package and implement prompt", () => {
     expect(prompt).toMatch(/background servers/i);
     expect(prompt).toContain("find /");
     expect(prompt).toMatch(/unrelated files/i);
+    expect(prompt).toMatch(/whole-repository exploration/i);
+    expect(prompt).toMatch(/repeated failing commands/i);
+    expect(prompt).toMatch(/do not rerun full builds or test suites/i);
+    expect(prompt).toMatch(/commit promptly, and finish/i);
     expect(prompt).toMatch(/first edit early/i);
     expect(prompt).not.toMatch(/new migration files are allowed/i);
     expect(prompt).toMatch(/no new, edited, or deleted migrations/i);
@@ -3073,7 +3155,8 @@ describe("deterministic acceptance checks in the review stage", () => {
     const row = iterationRow(iterationId);
     expect(row.status).toBe("completed");
     expect(h.calls.implement.length).toBe(2);
-    expect(h.calls.review.length).toBe(2);
+    // Attempt 0 fails deterministic acceptance checks, so the LLM review is skipped.
+    expect(h.calls.review.length).toBe(1);
     expect(h.calls.discard.length).toBe(1);
     expect(h.calls.promote).toEqual([row.version_id]);
     expect(JSON.parse(row.review_json!)).toMatchObject({ verdict: "pass", defects: [] });
@@ -3149,7 +3232,8 @@ describe("deterministic acceptance checks in the review stage", () => {
     expect(row.attempt).toBe(2);
     expect(h.calls.promote).toEqual([]);
     expect(activeVersionId(slug)).toBe(activeBefore);
-    expect(h.calls.review.length).toBe(3);
+    // Every attempt failed deterministic acceptance checks before any LLM review.
+    expect(h.calls.review.length).toBe(0);
 
     const latest = getDb()
       .prepare(
@@ -3215,11 +3299,13 @@ describe("deterministic acceptance checks in the review stage", () => {
     await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, brief, deps: h.deps });
     expect(iterationRow(iterationId).status).toBe("escalated");
     expect(activeVersionId(slug)).toBe(activeBefore);
+    expect(h.calls.review.length).toBe(0);
 
     await retryEscalated(iterationId, h.deps);
     const done = iterationRow(iterationId);
     expect(done.status).toBe("completed");
     expect(done.attempt).toBe(0);
+    expect(h.calls.review.length).toBe(1);
     expect(h.calls.promote).toEqual([done.version_id]);
     expect(JSON.parse(done.review_json!)).toMatchObject({ verdict: "pass", defects: [] });
   });

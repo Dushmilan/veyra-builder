@@ -1105,6 +1105,8 @@ describe("computeIterationPerf", () => {
     const markdown = formatPerfReport(report);
     expect(markdown).toContain("# Iteration Performance Report");
     expect(markdown).toContain("## Summary");
+    expect(markdown).toContain("## Latency SLOs");
+    expect(markdown).toContain("| activePipeline |");
     expect(markdown).toContain("## Stage timings");
     expect(markdown).toContain("## Validation checks");
     expect(markdown).toContain("## Iterations");

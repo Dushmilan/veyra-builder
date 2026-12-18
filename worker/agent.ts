@@ -81,6 +81,8 @@ export const DEFAULT_STAGNATION_MS = 3 * 60_000;
  * means the run is stalled. Env 0 disables the watchdog.
  */
 export const DEFAULT_REVIEW_IDLE_TIMEOUT_MS = 4 * 60_000;
+/** Default max tool calls in a vision-only review turn (0 disables the guard). */
+export const DEFAULT_REVIEW_MAX_TOOL_CALLS = 8;
 /** Grace between SIGTERM and SIGKILL when a stagnation guard fires. */
 export const STAGNATION_TERM_GRACE_MS = 1_000;
 export const DEFAULT_USAGE_POLL_MS = 15_000;
@@ -132,6 +134,18 @@ export function reviewIdleTimeoutMs(env: Partial<NodeJS.ProcessEnv> = process.en
   return (
     parseNonNegativeEnvInt(env, "BUILDER_REVIEW_IDLE_TIMEOUT_MS") ??
     DEFAULT_REVIEW_IDLE_TIMEOUT_MS
+  );
+}
+
+/**
+ * Max tool calls allowed in a review turn (`BUILDER_REVIEW_MAX_TOOL_CALLS`,
+ * default 8). Review is vision-only; more tool calls than this kill the run.
+ * 0 disables the guard; invalid values fall back to the default.
+ */
+export function reviewMaxToolCalls(env: Partial<NodeJS.ProcessEnv> = process.env): number {
+  return (
+    parseNonNegativeEnvInt(env, "BUILDER_REVIEW_MAX_TOOL_CALLS") ??
+    DEFAULT_REVIEW_MAX_TOOL_CALLS
   );
 }
 
@@ -306,7 +320,7 @@ export function assertAgentCredential(source: string = authSourcePath()): string
  */
 export function ensureAgentHome(
   slug: string,
-  model: string = process.env.BUILDER_AGENT_MODEL ?? "opencode-go/muse-ember-1.1-free"
+  model: string = process.env.BUILDER_AGENT_MODEL ?? "opencode-go/deepseek-v4.1-flash"
 ): string {
   const home = agentHomeDir(slug);
   mkdirSync(join(home, ".config", "opencode"), { recursive: true });
@@ -1000,12 +1014,14 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   const maxBeforeEdit = maxToolCallsBeforeEdit(process.env);
   const noEditBudgetMs = stagnationMs(process.env);
   const reviewIdleBudgetMs = reviewIdleTimeoutMs(process.env);
+  const reviewToolBudget = reviewMaxToolCalls(process.env);
   const pollMs = usagePollIntervalMs(process.env);
   let polledTotal = 0;
   let lastActivityWrite = 0;
 
   let stagnationError: Error | null = null;
   let reviewIdleError: Error | null = null;
+  let reviewToolError: Error | null = null;
   let timedOut = false;
   let childClosed = false;
   let spawned: Spawned | null = null;
@@ -1072,6 +1088,25 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     const elapsed = Date.now() - startedAt;
     reviewIdleError = new Error(
       `review idle timeout: no OpenCode event for ${reviewIdleBudgetMs}ms (BUILDER_REVIEW_IDLE_TIMEOUT_MS, elapsed_ms=${elapsed})`
+    );
+    clearReviewIdleTimer();
+    if (wallTimer) {
+      clearTimeout(wallTimer);
+      wallTimer = null;
+    }
+    const pid = spawned?.child.pid;
+    if (pid && !childClosed) {
+      killProcessGroup(pid, "SIGTERM");
+      escalationTimer = setTimeout(() => {
+        if (!childClosed) killProcessGroup(pid, "SIGKILL");
+      }, STAGNATION_TERM_GRACE_MS);
+    }
+  };
+
+  const failReviewToolBudget = (): void => {
+    if (reviewToolError || timedOut || childClosed) return;
+    reviewToolError = new Error(
+      `review tool-call budget exceeded: ${stats.toolCalls} tool calls (BUILDER_REVIEW_MAX_TOOL_CALLS=${reviewToolBudget})`
     );
     clearReviewIdleTimer();
     if (wallTimer) {
@@ -1168,6 +1203,14 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
         seenToolIds.add(tool.id);
       }
       stats.toolCalls += 1;
+      if (
+        role === "review" &&
+        reviewToolBudget > 0 &&
+        stats.toolCalls > reviewToolBudget
+      ) {
+        failReviewToolBudget();
+        return;
+      }
       if (tool.isEdit) {
         stats.editCalls += 1;
         if (stats.firstEditMs === null) {
@@ -1283,6 +1326,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       escalationTimer = null;
     }
     if (stagnationError) throw stagnationError;
+    if (reviewToolError) throw reviewToolError;
     if (reviewIdleError) throw reviewIdleError;
     if (code !== 0) {
       const why = timedOut ? ` (wall-clock timeout ${Math.round(timeoutMs / 1000)}s)` : " (SIGKILL: budget kill? see ledger)";
@@ -1329,14 +1373,14 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       killProcessGroup(spawned.child.pid as number, "SIGKILL");
       await spawned.done.catch(() => {});
     }
-    const status = stagnationError
+    const status = stagnationError || reviewToolError
       ? "stagnation"
       : reviewIdleError
         ? "timeout"
         : timedOut
           ? "timeout"
           : "failed";
-    const reported = stagnationError ?? reviewIdleError ?? err;
+    const reported = stagnationError ?? reviewToolError ?? reviewIdleError ?? err;
     // Capture session usage for every failure path where a session id was
     // observed. Keep this independent of finishAgentRun so a failing export
     // or ledger write can never drop status/duration/count/error telemetry.

@@ -2,7 +2,7 @@ export type AgentRole = "plan" | "implement" | "review";
 
 const DEFAULTS: Record<AgentRole, string> = {
   plan: "opencode-go/glm-5.3",
-  implement: "opencode-go/muse-ember-1.1-free",
+  implement: "opencode-go/deepseek-v4.1-flash",
   review: "opencode-go/deepseek-v4.1-flash",
 };
 

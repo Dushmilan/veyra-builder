@@ -280,8 +280,10 @@ describe("runReview", () => {
     expect(readFileSync(files[2], "utf8")).toBe("CANDBYTES2");
 
     const prompt = call.prompt;
-    // Prompt-injection guard + contract + schema + sequential ids.
+    // Prompt-injection guard + vision-only boundary + contract + schema + sequential ids.
     expect(prompt).toMatch(/untrusted/i);
+    expect(prompt).toMatch(/VISION-ONLY REVIEW MODE/i);
+    expect(prompt).toMatch(/Do not run shell commands, search or read the repository, or call tools/i);
     expect(prompt).toContain("Add a project summary card to the dashboard");
     expect(prompt).toContain("Summary card is visible above the fold");
     expect(prompt).toContain("verdict");

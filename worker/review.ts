@@ -254,6 +254,10 @@ function buildReviewPrompt(
     "You are the visual review stage of a software delivery pipeline. The attached images are, in order, first the REFERENCE screenshots (previous approved version) and then the CANDIDATE screenshots (new build under review). Judge the candidate against its paired reference and against the task contract below."
   );
   lines.push("");
+  lines.push(
+    "VISION-ONLY REVIEW MODE: Judge only the attached screenshots, capture evidence, and task contract below. Do not run shell commands, search or read the repository, or call tools; return the JSON verdict immediately after viewing the images."
+  );
+  lines.push("");
   lines.push("ATTACHED IMAGES");
   if (referenceFiles.length > 0) {
     lines.push("Reference screenshots (previous approved version), in order:");

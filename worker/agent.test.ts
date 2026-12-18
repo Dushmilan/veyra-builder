@@ -19,7 +19,9 @@ import {
   parseRunOutputText,
   parseSessionExport,
   parseToolCallEvent,
+  DEFAULT_REVIEW_MAX_TOOL_CALLS,
   reviewIdleTimeoutMs,
+  reviewMaxToolCalls,
   runAgent,
   stagnationMs,
   usagePollIntervalMs,
@@ -1132,6 +1134,15 @@ describe("agent stream parser and guard config", () => {
     expect(reviewIdleTimeoutMs({ BUILDER_REVIEW_IDLE_TIMEOUT_MS: "0" })).toBe(0);
     expect(reviewIdleTimeoutMs({ BUILDER_REVIEW_IDLE_TIMEOUT_MS: "-1" })).toBe(240_000);
     expect(reviewIdleTimeoutMs({ BUILDER_REVIEW_IDLE_TIMEOUT_MS: "abc" })).toBe(240_000);
+    expect(reviewMaxToolCalls({})).toBe(DEFAULT_REVIEW_MAX_TOOL_CALLS);
+    expect(reviewMaxToolCalls({ BUILDER_REVIEW_MAX_TOOL_CALLS: "4" })).toBe(4);
+    expect(reviewMaxToolCalls({ BUILDER_REVIEW_MAX_TOOL_CALLS: "0" })).toBe(0);
+    expect(reviewMaxToolCalls({ BUILDER_REVIEW_MAX_TOOL_CALLS: "-1" })).toBe(
+      DEFAULT_REVIEW_MAX_TOOL_CALLS
+    );
+    expect(reviewMaxToolCalls({ BUILDER_REVIEW_MAX_TOOL_CALLS: "abc" })).toBe(
+      DEFAULT_REVIEW_MAX_TOOL_CALLS
+    );
   });
 });
 
@@ -1615,6 +1626,47 @@ describe("agent guardrails and telemetry", () => {
         expect(row?.status).toBe("success");
         expect(row?.tool_calls).toBe(3);
         expect(row?.edit_calls).toBe(0);
+      }
+    );
+  }, 60_000);
+
+  test("review tool-call budget kills an over-budget vision review and records telemetry", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [
+            scriptedInfo("ses_review_budget"),
+            scriptedTool("r1", "bash", "ses_review_budget"),
+            scriptedTool("r2", "read", "ses_review_budget"),
+            scriptedTool("r3", "grep", "ses_review_budget"),
+          ],
+          after: "sleep 30",
+        }),
+        BUILDER_REVIEW_MAX_TOOL_CALLS: "2",
+      },
+      async () => {
+        const started = Date.now();
+        await expect(
+          runAgent({
+            slug: "review-tool-budget",
+            prompt: "review it",
+            budget: 100_000,
+            role: "review",
+            timeoutMs: 10_000,
+          })
+        ).rejects.toThrow(
+          /^review tool-call budget exceeded: 3 tool calls \(BUILDER_REVIEW_MAX_TOOL_CALLS=2\)/
+        );
+        expect(Date.now() - started).toBeLessThan(5_000);
+        const row = readRunTelemetry("review-tool-budget");
+        expect(row?.status).toBe("stagnation");
+        expect(row?.tool_calls).toBe(3);
+        expect(row?.edit_calls).toBe(0);
+        expect(row?.error).toMatch(/^review tool-call budget exceeded:/);
+        expect(row?.finished_at).toMatch(/Z$/);
+        expectFailureUsageRecorded("review-tool-budget");
       }
     );
   }, 60_000);

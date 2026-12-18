@@ -144,7 +144,7 @@ export function providerForModel(model: string): string {
  * assertAgentCredential for missing/empty files.
  */
 export function readHostCredential(
-  model: string = process.env.BUILDER_AGENT_MODEL ?? "opencode-go/muse-ember-1.1-free",
+  model: string = process.env.BUILDER_AGENT_MODEL ?? "opencode-go/deepseek-v4.1-flash",
   source: string = hostAuthPath()
 ): ScopedCredential {
   let raw: string;

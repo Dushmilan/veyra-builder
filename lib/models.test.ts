@@ -3,7 +3,7 @@ import { agentTimeoutMs, assertModelId, modelForRole, resolveStageTimeoutMs } fr
 
 test("defaults per role", () => {
   expect(modelForRole("plan", {})).toBe("opencode-go/glm-5.3");
-  expect(modelForRole("implement", {})).toBe("opencode-go/muse-ember-1.1-free");
+  expect(modelForRole("implement", {})).toBe("opencode-go/deepseek-v4.1-flash");
   expect(modelForRole("review", {})).toBe("opencode-go/deepseek-v4.1-flash");
 });
 test("env overrides win", () => {

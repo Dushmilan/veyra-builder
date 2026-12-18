@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { existsSync } from "node:fs";
 import { getDb } from "./db";
+import { evaluateLatencySlo, formatLatencySlo } from "./latency-slo";
 
 /**
  * P3 observability: read-only latency/quality aggregation from the Builder
@@ -1728,6 +1729,12 @@ export function formatPerfReport(report: PerfReport): string {
         )} | ${fmtNumber(m.editCalls, 0)} | ${fmtMs(m.firstEditAvgMs)} |`
       );
     }
+  }
+
+  const slo = formatLatencySlo(evaluateLatencySlo(report));
+  if (slo) {
+    lines.push("");
+    lines.push(slo);
   }
 
   if (s.stageStats.length > 0) {

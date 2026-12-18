@@ -40,6 +40,7 @@ import {
 } from "../lib/review-captures";
 import { runAgent as realRunAgent, type AgentResult, type RunAgentArgs } from "./agent";
 import { resolveStageTimeoutMs, type AgentRole } from "../lib/models";
+import { isTransientInfraError, transientRetryBackoffMs, transientRetryMax } from "../lib/transient-retry";
 import { buildSeedPlan, seedPreviewDb, seedUuid } from "../lib/seed";
 import type { BusinessProfile } from "../lib/seed-templates/types";
 import { validateAppSpec, type AppSpec } from "../lib/app-spec";
@@ -824,6 +825,8 @@ const IMPLEMENT_GUARDRAILS = [
   "- Do NOT search the whole filesystem (`find /`, `locate`, or broad scans outside the worktree).",
   "- Do NOT rewrite unrelated files; keep edits minimal and inside the task contract.",
   "- Work from the code in the worktree and any attached evidence files.",
+  "- Stay targeted: avoid whole-repository exploration, repeated reads of the same files, and repeated failing commands; the pipeline owns gates and review.",
+  "- Do not rerun full builds or test suites unless the contract requires verification; make the minimal in-scope edit, commit promptly, and finish.",
   "- Make the first edit early rather than spending the turn exploring, and commit your changes.",
 ].join("\n");
 
@@ -1279,6 +1282,7 @@ interface ExecContext {
   feedbackIds: number[];
   profile?: unknown;
   deps: ResolvedDeps;
+  rawDeps: PipelineDeps;
   contract: TaskContract | null;
   commitSha: string | null;
   validation: ValidationResult | null;
@@ -2482,44 +2486,46 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
     return { type: "infra", stageId, error: `acceptance checks crashed: ${errMessage(err)}` };
   }
 
-  let report: ReviewReport;
-  try {
-    report = await ctx.deps.runReview({
-      slug: ctx.slug,
-      iterationId: ctx.iterationId,
-      attempt,
-      contract: ctx.contract,
-      candidateShots,
-      referenceShots,
-      budget: ctx.deps.tokenBudget,
-      timeoutMs: stageTimeoutFor(ctx, "review"),
-      runAgentFn: ctx.deps.runAgent,
-      contextDedup: ctx.contextDedup.variant,
-      onMeasure: (measurement) => {
-        if (!ctx.experiment) return;
-        ctx.experiment.recordPrompt("review", measurement.prompt);
-        ctx.experiment.recordTurn("review", measurement.durationMs, measurement.usage);
-      },
-    });
-  } catch (err) {
-    const message = errMessage(err);
-    return {
-      type: "infra",
-      stageId,
-      error: message,
-      artifact: failureArtifact(ctx, "review", attempt, message),
-    };
-  }
-
+  // Deterministic acceptance failures fail fast: skip the expensive vision
+  // LLM review and go straight to the correction/escalation path with
+  // synthetic blocking defects.
   const acceptanceFailed = acceptance.applicable && !acceptance.ok;
+  let report: ReviewReport;
   if (acceptanceFailed) {
-    const synthetic = acceptanceFailuresToDefects(acceptance.failures, candidateShots);
     report = {
       verdict: "correction",
-      defects: [...report.defects, ...synthetic],
+      defects: acceptanceFailuresToDefects(acceptance.failures, candidateShots),
       acceptanceFailed: true,
       acceptanceChecks: acceptance,
     };
+  } else {
+    try {
+      report = await ctx.deps.runReview({
+        slug: ctx.slug,
+        iterationId: ctx.iterationId,
+        attempt,
+        contract: ctx.contract,
+        candidateShots,
+        referenceShots,
+        budget: ctx.deps.tokenBudget,
+        timeoutMs: stageTimeoutFor(ctx, "review"),
+        runAgentFn: ctx.deps.runAgent,
+        contextDedup: ctx.contextDedup.variant,
+        onMeasure: (measurement) => {
+          if (!ctx.experiment) return;
+          ctx.experiment.recordPrompt("review", measurement.prompt);
+          ctx.experiment.recordTurn("review", measurement.durationMs, measurement.usage);
+        },
+      });
+    } catch (err) {
+      const message = errMessage(err);
+      return {
+        type: "infra",
+        stageId,
+        error: message,
+        artifact: failureArtifact(ctx, "review", attempt, message),
+      };
+    }
   }
   ctx.report = report;
   updateIterationColumns(ctx.iterationId, { reviewJson: report });
@@ -2737,14 +2743,34 @@ function escalateIteration(ctx: ExecContext, summary: string): void {
   for (const fid of ctx.feedbackIds) settleFeedback(ctx.iterationId, fid, "needs-clarification", truncate(summary, 4000));
 }
 
-function pauseAt(
+async function pauseAt(
   ctx: ExecContext,
   stageId: number,
   error: string,
   artifact?: Record<string, unknown>
-): void {
+): Promise<void> {
   failStage(stageId, error, artifact);
   transitionIteration(ctx.iterationId, "paused", { error: truncate(error, 4000) });
+  const retryMax = transientRetryMax(process.env);
+  if (retryMax <= 0 || !isTransientInfraError(error)) return;
+  const stage = getDb()
+    .prepare("SELECT iteration_id, attempt, stage FROM iteration_stages WHERE id = ?")
+    .get(stageId) as { iteration_id: number; attempt: number; stage: string } | undefined;
+  if (!stage) return;
+  const failed = getDb()
+    .prepare(
+      "SELECT COUNT(*) AS count FROM iteration_stages WHERE iteration_id = ? AND attempt = ? AND stage = ? AND status = 'failed'"
+    )
+    .get(stage.iteration_id, stage.attempt, stage.stage) as { count: number };
+  if (failed.count > retryMax) return;
+  const backoff = transientRetryBackoffMs(process.env);
+  if (backoff > 0) await new Promise((resolve) => setTimeout(resolve, backoff));
+  try {
+    await resumeIteration(ctx.iterationId, ctx.rawDeps);
+  } catch {
+    // If resume fails, leave the iteration paused with the original pause
+    // point/error intact so an operator can resume safely.
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2799,7 +2825,7 @@ async function executePipeline(
       const out = await runPlanStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error, out.artifact);
+        await pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
     } else if (!ctx.contract) {
@@ -2812,7 +2838,7 @@ async function executePipeline(
       const out = await runImplementStage(ctx, attempt, correction, resetPlan);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error, out.artifact);
+        await pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
     } else {
@@ -2828,7 +2854,7 @@ async function executePipeline(
         });
         if (isIterationCancelled(ctx.iterationId)) return;
         if (out.type === "infra") {
-          pauseAt(ctx, out.stageId, out.error, out.artifact);
+          await pauseAt(ctx, out.stageId, out.error, out.artifact);
           return;
         }
       }
@@ -2839,7 +2865,7 @@ async function executePipeline(
       const out = await runGatesStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error, out.artifact);
+        await pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
       if (out.type === "correction") {
@@ -2883,7 +2909,7 @@ async function executePipeline(
       const out = await runStageStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error, out.artifact);
+        await pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
     } else {
@@ -2896,7 +2922,7 @@ async function executePipeline(
         const out = await runStageStage(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (out.type === "infra") {
-          pauseAt(ctx, out.stageId, out.error, out.artifact);
+          await pauseAt(ctx, out.stageId, out.error, out.artifact);
           return;
         }
       }
@@ -2910,14 +2936,14 @@ async function executePipeline(
         const respawn = await ensureCandidateRespawned(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (respawn.type === "infra") {
-          pauseAt(ctx, respawn.stageId, respawn.error, respawn.artifact);
+          await pauseAt(ctx, respawn.stageId, respawn.error, respawn.artifact);
           return;
         }
       }
       const out = await runCaptureStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error, out.artifact);
+        await pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
     } else {
@@ -2932,7 +2958,7 @@ async function executePipeline(
           const out = await runCaptureStage(ctx, attempt);
           if (isIterationCancelled(ctx.iterationId)) return;
           if (out.type === "infra") {
-            pauseAt(ctx, out.stageId, out.error, out.artifact);
+            await pauseAt(ctx, out.stageId, out.error, out.artifact);
             return;
           }
         }
@@ -2947,14 +2973,14 @@ async function executePipeline(
         const respawn = await ensureCandidateRespawned(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (respawn.type === "infra") {
-          pauseAt(ctx, respawn.stageId, respawn.error, respawn.artifact);
+          await pauseAt(ctx, respawn.stageId, respawn.error, respawn.artifact);
           return;
         }
       }
       const out = await runReviewStage(ctx, attempt);
       if (isIterationCancelled(ctx.iterationId)) return;
       if (out.type === "infra") {
-        pauseAt(ctx, out.stageId, out.error, out.artifact);
+        await pauseAt(ctx, out.stageId, out.error, out.artifact);
         return;
       }
       if (out.type === "correction") {
@@ -2997,7 +3023,7 @@ async function executePipeline(
           } catch (err) {
             if (isIterationCancelled(ctx.iterationId)) return;
             const sid = startStage(ctx.iterationId, attempt, "review");
-            pauseAt(ctx, sid, `discard candidate failed: ${errMessage(err)}`);
+            await pauseAt(ctx, sid, `discard candidate failed: ${errMessage(err)}`);
             return;
           }
           if (isIterationCancelled(ctx.iterationId)) return;
@@ -3025,7 +3051,7 @@ async function executePipeline(
         const respawn = await ensureCandidateRespawned(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (respawn.type === "infra") {
-          pauseAt(ctx, respawn.stageId, respawn.error, respawn.artifact);
+          await pauseAt(ctx, respawn.stageId, respawn.error, respawn.artifact);
           return;
         }
       }
@@ -3033,7 +3059,7 @@ async function executePipeline(
         const out = await runReviewStage(ctx, attempt);
         if (isIterationCancelled(ctx.iterationId)) return;
         if (out.type === "infra") {
-          pauseAt(ctx, out.stageId, out.error, out.artifact);
+          await pauseAt(ctx, out.stageId, out.error, out.artifact);
           return;
         }
         if (out.type === "correction") {
@@ -3048,7 +3074,7 @@ async function executePipeline(
     const out = await runPromoteStage(ctx, attempt);
     if (isIterationCancelled(ctx.iterationId)) return;
     if (out.type === "infra") {
-      pauseAt(ctx, out.stageId, out.error, out.artifact);
+      await pauseAt(ctx, out.stageId, out.error, out.artifact);
       return;
     }
     if (out.type === "correction") {
@@ -3116,6 +3142,7 @@ function baseContext(args: {
     feedbackIds: args.feedbackIds,
     profile,
     deps,
+    rawDeps: args.deps ?? {},
     contract: null,
     commitSha: null,
     validation: null,

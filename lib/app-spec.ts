@@ -117,6 +117,36 @@ export const APP_CARD_TYPES = ["metric", "list"] as const;
 
 export type AppCardType = (typeof APP_CARD_TYPES)[number];
 
+export const APP_THEME_TYPOGRAPHY = ["sans", "serif", "mixed"] as const;
+export type AppThemeTypography = (typeof APP_THEME_TYPOGRAPHY)[number];
+
+export const APP_THEME_DENSITIES = ["compact", "comfortable", "spacious"] as const;
+export type AppThemeDensity = (typeof APP_THEME_DENSITIES)[number];
+
+export const APP_THEME_RADII = ["sharp", "soft", "rounded"] as const;
+export type AppThemeRadius = (typeof APP_THEME_RADII)[number];
+
+/** Accessible six-color palette applied to every generated app surface. */
+export interface AppThemePalette {
+  background: string;
+  surface: string;
+  text: string;
+  textMuted: string;
+  accent: string;
+  accentForeground: string;
+  border: string;
+}
+
+export interface AppTheme {
+  palette: {
+    light: AppThemePalette;
+    dark: AppThemePalette;
+  };
+  typography?: AppThemeTypography;
+  density?: AppThemeDensity;
+  radius?: AppThemeRadius;
+}
+
 export type JsonValue =
   | string
   | number
@@ -130,6 +160,7 @@ export interface AppConfig {
   tagline: string;
   timezone: string;
   currency: string;
+  theme?: AppTheme;
 }
 
 export interface AppFieldConstraints {
@@ -419,7 +450,20 @@ const TOP_LEVEL_KEYS = new Set([
   "dashboards",
   "navigation",
 ]);
-const APP_KEYS = new Set(["name", "tagline", "timezone", "currency"]);
+const APP_KEYS = new Set(["name", "tagline", "timezone", "currency", "theme"]);
+const THEME_KEYS = new Set(["palette", "typography", "density", "radius"]);
+const THEME_PALETTE_KEYS = new Set(["light", "dark"]);
+const THEME_COLOR_KEYS = [
+  "background",
+  "surface",
+  "text",
+  "textMuted",
+  "accent",
+  "accentForeground",
+  "border",
+] as const;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const MIN_TEXT_CONTRAST = 4.5;
 const ENTITY_KEYS = new Set([
   "key",
   "name",
@@ -697,6 +741,136 @@ function emptyEntityMeta(): EntityMeta {
   return { fields: new Map(), viewKeys: new Set() };
 }
 
+function relativeLuminance(hex: string): number {
+  const channels = [1, 3, 5].map((start) => {
+    const value = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+
+export function contrastRatio(foreground: string, background: string): number {
+  const a = relativeLuminance(foreground);
+  const b = relativeLuminance(background);
+  const light = Math.max(a, b);
+  const dark = Math.min(a, b);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+function readThemeColor(
+  v: Validator,
+  raw: Record<string, unknown>,
+  key: (typeof THEME_COLOR_KEYS)[number],
+  path: string
+): string | undefined {
+  const colorPath = childPath(path, key);
+  if (!hasOwn(raw, key) || raw[key] === undefined) {
+    v.add(colorPath, "is required");
+    return undefined;
+  }
+  const value = raw[key];
+  if (typeof value !== "string") {
+    v.add(colorPath, "must be a #rrggbb hex color string");
+    return undefined;
+  }
+  if (!HEX_COLOR_RE.test(value)) {
+    v.add(colorPath, "must be a #rrggbb hex color");
+    return undefined;
+  }
+  return value.toLowerCase();
+}
+
+function validateThemePalette(
+  v: Validator,
+  raw: unknown,
+  path: string
+): AppThemePalette | undefined {
+  if (!isPlainRecord(raw)) {
+    v.add(path, "must be an object");
+    return undefined;
+  }
+  v.checkAllowedKeys(raw, path, new Set(THEME_COLOR_KEYS));
+  const palette = {} as Record<(typeof THEME_COLOR_KEYS)[number], string | undefined>;
+  for (const key of THEME_COLOR_KEYS) {
+    palette[key] = readThemeColor(v, raw, key, path);
+  }
+  const { background, surface, text, textMuted, accent, accentForeground, border } = palette;
+  if (background && surface && text && textMuted && accent && accentForeground && border) {
+    const checks: Array<[string, string, string, string]> = [
+      ["text", text, background, "background"],
+      ["text", text, surface, "surface"],
+      ["textMuted", textMuted, background, "background"],
+      ["textMuted", textMuted, surface, "surface"],
+      ["accent", accent, background, "background"],
+      ["accent", accent, surface, "surface"],
+      ["accentForeground", accentForeground, accent, "accent"],
+    ];
+    for (const [foregroundKey, foreground, backgroundValue, backgroundKey] of checks) {
+      const ratio = contrastRatio(foreground, backgroundValue);
+      if (ratio < MIN_TEXT_CONTRAST) {
+        v.add(
+          childPath(path, foregroundKey),
+          `contrast ratio against ${backgroundKey} is ${ratio.toFixed(2)}:1; must be at least ${MIN_TEXT_CONTRAST}:1`
+        );
+      }
+    }
+    return { background, surface, text, textMuted, accent, accentForeground, border };
+  }
+  return undefined;
+}
+
+function readThemeEnum<T extends string>(
+  v: Validator,
+  raw: Record<string, unknown>,
+  key: string,
+  allowed: readonly T[],
+  path: string
+): T | undefined {
+  if (!hasOwn(raw, key) || raw[key] === undefined) return undefined;
+  const value = raw[key];
+  if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) {
+    v.add(childPath(path, key), `must be one of ${allowed.join(", ")}`);
+    return undefined;
+  }
+  return value as T;
+}
+
+function validateTheme(v: Validator, raw: unknown, path: string): AppTheme | undefined {
+  if (raw === undefined) return undefined;
+  if (!isPlainRecord(raw)) {
+    v.add(path, "must be an object");
+    return undefined;
+  }
+  v.checkAllowedKeys(raw, path, THEME_KEYS);
+  const palettePath = childPath(path, "palette");
+  if (!hasOwn(raw, "palette") || raw.palette === undefined) {
+    v.add(palettePath, "is required");
+    return undefined;
+  }
+  if (!isPlainRecord(raw.palette)) {
+    v.add(palettePath, "must be an object");
+    return undefined;
+  }
+  const rawPalette = raw.palette;
+  v.checkAllowedKeys(rawPalette, palettePath, THEME_PALETTE_KEYS);
+  const light = hasOwn(rawPalette, "light")
+    ? validateThemePalette(v, rawPalette.light, childPath(palettePath, "light"))
+    : (v.add(childPath(palettePath, "light"), "is required"), undefined);
+  const dark = hasOwn(rawPalette, "dark")
+    ? validateThemePalette(v, rawPalette.dark, childPath(palettePath, "dark"))
+    : (v.add(childPath(palettePath, "dark"), "is required"), undefined);
+  const typography = readThemeEnum(v, raw, "typography", APP_THEME_TYPOGRAPHY, path);
+  const density = readThemeEnum(v, raw, "density", APP_THEME_DENSITIES, path);
+  const radius = readThemeEnum(v, raw, "radius", APP_THEME_RADII, path);
+  if (!light || !dark) return undefined;
+  return {
+    palette: { light, dark },
+    ...(typography !== undefined ? { typography } : {}),
+    ...(density !== undefined ? { density } : {}),
+    ...(radius !== undefined ? { radius } : {}),
+  };
+}
+
 function validateApp(v: Validator, raw: unknown, path: string): AppConfig | undefined {
   if (!isPlainRecord(raw)) {
     v.add(path, "must be an object");
@@ -723,11 +897,13 @@ function validateApp(v: Validator, raw: unknown, path: string): AppConfig | unde
     nonEmpty: true,
     maxLength: APP_SPEC_LIMITS.maxNameLength,
   });
+  const theme = validateTheme(v, raw.theme, childPath(path, "theme"));
   return {
     name: name ?? "",
     tagline: tagline ?? "",
     timezone: timezone ?? "",
     currency: currency ?? "",
+    ...(theme !== undefined ? { theme } : {}),
   };
 }
 

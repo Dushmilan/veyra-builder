@@ -840,6 +840,101 @@ describe("schema, duplicate and dangling reference validation", () => {
     expectError(validateAppSpec(extraApp), /app\.extra/);
   });
 
+  test("accepts and preserves an optional valid app.theme", () => {
+    const spec = minimalSpec();
+    spec.app.theme = {
+      palette: {
+        light: {
+          background: "#f6f1e7",
+          surface: "#fffdf8",
+          text: "#17211b",
+          textMuted: "#4d5a52",
+          accent: "#0f5f4a",
+          accentForeground: "#ffffff",
+          border: "#c9d3cc",
+        },
+        dark: {
+          background: "#0e1512",
+          surface: "#16201b",
+          text: "#eef4ef",
+          textMuted: "#b3c1b8",
+          accent: "#6fd3b0",
+          accentForeground: "#062018",
+          border: "#2c3b34",
+        },
+      },
+      typography: "mixed",
+      density: "comfortable",
+      radius: "soft",
+    };
+    const result = validateAppSpec(spec);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.spec.app.theme).toEqual(spec.app.theme);
+  });
+
+  test("keeps specs without app.theme valid and unchanged", () => {
+    const result = validateAppSpec(minimalSpec());
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.spec.app.theme).toBeUndefined();
+  });
+
+  test("rejects malformed app.theme keys, colors, and enum values", () => {
+    const extras = minimalSpec();
+    extras.app.theme = { palette: undefined, extra: true };
+    expectError(validateAppSpec(extras), /theme.*unknown property "extra"/);
+
+    const badHex = minimalSpec();
+    badHex.app.theme = {
+      palette: {
+        light: { background: "blue", surface: "#fff", text: "#000000", textMuted: "#444444", accent: "#005500", accentForeground: "#ffffff", border: "#cccccc" },
+        dark: { background: "#000000", surface: "#111111", text: "#ffffff", textMuted: "#cccccc", accent: "#00ff00", accentForeground: "#000000", border: "#333333" },
+      },
+    };
+    expectError(validateAppSpec(badHex), /app\.theme\.palette\.light\.background.*#rrggbb/);
+
+    const badMissingDark = minimalSpec();
+    badMissingDark.app.theme = {
+      palette: {
+        light: { background: "#ffffff", surface: "#f5f5f5", text: "#111111", textMuted: "#444444", accent: "#004488", accentForeground: "#ffffff", border: "#cccccc" },
+      },
+    };
+    expectError(validateAppSpec(badMissingDark), /app\.theme\.palette\.dark.*required/);
+
+    const badTypography = minimalSpec();
+    badTypography.app.theme = {
+      palette: {
+        light: { background: "#ffffff", surface: "#f5f5f5", text: "#111111", textMuted: "#444444", accent: "#004488", accentForeground: "#ffffff", border: "#cccccc" },
+        dark: { background: "#000000", surface: "#111111", text: "#ffffff", textMuted: "#cccccc", accent: "#66ccff", accentForeground: "#000000", border: "#333333" },
+      },
+      typography: "comic",
+      density: "cozy",
+      radius: "pill",
+    };
+    expectError(validateAppSpec(badTypography), /typography/);
+    expectError(validateAppSpec(badTypography), /density/);
+    expectError(validateAppSpec(badTypography), /radius/);
+  });
+
+  test("rejects app.theme palettes that fail WCAG text contrast", () => {
+    const lowText = minimalSpec();
+    lowText.app.theme = {
+      palette: {
+        light: { background: "#ffffff", surface: "#f5f5f5", text: "#aaaaaa", textMuted: "#444444", accent: "#004488", accentForeground: "#ffffff", border: "#cccccc" },
+        dark: { background: "#000000", surface: "#111111", text: "#ffffff", textMuted: "#cccccc", accent: "#66ccff", accentForeground: "#000000", border: "#333333" },
+      },
+    };
+    expectError(validateAppSpec(lowText), /app\.theme\.palette\.light\.text.*contrast/i);
+
+    const lowAccentForeground = minimalSpec();
+    lowAccentForeground.app.theme = {
+      palette: {
+        light: { background: "#ffffff", surface: "#f5f5f5", text: "#111111", textMuted: "#444444", accent: "#eeeeee", accentForeground: "#ffffff", border: "#cccccc" },
+        dark: { background: "#000000", surface: "#111111", text: "#ffffff", textMuted: "#cccccc", accent: "#66ccff", accentForeground: "#000000", border: "#333333" },
+      },
+    };
+    expectError(validateAppSpec(lowAccentForeground), /accentForeground.*contrast/i);
+  });
+
   test("rejects unknown field types, select/relation rules and invalid defaults/constraints", () => {
     const unknownType = minimalSpec();
     unknownType.entities[0].fields[0].type = "json";

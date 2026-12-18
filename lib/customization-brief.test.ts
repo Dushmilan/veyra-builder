@@ -211,6 +211,45 @@ describe("customization brief revisions", () => {
     expect(listBriefRevisions(orgId).map((r) => r.revision)).toEqual([2, 1]);
   });
 
+  test("preserves a valid optional app.theme and rejects an invalid theme", () => {
+    const theme = {
+      palette: {
+        light: {
+          background: "#f6f1e7",
+          surface: "#fffdf8",
+          text: "#17211b",
+          textMuted: "#4d5a52",
+          accent: "#0f5f4a",
+          accentForeground: "#ffffff",
+          border: "#c9d3cc",
+        },
+        dark: {
+          background: "#0e1512",
+          surface: "#16201b",
+          text: "#eef4ef",
+          textMuted: "#b3c1b8",
+          accent: "#6fd3b0",
+          accentForeground: "#062018",
+          border: "#2c3b34",
+        },
+      },
+      typography: "mixed",
+      density: "comfortable",
+      radius: "soft",
+    };
+    const blueprint = fixtureBlueprint();
+    blueprint.spec.app = { ...blueprint.spec.app, theme: theme as any };
+    const validated = assertValidBlueprint(blueprint);
+    expect(validated.spec.app.theme).toEqual(theme);
+
+    const bad = fixtureBlueprint();
+    bad.spec.app = {
+      ...bad.spec.app,
+      theme: { ...theme, palette: { ...theme.palette, light: { ...theme.palette.light, text: "#111111", background: "#101010" } } } as any,
+    };
+    expect(() => assertValidBlueprint(bad)).toThrow(/app\.theme\.palette\.light\.text.*contrast/i);
+  });
+
   test("saving blueprint edits without setup data preserves the latest setup data and seed rows", () => {
     const orgId = seedOrg();
     const blueprint = fixtureBlueprint();

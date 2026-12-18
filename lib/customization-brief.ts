@@ -309,14 +309,16 @@ export function assertValidBlueprint(value: unknown): AppBlueprint {
 
   const spec = specRaw as Record<string, unknown>;
   const setup = setupRaw as Record<string, unknown>;
+  const rawApp = spec.app as Record<string, unknown>;
   const normalizedSpec = {
     ...spec,
     specVersion: SPEC_VERSION,
     app: {
-      name: (spec.app as Record<string, unknown>).name as string,
-      tagline: ((spec.app as Record<string, unknown>).tagline as string | undefined) ?? "",
-      timezone: ((spec.app as Record<string, unknown>).timezone as string | undefined) ?? "UTC",
-      currency: ((spec.app as Record<string, unknown>).currency as string | undefined) ?? "USD",
+      name: rawApp.name as string,
+      tagline: (rawApp.tagline as string | undefined) ?? "",
+      timezone: (rawApp.timezone as string | undefined) ?? "UTC",
+      currency: (rawApp.currency as string | undefined) ?? "USD",
+      ...(rawApp.theme !== undefined ? { theme: rawApp.theme } : {}),
     },
     entities: spec.entities as unknown as AppSpec["entities"],
     rules: Array.isArray(spec.rules) ? (spec.rules as AppSpec["rules"]) : [],

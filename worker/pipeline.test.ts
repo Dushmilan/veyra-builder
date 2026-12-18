@@ -2299,7 +2299,9 @@ describe("App Spec v1 runtime integration", () => {
   test("fresh generate stages, applies brief spec+seed (mode apply), then captures; prompts fence brief data", async () => {
     const slug = "brief-gen-org";
     const { feedbackIds } = await seedOrg(slug, []);
-    const brief = briefFixture();
+    const brief = briefFixture({
+      visualDirection: "Deep forest green with warm cream surfaces, generous spacing, and rounded cards.",
+    });
     const contract = contractFixture({
       allowedPaths: ["frontend/**", "app-spec/app.json"],
       appSpec: SAMPLE_SPEC,
@@ -2396,6 +2398,14 @@ describe("App Spec v1 runtime integration", () => {
     expect(implFenced?.[1]).toContain("Acme Corp");
     expect(planPrompt).toContain("app-spec/app.json");
     expect(implementPrompt).toContain("app-spec/app.json");
+    for (const prompt of [planPrompt, implementPrompt]) {
+      expect(prompt).toMatch(/app\.theme/);
+      expect(prompt).toMatch(/visual direction/i);
+      expect(prompt).toMatch(/CSS variables|design tokens/i);
+      expect(prompt).not.toMatch(/preserve baseline architecture depth[^\n]*\bstyling\b/i);
+    }
+    expect(fenced?.[1]).toContain('"visualDirection"');
+    expect(fenced?.[1]).toContain("Deep forest green with warm cream surfaces");
   });
 
   test("apply evaluates create-rule derived seed fields and synchronizes app-spec/seed.json prompts", async () => {
@@ -2435,6 +2445,7 @@ describe("App Spec v1 runtime integration", () => {
       navigation: [{ label: "Inventory", entity: "inventory_items" }],
     };
     const brief = briefFixture({
+      visualDirection: "Clinic blue and soft teal with compact tables and rounded inputs.",
       blueprint: { spec: AMOX_SPEC, setupForm: { sections: [] } },
       seedRows: [
         {
@@ -2481,6 +2492,13 @@ describe("App Spec v1 runtime integration", () => {
     // Brief seed rows themselves stay untouched; derivation happens on the
     // effective apply payload.
     expect(brief.seedRows[0]!.data).not.toHaveProperty("reorder_needed");
+    for (const prompt of [h.calls.plan[0]!.prompt, h.calls.implementPrompts[0]!]) {
+      expect(prompt).toContain("Clinic blue and soft teal");
+      expect(prompt).toMatch(/app\.theme/);
+      expect(prompt).toMatch(/visual direction/i);
+      expect(prompt).toMatch(/CSS variables|design tokens/i);
+      expect(prompt).not.toMatch(/preserve baseline architecture depth[^\n]*\bstyling\b/i);
+    }
   });
 
   test("gates fail closed before stage/capture when app-spec/seed.json has missing derived fields", async () => {

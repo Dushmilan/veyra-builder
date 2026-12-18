@@ -296,6 +296,7 @@ function buildReviewPrompt(
       "- Does the candidate satisfy the contract objective, requirements, and acceptance criteria as rendered?",
       "- Versus the paired reference (where one exists): flag layout, spacing, alignment, typography, or color regressions; missing, duplicated, broken, or distorted elements; and content that changed unexpectedly.",
       "- Flag visual defects on any screenshot: overlapping or clipped elements, overflowing or cut-off text, broken images/icons, unreadable low-contrast text, misaligned controls, and layouts that break at the captured viewport (desktop or mobile).",
+      "- When contract.appSpec.app.theme is present, judge whether the candidate visibly applies that theme: background, surface, and accent colors; readable text contrast; typography character; density; and corner radius. Missing, unapplied, or mismatched app.theme is a high or critical visual defect (especially when the screenshot still shows the baseline palette).",
       "- Judge only what is visible: do not speculate about behavior that a screenshot cannot show, and do not report a defect you cannot point to in a specific candidate screenshot.",
       "- Distinguish app defects from environment/evidence failures: when console/network/page errors or capture evidence indicate the environment (not the app) broke rendering, say so explicitly rather than blaming the candidate UI.",
     ].join("\n")

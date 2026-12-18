@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { TaskContract } from "../lib/contracts";
+import { APP_THEME_PRESETS } from "../lib/app-theme";
 import type { AgentResult, RunAgentArgs } from "./agent";
 import {
   blockingDefects,
@@ -292,6 +293,39 @@ describe("runReview", () => {
     expect(prompt).toMatch(/reference/i);
     expect(prompt).toContain("candidate-2-dashboard-390x844.png");
     expect(prompt).toContain("no reference — judge against the contract");
+  });
+
+  test("review prompt requires judging whether the candidate visibly applies contract app.theme", async () => {
+    const run = fakeAgent([JSON.stringify(validReport([]))]);
+    const contract: TaskContract = {
+      ...contractFixture(),
+      appSpec: {
+        specVersion: 1,
+        app: {
+          name: "Orbit Ops",
+          tagline: "",
+          timezone: "UTC",
+          currency: "USD",
+          theme: APP_THEME_PRESETS[0],
+        },
+        entities: [],
+        rules: [],
+        dashboards: [],
+        navigation: [],
+      },
+    };
+    await runReview(
+      reviewArgs({
+        contract,
+        runAgentFn: run.fn,
+        candidateShots: [writeShot("theme.png", "CAND")],
+      })
+    );
+    const prompt = run.calls[0].prompt;
+    expect(prompt).toMatch(/visibly applies.*theme/i);
+    expect(prompt).toMatch(/missing, unapplied, or mismatched app\.theme/i);
+    expect(prompt).toMatch(/high or critical/i);
+    expect(prompt).toMatch(/VISION-ONLY REVIEW MODE/i);
   });
 
   test("includes concise capture evidence (readiness, console, network, page errors) in the review prompt", async () => {

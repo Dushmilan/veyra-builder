@@ -122,6 +122,7 @@ export type AcceptanceCheckKind =
   | "navigation"
   | "workflow-removal"
   | "spec-coverage"
+  | "theme"
   | "evidence"
   | "snapshot";
 
@@ -1083,6 +1084,28 @@ export function runAcceptanceChecks(input: AcceptanceInput): AcceptanceReport {
   // -----------------------------------------------------------------------
   // Spec coverage: required App Spec features exist in the effective spec.
   // -----------------------------------------------------------------------
+  if (required.app.theme) {
+    const effectiveTheme = effective.app.theme;
+    const themeMatches =
+      !!effectiveTheme && stableJson(effectiveTheme) === stableJson(required.app.theme);
+    add({
+      id: "accept-spec-theme",
+      kind: "theme",
+      target: "app.theme",
+      expectation: "Effective App Spec preserves the required app.theme visual customization",
+      ok: themeMatches,
+      expected: "app.theme matching the required theme (palette, typography, density, radius)",
+      actual: effectiveTheme ? (themeMatches ? "present" : "changed") : "missing",
+      message: themeMatches
+        ? undefined
+        : effectiveTheme
+          ? "Effective app.theme no longer matches the required App Spec theme."
+          : "Required app.theme is missing from the effective App Spec.",
+      recommendation: "Restore app.theme in app-spec/app.json and apply its tokens in the frontend.",
+      verification: "Inspect app-spec/app.json and the captured UI for the required theme.",
+    });
+  }
+
   if (stableJson(required) !== stableJson(effective)) {
     const effectiveEntities = new Map(effective.entities.map((entity) => [entity.key, entity]));
     for (const reqEntity of required.entities) {

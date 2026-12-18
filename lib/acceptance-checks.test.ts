@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { validateAppSpec, type AppSpec } from "./app-spec";
+import { APP_THEME_PRESETS } from "./app-theme";
 import {
   normalizePageSnapshot,
   runAcceptanceChecks,
@@ -420,6 +421,55 @@ describe("deterministic acceptance checks (generic App Spec driven)", () => {
     expect(kinds).toMatch(/Required card "units_card"/);
     expect(kinds).toMatch(/Required navigation entry "Crews"/);
     expect(kinds).toMatch(/crews\.role.*options/i);
+  });
+
+  test("requires the effective App Spec to preserve the required app.theme", () => {
+    const required = baseSpec();
+    required.app.theme = APP_THEME_PRESETS[0];
+    const matching = runAcceptanceChecks({
+      spec: required,
+      requiredSpec: required,
+      seedRows: baseSeedRows(),
+      pages: basePages(),
+    });
+    expect(matching.ok).toBe(true);
+
+    const missingSpec = baseSpec();
+    const missing = runAcceptanceChecks({
+      spec: missingSpec,
+      requiredSpec: required,
+      seedRows: baseSeedRows(),
+      pages: basePages(),
+    });
+    expect(missing.ok).toBe(false);
+    expect(missing.failures).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "theme",
+          target: "app.theme",
+          message: expect.stringMatching(/theme.*missing/i),
+        }),
+      ])
+    );
+
+    const changedSpec = baseSpec();
+    changedSpec.app.theme = APP_THEME_PRESETS[1];
+    const changed = runAcceptanceChecks({
+      spec: changedSpec,
+      requiredSpec: required,
+      seedRows: baseSeedRows(),
+      pages: basePages(),
+    });
+    expect(changed.ok).toBe(false);
+    expect(changed.failures).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "theme",
+          target: "app.theme",
+          message: expect.stringMatching(/theme.*(mismatch|match|required)/i),
+        }),
+      ])
+    );
   });
 
   test("fails when removed workflow/status UI or workflow states are still rendered", () => {

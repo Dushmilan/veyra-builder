@@ -308,3 +308,60 @@ export function updateSpecStatus(id: number, to: SpecStatus): SpecRow {
   if (!updated) throw new Error(`unknown spec id ${id}`);
   return updated;
 }
+
+/**
+ * Approved specs for one org that have not been linked to an iteration yet —
+ * the bridge candidates for the next iteration start, oldest first. Throws
+ * on unknown organizations (fail closed).
+ */
+export function listUnbridgedApprovedSpecs(slug: string): SpecRow[] {
+  if (!slug || typeof slug !== "string") {
+    throw new Error("listUnbridgedApprovedSpecs requires slug");
+  }
+  const orgId = orgIdFor(slug);
+  runMigrations();
+  return getDb()
+    .prepare(
+      `SELECT s.* FROM change_specs s
+       WHERE s.organization_id = ? AND s.status = 'approved'
+         AND NOT EXISTS (SELECT 1 FROM iteration_specs x WHERE x.spec_id = s.id)
+       ORDER BY s.created_at ASC, s.id ASC`
+    )
+    .all(orgId) as SpecRow[];
+}
+
+/** Specs linked to one iteration (empty for feedback-only/generate iterations). */
+export function specsForIteration(iterationId: number): SpecRow[] {
+  runMigrations();
+  return getDb()
+    .prepare(
+      `SELECT s.* FROM change_specs s
+       JOIN iteration_specs x ON x.spec_id = s.id
+       WHERE x.iteration_id = ?
+       ORDER BY s.id ASC`
+    )
+    .all(iterationId) as SpecRow[];
+}
+
+/** Link approved specs to one iteration (idempotent per pair). */
+export function linkSpecsToIteration(iterationId: number, specIds: number[]): void {
+  if (specIds.length === 0) return;
+  runMigrations();
+  const db = getDb();
+  const link = db.prepare(
+    "INSERT OR IGNORE INTO iteration_specs (iteration_id, spec_id) VALUES (?, ?)"
+  );
+  db.transaction(() => {
+    for (const specId of specIds) link.run(iterationId, specId);
+  })();
+}
+
+/**
+ * Drop all spec links from one iteration. Used when an iteration stops on
+ * open clarifications before any work happens: the specs stay approved and
+ * re-bridge once the customer answers.
+ */
+export function unlinkSpecsFromIteration(iterationId: number): void {
+  runMigrations();
+  getDb().prepare("DELETE FROM iteration_specs WHERE iteration_id = ?").run(iterationId);
+}

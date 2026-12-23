@@ -8,6 +8,7 @@ import {
 } from "../../lib/loop-status";
 import { createOrganization, getOrganization, type BusinessType } from "../../lib/orgs";
 import { listFeedback } from "../../lib/feedback";
+import { listUnbridgedApprovedSpecs } from "../../lib/specs";
 import { generateInitialVersion } from "../../worker/generate";
 import { startIteration } from "../../worker/iterations";
 import { cancelIteration } from "../../worker/cancel";
@@ -168,8 +169,11 @@ export async function iterateAction(slug: string, _formData?: FormData): Promise
       return { error: `token budget exhausted for org ${JSON.stringify(slug)}: iteration paused, preview keeps serving` };
     }
     const pending = listFeedback({ slug, status: "pending" }).map((f) => f.id);
-    if (pending.length === 0) {
-      return { error: `no pending feedback for org ${JSON.stringify(slug)}: nothing to iterate on` };
+    const approvedSpecs = listUnbridgedApprovedSpecs(slug);
+    if (pending.length === 0 && approvedSpecs.length === 0) {
+      return {
+        error: `no pending feedback or approved specs for org ${JSON.stringify(slug)}: nothing to iterate on`,
+      };
     }
     // startIteration claims the batch and runs the pipeline in the
     // background — this await only covers the fast claim, not the agent turn.

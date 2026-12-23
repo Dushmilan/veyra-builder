@@ -6,9 +6,13 @@ import { closeDb, getDb, runMigrations } from "./db";
 import {
   createSpec,
   getSpec,
+  linkSpecsToIteration,
   listSpecsByOrg,
+  listUnbridgedApprovedSpecs,
   parseSpecPayload,
   readSpecPayload,
+  specsForIteration,
+  unlinkSpecsFromIteration,
   updateSpecPayload,
   updateSpecStatus,
 } from "./specs";
@@ -189,5 +193,37 @@ describe("spec storage", () => {
     updateSpecStatus(id, "approved");
     expect(() => updateSpecPayload(id, { goals: ["frozen"] })).toThrow(/cannot update payload of approved spec/);
     expect(() => updateSpecPayload(999_999, {})).toThrow(/unknown spec id/);
+  });
+
+  test("approved spec bridge lists only unlinked approved specs, per org", () => {
+    const org = seedOrg("bridge");
+    seedOrg("bridge-other");
+    const draft = createSpec({ slug: "bridge", title: "draft" });
+    const submitted = createSpec({ slug: "bridge", title: "submitted" });
+    updateSpecStatus(submitted.id, "submitted");
+    const approved = createSpec({ slug: "bridge", title: "approved" });
+    updateSpecStatus(approved.id, "submitted");
+    updateSpecStatus(approved.id, "approved");
+    const otherApproved = createSpec({ slug: "bridge-other", title: "other org" });
+    updateSpecStatus(otherApproved.id, "submitted");
+    updateSpecStatus(otherApproved.id, "approved");
+
+    expect(listUnbridgedApprovedSpecs("bridge").map((s) => s.id)).toEqual([approved.id]);
+    expect(listUnbridgedApprovedSpecs("bridge-other").map((s) => s.id)).toEqual([otherApproved.id]);
+    expect(() => listUnbridgedApprovedSpecs("unknown-org")).toThrow(/unknown organization/);
+
+    const iteration = getDb()
+      .prepare("INSERT INTO customization_iterations (organization_id, status) VALUES (?, 'running') RETURNING id")
+      .get(org.orgId) as { id: number };
+    linkSpecsToIteration(iteration.id, [approved.id]);
+    linkSpecsToIteration(iteration.id, [approved.id]); // idempotent
+    expect(specsForIteration(iteration.id).map((s) => s.id)).toEqual([approved.id]);
+    expect(listUnbridgedApprovedSpecs("bridge")).toEqual([]);
+    expect(listUnbridgedApprovedSpecs("bridge-other").map((s) => s.id)).toEqual([otherApproved.id]);
+    expect(draft.id).not.toBe(approved.id);
+
+    unlinkSpecsFromIteration(iteration.id);
+    expect(specsForIteration(iteration.id)).toEqual([]);
+    expect(listUnbridgedApprovedSpecs("bridge").map((s) => s.id)).toEqual([approved.id]);
   });
 });

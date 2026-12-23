@@ -30,7 +30,7 @@ export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
 const TRANSITIONS: Record<FeedbackStatus, FeedbackStatus[]> = {
   pending: ["analyzing", "rejected"],
   analyzing: ["accepted", "rejected", "needs-clarification"],
-  "needs-clarification": ["analyzing", "rejected"],
+  "needs-clarification": ["analyzing", "rejected", "pending"],
   accepted: ["implementing", "rejected"],
   implementing: ["completed", "needs-clarification"],
   completed: [],

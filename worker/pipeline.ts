@@ -25,6 +25,14 @@ import {
 } from "../lib/feedback";
 import { getOrganization } from "../lib/orgs";
 import {
+  getEffectiveRequirement,
+} from "../lib/requirement-store";
+import { specsForIteration } from "../lib/specs";
+import {
+  formatRequirementPromptBlock,
+  type RequirementPromptEntry,
+} from "../lib/requirement-view";
+import {
   ITERATION_STAGES,
   failStage,
   passStage,
@@ -654,6 +662,8 @@ function buildPlanPrompt(args: {
   runtimeDiagnostics?: string;
   brief?: BriefRevision | null;
   currentAppSpec?: string | null;
+  /** Enriched structured requirements (approved specs + feedback batch). */
+  requirements?: RequirementPromptEntry[];
 }): string {
   const lines: string[] = [];
   lines.push(
@@ -677,6 +687,15 @@ function buildPlanPrompt(args: {
   }
   if (args.currentAppSpec) {
     lines.push(...formatCurrentAppSpec(args.currentAppSpec));
+    lines.push("");
+  }
+  const requirementEntries = args.requirements ?? [];
+  if (requirementEntries.length > 0) {
+    lines.push(...formatRequirementPromptBlock(requirementEntries));
+    lines.push("");
+    lines.push(
+      "Requirement provenance rules: `explicit` and `confirmed` statements are binding; `baseline` statements describe the existing app; `inferred` statements are grounded hypotheses to verify against the worktree; `unresolved` statements are open and must not be silently decided. Plan the contract to satisfy every binding statement and constraint, and keep unanswered non-blocking questions out of scope until answered."
+    );
     lines.push("");
   }
   if (args.kind === "generate") {
@@ -1094,6 +1113,16 @@ function feedbackIdsFor(iterationId: number): number[] {
       .prepare("SELECT feedback_id FROM iteration_feedback WHERE iteration_id = ? ORDER BY feedback_id")
       .all(iterationId) as { feedback_id: number }[]
   ).map((r) => r.feedback_id);
+}
+
+/**
+ * Pipeline kind for an existing iteration. Feedback items make it a change
+ * iteration; a spec-backed iteration with zero feedback items is still a
+ * change iteration (not a first-build generate).
+ */
+function iterationKindFor(iterationId: number, feedbackIds: number[]): PipelineKind {
+  if (feedbackIds.length > 0) return "iteration";
+  return specsForIteration(iterationId).length > 0 ? "iteration" : "generate";
 }
 
 function loadFeedbackItems(ids: number[]): FeedbackRow[] {
@@ -1855,6 +1884,17 @@ async function applyBriefAppSpec(
 async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
   const stageId = startStage(ctx.iterationId, attempt, "plan");
   const items = loadFeedbackItems(ctx.feedbackIds);
+  const requirements: RequirementPromptEntry[] = [];
+  for (const spec of specsForIteration(ctx.iterationId)) {
+    const requirement = getEffectiveRequirement("spec", spec.id);
+    if (requirement) {
+      requirements.push({ label: `spec #${spec.id} "${spec.title}"`, requirement });
+    }
+  }
+  for (const item of items) {
+    const requirement = getEffectiveRequirement("feedback", item.id);
+    if (requirement) requirements.push({ label: `feedback #${item.id}`, requirement });
+  }
   const basePrompt = buildPlanPrompt({
     slug: ctx.slug,
     kind: ctx.kind,
@@ -1864,6 +1904,7 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
     runtimeDiagnostics: runtimeDiagnosticsBlockFor(ctx, attempt),
     brief: ctx.brief,
     currentAppSpec: ctx.kind === "iteration" ? readWorktreeAppSpecText(ctx.slug) : null,
+    requirements,
   });
   let lastError: Error | null = null;
   for (let call = 0; call < 2; call++) {
@@ -3240,7 +3281,7 @@ export async function resumeIteration(iterationId: number, deps?: PipelineDeps):
   }
   const slug = slugForIteration(row);
   const feedbackIds = feedbackIdsFor(iterationId);
-  const kind: PipelineKind = feedbackIds.length > 0 ? "iteration" : "generate";
+  const kind: PipelineKind = iterationKindFor(iterationId, feedbackIds);
   const profile = kind === "generate" ? getOrganization(slug)?.project?.profile : undefined;
   syncGenerationJobForIteration(iterationId, slug, "running");
   const overrideStage = latestOverrideStage(iterationId, row.attempt);
@@ -3322,7 +3363,7 @@ export async function retryEscalated(iterationId: number, deps?: PipelineDeps): 
   });
   syncGenerationJobForIteration(iterationId, slug, "running");
   for (const fid of feedbackIds) walkFeedback(fid, "accepted");
-  const kind: PipelineKind = feedbackIds.length > 0 ? "iteration" : "generate";
+  const kind: PipelineKind = iterationKindFor(iterationId, feedbackIds);
   const profile = kind === "generate" ? getOrganization(slug)?.project?.profile : undefined;
   await runPipeline({ iterationId, slug, kind, feedbackIds, profile, deps });
 }
@@ -3489,7 +3530,7 @@ export async function overrideEscalation(
 
   const slug = slugForIteration(row);
   const feedbackIds = feedbackIdsFor(iterationId);
-  const kind: PipelineKind = feedbackIds.length > 0 ? "iteration" : "generate";
+  const kind: PipelineKind = iterationKindFor(iterationId, feedbackIds);
   const ctx = baseContext({ iterationId, slug, kind, feedbackIds, deps, resumed: true });
   ctx.report = report;
   const artifact: OverrideArtifact = {

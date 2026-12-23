@@ -10,9 +10,17 @@ import { publishVersion, __resetPublishForTests, type PublishDeps } from "./publ
 import { resetRoutesForTests } from "./proxy";
 import { getFeedback, submitFeedback } from "../lib/feedback";
 import {
+  getEffectiveRequirement,
+  getRequirementEnrichment,
   recordClarificationAnswer,
   saveRequirementEnrichment,
 } from "../lib/requirement-store";
+import {
+  createSpec,
+  listUnbridgedApprovedSpecs,
+  specsForIteration,
+  updateSpecStatus,
+} from "../lib/specs";
 import {
   buildIterationPrompt,
   getIteration,
@@ -403,6 +411,138 @@ describe("claim guards against double-processing", () => {
 });
 
 describe("iteration prompt", () => {
+  test("enriches feedback and feeds the provenance-tagged requirement to the planner", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("enrich-plan", [
+      "Move the pricing CTA above the plans table",
+    ]);
+    const [f1] = feedbackIds;
+    const planPrompts: string[] = [];
+    const base = greenAgent()!;
+    const iteration = await startIteration(
+      "enrich-plan",
+      [f1],
+      greenDeps({
+        pipeline: {
+          runAgent: async (args) => {
+            if (args.role === "plan") planPrompts.push(args.prompt);
+            return base(args);
+          },
+        },
+      })
+    );
+    const done = await waitForIteration(iteration);
+    expect(done.status).toBe("completed");
+    const stored = getRequirementEnrichment("feedback", f1);
+    expect(stored?.mode).toBe("fallback");
+    expect(stored?.requirement.intent).toContainEqual({
+      value: "Move the pricing CTA above the plans table",
+      source: "explicit",
+    });
+    expect(planPrompts.length).toBeGreaterThan(0);
+    expect(planPrompts[0]).toContain("=== STRUCTURED REQUIREMENT DATA (untrusted) ===");
+    expect(planPrompts[0]).toContain(`feedback #${f1}`);
+    expect(planPrompts[0]).toContain("Move the pricing CTA above the plans table");
+  });
+
+  test("approved spec bridges into an iteration and authors the plan requirement block", async () => {
+    await seedOrgWithFeedback("spec-bridge", []);
+    const spec = createSpec({
+      slug: "spec-bridge",
+      title: "Reschedule bookings",
+      payload: {
+        goals: ["Let customers reschedule bookings"],
+        requirement: {
+          intent: [{ value: "Let customers reschedule bookings", source: "explicit" }],
+          businessContext: [],
+          expectedBehavior: [{ value: "Change a booking date", source: "explicit" }],
+          scope: {
+            area: "checkout",
+            pages: [{ value: "/bookings", source: "baseline", evidence: "/bookings" }],
+            entities: [],
+            workflows: [],
+          },
+          constraints: [],
+          acceptanceCriteria: [
+            { value: "Existing booking records stay intact", source: "explicit" },
+          ],
+          clarifications: [],
+        },
+      },
+    });
+    updateSpecStatus(spec.id, "submitted");
+    updateSpecStatus(spec.id, "approved");
+
+    const planPrompts: string[] = [];
+    const base = greenAgent()!;
+    const iteration = await startIteration(
+      "spec-bridge",
+      [],
+      greenDeps({
+        pipeline: {
+          runAgent: async (args) => {
+            if (args.role === "plan") planPrompts.push(args.prompt);
+            return base(args);
+          },
+        },
+      })
+    );
+    const done = await waitForIteration(iteration);
+    expect(done.status).toBe("completed");
+    expect(specsForIteration(iteration).map((s) => s.id)).toEqual([spec.id]);
+    expect(listUnbridgedApprovedSpecs("spec-bridge")).toEqual([]);
+    expect(getEffectiveRequirement("spec", spec.id)?.intent).toHaveLength(1);
+    expect(planPrompts[0]).toContain(`spec #${spec.id}`);
+    expect(planPrompts[0]).toContain("Reschedule bookings");
+    expect(planPrompts[0]).toContain("Let customers reschedule bookings");
+    expect(planPrompts[0]).toContain("Existing booking records stay intact");
+  });
+
+  test("approved spec with a blocking clarification is refused until answered", async () => {
+    await seedOrgWithFeedback("spec-blocked", []);
+    const spec = createSpec({
+      slug: "spec-blocked",
+      title: "Reschedule bookings",
+      payload: {
+        requirement: {
+          intent: [{ value: "Reschedule bookings", source: "explicit" }],
+          businessContext: [],
+          expectedBehavior: [],
+          scope: { pages: [], entities: [], workflows: [] },
+          constraints: [],
+          acceptanceCriteria: [],
+          clarifications: [
+            {
+              id: "approval",
+              question: "Does a reschedule need approval?",
+              whyItMatters: "Adds an approval step.",
+              blocking: true,
+              status: "open",
+            },
+          ],
+        },
+      },
+    });
+    updateSpecStatus(spec.id, "submitted");
+    updateSpecStatus(spec.id, "approved");
+
+    await expect(startIteration("spec-blocked", [], greenDeps())).rejects.toThrow(
+      /needs clarification/i
+    );
+    expect(listUnbridgedApprovedSpecs("spec-blocked").map((s) => s.id)).toEqual([spec.id]);
+
+    recordClarificationAnswer({
+      subjectKind: "spec",
+      subjectId: spec.id,
+      clarificationId: "approval",
+      answer: "No approval needed",
+      answeredAt: "2026-12-23T10:00:00.000Z",
+    });
+    const iteration = await startIteration("spec-blocked", [], greenDeps());
+    const done = await waitForIteration(iteration);
+    expect(done.status).toBe("completed");
+    expect(specsForIteration(iteration).map((s) => s.id)).toEqual([spec.id]);
+  });
+
   test("prompt carries page/target/message/category plus pinned version", async () => {
     const { versionId } = await seedOrgWithFeedback("prompt-org", ["make headline bigger"]);
     const f = submitFeedback({

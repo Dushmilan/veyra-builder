@@ -1,5 +1,5 @@
 import { getDb, runMigrations } from "./db";
-import { getFeedback } from "./feedback";
+import { getFeedback, transitionFeedback } from "./feedback";
 import { getOrganization } from "./orgs";
 import {
   answerRequirementClarification,
@@ -222,6 +222,9 @@ export function recordClarificationAnswer(input: AnswerClarificationInput): Stru
   }
   const existing = getRequirementEnrichment(input.subjectKind, input.subjectId);
   const answeredAt = input.answeredAt ?? new Date().toISOString();
+  const clearedBlocking = openBlockingClarifications(current).some(
+    (c) => c.id === input.clarificationId
+  );
   const next = answerRequirementClarification(
     current,
     input.clarificationId,
@@ -236,6 +239,21 @@ export function recordClarificationAnswer(input: AnswerClarificationInput): Stru
     existing?.contextHash ?? SPEC_PAYLOAD_CONTEXT_HASH,
     next
   );
+  // A feedback item parked in `needs-clarification` for its blocking
+  // questions returns to `pending` once the last one is answered, so the next
+  // iteration start picks it up without a manual operator step. Only the
+  // blocking-question stop requeues; unrelated needs-clarification parks
+  // (validation failures, cancellations) are left for the operator.
+  if (
+    input.subjectKind === "feedback" &&
+    clearedBlocking &&
+    !hasOpenBlockingQuestions("feedback", input.subjectId)
+  ) {
+    const feedback = getFeedback(input.subjectId);
+    if (feedback?.status === "needs-clarification") {
+      transitionFeedback(input.subjectId, "pending");
+    }
+  }
   return next;
 }
 

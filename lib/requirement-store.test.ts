@@ -6,7 +6,7 @@ import { closeDb, getDb, runMigrations } from "./db";
 import { recordVersion } from "../worker/validate";
 import { publishVersion, type PublishDeps } from "../worker/publish";
 import { createSpec, readSpecPayload, getSpec } from "./specs";
-import { submitFeedback } from "./feedback";
+import { getFeedback, submitFeedback, transitionFeedback } from "./feedback";
 import {
   SPEC_PAYLOAD_CONTEXT_HASH,
   getEffectiveRequirement,
@@ -273,6 +273,58 @@ describe("recordClarificationAnswer", () => {
     expect(stored?.mode).toBe("llm");
     expect(stored?.contextHash).toBe("deadbeef");
     expect(stored?.requirement.clarifications[0].answer).toBe("Yes, manager approval");
+  });
+
+  test("answering the last blocking question requeues a needs-clarification feedback item", async () => {
+    seedOrg("requeue");
+    const v = recordVersion({ slug: "requeue", commitSha: SHA, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v, okDeps());
+    const fb = submitFeedback({ slug: "requeue", message: "move the CTA" });
+    saveRequirementEnrichment({
+      slug: "requeue",
+      subjectKind: "feedback",
+      subjectId: fb.id,
+      mode: "fallback",
+      contextHash: "hash",
+      requirement: requirementWithQuestion(true),
+    });
+    transitionFeedback(fb.id, "analyzing");
+    transitionFeedback(fb.id, "needs-clarification");
+    expect(getFeedback(fb.id)?.status).toBe("needs-clarification");
+
+    recordClarificationAnswer({
+      subjectKind: "feedback",
+      subjectId: fb.id,
+      clarificationId: "approval",
+      answer: "No approval needed",
+      answeredAt: "2026-12-23T10:00:00.000Z",
+    });
+    expect(getFeedback(fb.id)?.status).toBe("pending");
+  });
+
+  test("answering an optional question never requeues a parked item", async () => {
+    seedOrg("requeue-optional");
+    const v = recordVersion({ slug: "requeue-optional", commitSha: SHA, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v, okDeps());
+    const fb = submitFeedback({ slug: "requeue-optional", message: "tweak copy" });
+    saveRequirementEnrichment({
+      slug: "requeue-optional",
+      subjectKind: "feedback",
+      subjectId: fb.id,
+      mode: "fallback",
+      contextHash: "hash",
+      requirement: requirementWithQuestion(false),
+    });
+    transitionFeedback(fb.id, "analyzing");
+    transitionFeedback(fb.id, "needs-clarification");
+    recordClarificationAnswer({
+      subjectKind: "feedback",
+      subjectId: fb.id,
+      clarificationId: "approval",
+      answer: "Formal tone",
+      answeredAt: "2026-12-23T10:00:00.000Z",
+    });
+    expect(getFeedback(fb.id)?.status).toBe("needs-clarification");
   });
 
   test("rejects unknown subjects, missing requirements, bad ids, empty and duplicate answers", () => {

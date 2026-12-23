@@ -8,7 +8,11 @@ import type { PipelineDeps } from "./pipeline";
 import { recordVersion } from "./validate";
 import { publishVersion, __resetPublishForTests, type PublishDeps } from "./publish";
 import { resetRoutesForTests } from "./proxy";
-import { submitFeedback } from "../lib/feedback";
+import { getFeedback, submitFeedback } from "../lib/feedback";
+import {
+  recordClarificationAnswer,
+  saveRequirementEnrichment,
+} from "../lib/requirement-store";
 import {
   buildIterationPrompt,
   getIteration,
@@ -271,6 +275,81 @@ describe("iteration queueing + batching", () => {
     // Non-pending items (already completed here) cannot be re-batched.
     getDb().prepare("UPDATE feedback_items SET status = 'completed' WHERE id = ?").run(feedbackIds[0]);
     await expect(startIteration("batch-check", [feedbackIds[0]], greenDeps())).rejects.toThrow(/pending/i);
+  });
+
+  test("startIteration waits for answers to blocking clarifications only", async () => {
+    const { feedbackIds } = await seedOrgWithFeedback("clarify-gate", ["move the CTA", "tweak the copy"]);
+    const [blockedId, optionalId] = feedbackIds;
+    const base = {
+      intent: [{ value: "Move the CTA", source: "explicit" as const }],
+      businessContext: [],
+      expectedBehavior: [],
+      scope: { pages: [], entities: [], workflows: [] },
+      constraints: [],
+      acceptanceCriteria: [],
+    };
+    saveRequirementEnrichment({
+      slug: "clarify-gate",
+      subjectKind: "feedback",
+      subjectId: blockedId,
+      mode: "fallback",
+      contextHash: "hash",
+      requirement: {
+        ...base,
+        clarifications: [
+          {
+            id: "cta-position",
+            question: "Above the hero or below it?",
+            whyItMatters: "Changes the page layout.",
+            blocking: true,
+            dimension: "expectedBehavior",
+            status: "open",
+          },
+        ],
+      },
+    });
+    saveRequirementEnrichment({
+      slug: "clarify-gate",
+      subjectKind: "feedback",
+      subjectId: optionalId,
+      mode: "fallback",
+      contextHash: "hash",
+      requirement: {
+        ...base,
+        intent: [{ value: "Tweak the copy", source: "explicit" }],
+        clarifications: [
+          {
+            id: "tone",
+            question: "Prefer a formal or casual tone?",
+            whyItMatters: "Nice to know, not a blocker.",
+            blocking: false,
+            status: "open",
+          },
+        ],
+      },
+    });
+
+    await expect(startIteration("clarify-gate", [blockedId], greenDeps())).rejects.toThrow(
+      /needs clarification/i
+    );
+    // Refused start left the item untouched: no claim, no status move.
+    expect(linkCount(blockedId)).toBe(0);
+    expect(getFeedback(blockedId)?.status).toBe("pending");
+
+    // A non-blocking question never gates the iteration.
+    const optionalIteration = await startIteration("clarify-gate", [optionalId], greenDeps());
+    expect((await waitForIteration(optionalIteration)).status).toBe("completed");
+
+    // Answering clears the blocker; the item starts normally afterwards.
+    recordClarificationAnswer({
+      subjectKind: "feedback",
+      subjectId: blockedId,
+      clarificationId: "cta-position",
+      answer: "Above the hero",
+      answeredAt: "2026-12-23T10:00:00.000Z",
+    });
+    const iteration = await startIteration("clarify-gate", [blockedId], greenDeps());
+    expect((await waitForIteration(iteration)).status).toBe("completed");
   });
 
   test("queued startIteration does not reserve tokens", async () => {

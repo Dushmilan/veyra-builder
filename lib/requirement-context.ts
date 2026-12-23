@@ -160,9 +160,10 @@ export function summarizeAppSpec(spec: AppSpec): RequirementContextSpec {
       ...(entity.permissions
         ? {
             permissions: Object.fromEntries(
-              Object.entries(entity.permissions)
-                .filter((entry): entry is [string, string[]] => Array.isArray(entry[1]))
-                .map(([role, actions]) => [role, actions.slice(0, 12)])
+              Object.entries(entity.permissions).map(([role, actions]) => [
+                role,
+                Array.isArray(actions) ? actions.slice(0, 12) : [],
+              ])
             ),
           }
         : {}),

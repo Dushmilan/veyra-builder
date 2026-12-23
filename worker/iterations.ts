@@ -8,6 +8,7 @@ import {
   type BriefRevision,
 } from "../lib/customization-brief";
 import { transitionIteration } from "../lib/pipeline-state";
+import { openBlockingClarificationsFor } from "../lib/requirement-store";
 import { estimateTokens, reserveTokens } from "../lib/tokens";
 import {
   canTransition,
@@ -317,6 +318,17 @@ function loadBatchForOrg(orgId: number, ids: number[]): FeedbackRow[] {
     }
     if (fb.status !== "pending") {
       throw new Error(`feedback ${id} is ${fb.status}: only pending items can start an iteration`);
+    }
+    // A blocking clarification is an unanswered requirement question: the
+    // batch waits until the customer answers instead of letting the planner
+    // guess. Non-blocking questions never gate.
+    const blocking = openBlockingClarificationsFor("feedback", id);
+    if (blocking.length > 0) {
+      throw new Error(
+        `feedback ${id} needs clarification before an iteration can start: ${blocking
+          .map((c) => c.id)
+          .join(", ")}`
+      );
     }
     return fb;
   });

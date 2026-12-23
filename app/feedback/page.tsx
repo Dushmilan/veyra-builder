@@ -1,5 +1,11 @@
+import { revalidatePath } from "next/cache";
 import { getDb, runMigrations } from "../../lib/db";
 import { bboxOverlayStyle } from "../../lib/feedback";
+import {
+  getEffectiveRequirement,
+  recordClarificationAnswer,
+} from "../../lib/requirement-store";
+import { clarificationGroups } from "../../lib/requirement-view";
 import { ScreenshotUploadForm } from "./upload-form";
 
 /**
@@ -8,7 +14,32 @@ import { ScreenshotUploadForm } from "./upload-form";
  *
  * Each card pins its submit-time `preview_version_id` (immutable by DB
  * guard) so items stay attributable across later publishes.
+ *
+ * Workstream B: items whose enriched requirement carries open
+ * clarifications show the questions inline; an answer is recorded as a
+ * `confirmed` statement on the feedback's requirement, which unblocks the
+ * next iteration start for that item.
  */
+
+async function answerFeedbackClarification(
+  feedbackId: number,
+  clarificationId: string,
+  answer: string
+): Promise<void> {
+  "use server";
+  if (!clarificationId || answer.trim().length === 0) return;
+  try {
+    recordClarificationAnswer({
+      subjectKind: "feedback",
+      subjectId: feedbackId,
+      clarificationId,
+      answer,
+    });
+  } catch {
+    // Unknown/already-answered clarification: re-render the stored state.
+  }
+  revalidatePath("/feedback");
+}
 
 interface InboxItem {
   id: number;
@@ -56,6 +87,14 @@ export default async function FeedbackPage({
 }) {
   const { slug, status } = await searchParams;
   const items = loadInbox(slug, status);
+  const runAnswer = async (formData: FormData) => {
+    "use server";
+    const feedbackId = Number(formData.get("feedbackId"));
+    if (!Number.isInteger(feedbackId)) return;
+    const clarificationId = String(formData.get("clarificationId") ?? "").trim();
+    const answer = String(formData.get("answer") ?? "");
+    await answerFeedbackClarification(feedbackId, clarificationId, answer);
+  };
   return (
     <main className="vb-body">
       <h1>Feedback inbox</h1>
@@ -70,6 +109,11 @@ export default async function FeedbackPage({
         <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: 24 }}>
           {items.map((item) => {
             const overlay = bboxOverlayStyle(item.bbox_json, item.viewport_json);
+            const requirement = getEffectiveRequirement("feedback", item.id);
+            const groups = requirement ? clarificationGroups(requirement) : null;
+            const openQuestions = groups
+              ? [...groups.openBlocking, ...groups.openOptional]
+              : [];
             return (
               <li
                 key={item.id}
@@ -97,6 +141,82 @@ export default async function FeedbackPage({
                   <p style={{ margin: "0 0 8px", fontSize: 12, color: "#555" }}>
                     {[item.target, item.category].filter(Boolean).join(" · ")}
                   </p>
+                ) : null}
+                {openQuestions.length > 0 ? (
+                  <div
+                    data-testid={`feedback-${item.id}-clarifications`}
+                    style={{
+                      margin: "8px 0",
+                      padding: 10,
+                      background: "#fff7ed",
+                      border: "1px solid #fed7aa",
+                      borderRadius: 6,
+                    }}
+                  >
+                    <strong style={{ fontSize: 13 }}>Needs clarification</strong>
+                    <ul
+                      style={{
+                        listStyle: "none",
+                        padding: 0,
+                        margin: "6px 0 0",
+                        display: "grid",
+                        gap: 8,
+                      }}
+                    >
+                      {openQuestions.map((c) => (
+                        <li key={c.id}>
+                          <p style={{ margin: "0 0 2px", fontSize: 13 }}>
+                            <strong>{c.question}</strong>{" "}
+                            <span
+                              style={{
+                                padding: "1px 6px",
+                                borderRadius: 999,
+                                background: c.blocking ? "#fee2e2" : "#e0f2fe",
+                                fontSize: 11,
+                              }}
+                            >
+                              {c.blocking ? "blocking" : "optional"}
+                            </span>
+                          </p>
+                          <p style={{ margin: "0 0 4px", fontSize: 12, color: "#555" }}>
+                            {c.whyItMatters}
+                          </p>
+                          <form action={runAnswer} style={{ display: "flex", gap: 6 }}>
+                            <input type="hidden" name="feedbackId" value={item.id} />
+                            <input type="hidden" name="clarificationId" value={c.id} />
+                            <input
+                              name="answer"
+                              required
+                              placeholder="Answer"
+                              aria-label={`Answer: ${c.question}`}
+                              style={{ flex: 1, padding: 4, fontSize: 13 }}
+                            />
+                            <button className="vb-btn" type="submit">
+                              Answer
+                            </button>
+                          </form>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {groups && groups.answered.length > 0 ? (
+                  <ul
+                    data-testid={`feedback-${item.id}-answers`}
+                    style={{
+                      listStyle: "none",
+                      padding: 0,
+                      margin: "6px 0 8px",
+                      fontSize: 12,
+                      color: "#555",
+                    }}
+                  >
+                    {groups.answered.map((c) => (
+                      <li key={c.id}>
+                        <strong>{c.question}</strong> {c.answer}
+                      </li>
+                    ))}
+                  </ul>
                 ) : null}
                 {item.hasScreenshot ? (
                   <div style={{ position: "relative", display: "inline-block", maxWidth: "100%" }}>

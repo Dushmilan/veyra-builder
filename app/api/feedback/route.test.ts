@@ -5,8 +5,10 @@ import { rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { closeDb, getDb, runMigrations } from "../../../lib/db";
 import { recordVersion } from "../../../worker/validate";
 import { publishVersion, type PublishDeps } from "../../../worker/publish";
+import { saveRequirementEnrichment } from "../../../lib/requirement-store";
 import { POST, GET, PATCH } from "./route";
 import { GET as GET_SCREENSHOT } from "./[id]/screenshot/route";
+import { POST as POST_CLARIFICATION } from "./[id]/clarification/route";
 
 // Isolated sqlite root so the task-8 suite never touches the developer
 // checkout's data/ dir (same pattern as tasks 3-6).
@@ -188,5 +190,103 @@ describe("GET /api/feedback/[id]/screenshot", () => {
     expect((await GET_SCREENSHOT(new Request("http://builder.local/api/feedback/abc/screenshot"), {
       params: { id: "abc" },
     })).status).toBe(400);
+  });
+});
+
+describe("POST /api/feedback/[id]/clarification", () => {
+  function clarificationPost(id: string, body: unknown, query = ""): Request {
+    return new Request(`http://builder.local/api/feedback/${id}/clarification${query}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  test("records an answer, persists the confirmed statement, and guards duplicates", async () => {
+    const v1 = recordVersion({ slug: "clarify-api", commitSha: SHA_A, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v1, okDeps());
+    const created = (await (
+      await POST(post({ slug: "clarify-api", page: "/pricing", message: "move the CTA" }))
+    ).json()) as { id: number };
+    saveRequirementEnrichment({
+      slug: "clarify-api",
+      subjectKind: "feedback",
+      subjectId: created.id,
+      mode: "fallback",
+      contextHash: "hash",
+      requirement: {
+        intent: [{ value: "Move the CTA", source: "explicit" }],
+        businessContext: [],
+        expectedBehavior: [],
+        scope: { pages: [], entities: [], workflows: [] },
+        constraints: [],
+        acceptanceCriteria: [],
+        clarifications: [
+          {
+            id: "cta-position",
+            question: "Above the hero or below it?",
+            whyItMatters: "Changes the page layout.",
+            blocking: true,
+            dimension: "expectedBehavior",
+            status: "open",
+          },
+        ],
+      },
+    });
+
+    const call = (body: unknown, query = "") =>
+      POST_CLARIFICATION(clarificationPost(String(created.id), body, query), {
+        params: { id: String(created.id) },
+      });
+
+    expect((await call({ answer: "Above" })).status).toBe(400);
+    expect((await call({ clarificationId: "cta-position" })).status).toBe(400);
+    expect((await call({ clarificationId: "cta-position", answer: "Above" }, "?slug=other-org")).status).toBe(404);
+    expect((await call({ clarificationId: "unknown", answer: "Above" })).status).toBe(404);
+
+    const ok = await call({ clarificationId: "cta-position", answer: " Above the hero " });
+    expect(ok.status).toBe(200);
+    const body = (await ok.json()) as {
+      requirement: {
+        expectedBehavior: { value: string; source: string; evidence?: string }[];
+        clarifications: { status: string; answer?: string }[];
+      };
+    };
+    expect(body.requirement.clarifications[0]).toMatchObject({ status: "answered", answer: "Above the hero" });
+    expect(body.requirement.expectedBehavior).toContainEqual({
+      value: "Above the hero",
+      source: "confirmed",
+      evidence: "clarification:cta-position",
+    });
+
+    expect((await call({ clarificationId: "cta-position", answer: "Below" })).status).toBe(409);
+  });
+
+  test("rejects invalid ids, unknown feedback, and items without a requirement", async () => {
+    expect(
+      (
+        await POST_CLARIFICATION(clarificationPost("abc", { clarificationId: "x", answer: "y" }), {
+          params: { id: "abc" },
+        })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await POST_CLARIFICATION(clarificationPost("999999", { clarificationId: "x", answer: "y" }), {
+          params: { id: "999999" },
+        })
+      ).status
+    ).toBe(404);
+
+    const v1 = recordVersion({ slug: "clarify-none", commitSha: SHA_A, result: { ok: true, checks: [], buildLog: "" } });
+    await publishVersion(v1, okDeps());
+    const plain = (await (
+      await POST(post({ slug: "clarify-none", page: "/", message: "no requirement yet" }))
+    ).json()) as { id: number };
+    const res = await POST_CLARIFICATION(
+      clarificationPost(String(plain.id), { clarificationId: "x", answer: "y" }),
+      { params: { id: String(plain.id) } }
+    );
+    expect(res.status).toBe(404);
   });
 });

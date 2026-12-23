@@ -1,4 +1,8 @@
 import { getDb, runMigrations } from "./db";
+import {
+  parseStructuredRequirement,
+  type StructuredRequirement,
+} from "./requirements";
 
 /**
  * Task 4.1 structured change-request specs (storage + API layer for the
@@ -37,11 +41,13 @@ export function canTransitionSpec(from: SpecStatus, to: SpecStatus): boolean {
   return TRANSITIONS[from].includes(to);
 }
 
-/** Structured spec payload: goals, acceptance criteria, file hints. */
+/** Structured spec payload: goals, acceptance criteria, file hints, requirement. */
 export interface SpecPayload {
   goals?: string[];
   acceptanceCriteria?: string[];
   fileHints?: string[];
+  /** Workstream B: provenance-tagged structured requirement (optional; old rows omit it). */
+  requirement?: StructuredRequirement;
 }
 
 export interface SpecRow {
@@ -131,9 +137,14 @@ export function parseSpecPayload(raw: unknown): string {
   const goals = checkStringArray("goals", body.goals);
   const acceptanceCriteria = checkStringArray("acceptanceCriteria", body.acceptanceCriteria);
   const fileHints = checkStringArray("fileHints", body.fileHints);
+  const requirement =
+    body.requirement === undefined || body.requirement === null
+      ? undefined
+      : parseStructuredRequirement(body.requirement);
   if (goals !== undefined) out.goals = goals;
   if (acceptanceCriteria !== undefined) out.acceptanceCriteria = acceptanceCriteria;
   if (fileHints !== undefined) out.fileHints = fileHints;
+  if (requirement !== undefined) out.requirement = requirement;
   const json = JSON.stringify(out);
   if (json.length > SPEC_LIMITS.payloadJson) {
     throw new Error(`spec payload exceeds ${SPEC_LIMITS.payloadJson} characters`);
@@ -188,6 +199,31 @@ export function createSpec(input: CreateSpecInput): { id: number } {
     )
     .get(orgId, input.environmentId ?? null, title, payloadJson, createdBy) as { id: number };
   return { id: row.id };
+}
+
+/**
+ * Replace the structured payload (e.g. clarifications answered or an
+ * enrichment result attached). Only specs still in `draft` or `submitted`
+ * may change — approved/superseded/rejected specs are frozen.
+ */
+export function updateSpecPayload(id: number, payload: SpecPayload | null): SpecRow {
+  const current = getSpec(id);
+  if (!current) throw new Error(`unknown spec id ${id}`);
+  if (current.status !== "draft" && current.status !== "submitted") {
+    throw new Error(`cannot update payload of ${current.status} spec ${id}`);
+  }
+  const payloadJson = parseSpecPayload(payload);
+  runMigrations();
+  getDb()
+    .prepare(
+      `UPDATE change_specs
+       SET payload_json = ?, updated_at = (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+       WHERE id = ?`
+    )
+    .run(payloadJson, id);
+  const updated = getSpec(id);
+  if (!updated) throw new Error(`unknown spec id ${id}`);
+  return updated;
 }
 
 /** Fetch one spec by id (null when unknown). */

@@ -9,6 +9,7 @@ import {
   listSpecsByOrg,
   parseSpecPayload,
   readSpecPayload,
+  updateSpecPayload,
   updateSpecStatus,
 } from "./specs";
 
@@ -140,5 +141,53 @@ describe("spec storage", () => {
     expect(parseSpecPayload({})).toBe("{}");
     expect(JSON.parse(parseSpecPayload({ goals: ["a"], extra: 1 } as never))).toEqual({ goals: ["a"] });
     expect(readSpecPayload({ payload_json: "not json" } as never)).toBeNull();
+  });
+
+  test("structured requirement round-trips and legacy payloads stay valid", () => {
+    seedOrg("req-org");
+    const requirement = {
+      intent: [{ value: "Let customers reschedule bookings", source: "explicit" }],
+      businessContext: [],
+      expectedBehavior: [{ value: "Change a booking date", source: "explicit" }],
+      scope: { area: "checkout", pages: [], entities: [], workflows: [] },
+      constraints: [{ value: "Preserve existing booking records", source: "explicit" }],
+      acceptanceCriteria: [],
+      clarifications: [
+        {
+          id: "approval",
+          question: "Does a reschedule need approval?",
+          whyItMatters: "Adds an approval workflow if yes.",
+          blocking: true,
+          status: "open",
+        },
+      ],
+    };
+    const payload = { goals: ["reschedule bookings"], requirement } as const;
+    const { id } = createSpec({ slug: "req-org", title: "Reschedule bookings", payload: payload as never });
+    const stored = readSpecPayload(getSpec(id)!);
+    expect(stored).toEqual(payload);
+    // Old payloads without a requirement still parse exactly as before.
+    expect(JSON.parse(parseSpecPayload(PAYLOAD))).toEqual(PAYLOAD);
+    // Malformed requirement is rejected before any write.
+    expect(() =>
+      createSpec({
+        slug: "req-org",
+        title: "bad",
+        payload: { requirement: { intent: [{ value: "x", source: "inferred" }] } } as never,
+      })
+    ).toThrow(/evidence is required/);
+  });
+
+  test("updateSpecPayload edits draft/submitted only and re-validates", () => {
+    seedOrg("edit-org");
+    const { id } = createSpec({ slug: "edit-org", title: "edit" });
+    const updated = updateSpecPayload(id, { goals: ["updated"] });
+    expect(updated.payload_json).toBe(JSON.stringify({ goals: ["updated"] }));
+    updateSpecStatus(id, "submitted");
+    const submitted = updateSpecPayload(id, { goals: ["submitted edit"] });
+    expect(JSON.parse(submitted.payload_json)).toEqual({ goals: ["submitted edit"] });
+    updateSpecStatus(id, "approved");
+    expect(() => updateSpecPayload(id, { goals: ["frozen"] })).toThrow(/cannot update payload of approved spec/);
+    expect(() => updateSpecPayload(999_999, {})).toThrow(/unknown spec id/);
   });
 });

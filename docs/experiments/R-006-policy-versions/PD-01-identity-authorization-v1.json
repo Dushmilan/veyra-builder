@@ -1,0 +1,112 @@
+{
+  "artifactType": "r006_frozen_policy_version",
+  "policyId": "PD-01",
+  "policyVersion": "1.0.0",
+  "frozenArtifactId": "R006-POL-PD01-v1",
+  "title": "Operator identity, organization role, and authorization events",
+  "status": "frozen_policy_not_implementation_authorization",
+  "owner": "Dushmilan",
+  "approvedOn": "2026-12-25",
+  "frozenOn": "2026-12-25",
+  "normativeOracle": "docs/experiments/R-005-verification-contract.md",
+  "authorityBoundary": "Frozen policy semantics for implementation planning only; M0-M6 and any production code, schema, migration, gate, executable validator, fixture, or test change remain unauthorized.",
+  "selectedOptions": {
+    "identitySubstrate": {
+      "optionId": "S1",
+      "name": "Builder-local operator credentials and sessions",
+      "description": "Builder-local operator-user credentials with argon2id password hashes, server-issued session cookie/token, organization membership and role/permission storage, and session expiry/revocation."
+    },
+    "rolePolicy": {
+      "optionId": "single_org_owner_authorizer",
+      "name": "Single organization-owner authorizer",
+      "description": "The organization-owner authorizer role is the only role permitted to authorize consequential decisions for the organization in policy version 1.0.0."
+    },
+    "separationKept": "Identity substrate and operator role policy remain separate decisions."
+  },
+  "authorizationRules": {
+    "onlyServerVerifiedAuthenticatedPermittedHumanOperatorsMayAuthorize": true,
+    "actorKindRequired": "human",
+    "permissionCheckedAtGrantTime": true,
+    "organizationScopeRequired": true,
+    "decisionClassOrPathOrConflictGroupScopeRequired": true,
+    "originIsNotAuthorization": true,
+    "storedResolvedByOrResolvedAtIsNotAuthorization": true,
+    "operatorConfirmedIsNotAValidOrigin": true,
+    "selfDeclaredRolesHeadersOrCallerActorStringsAreNotAuthentication": true,
+    "forbiddenAuthorizationInputs": [
+      "self_declared_role_json",
+      "x_veyra_role_header",
+      "caller_supplied_resolvedBy",
+      "caller_supplied_resolvedAt",
+      "literal_operator_actor",
+      "operator_confirmed_origin"
+    ],
+    "conflictGroupAuthorization": "A conflict-group resolution may be authorized per member or by one event whose presentation/binding payload covers all member decision IDs and digests; every blocking member must be covered by an effective grant.",
+    "nonBlockingDecisions": "Non-blocking decisions may remain without authorization; any resolution content must still satisfy integrity and freshness rules and must not satisfy a blocking decision or contradict a conflict group."
+  },
+  "identitySubstrateRequirements": {
+    "operatorUserStoreRequired": true,
+    "passwordHashAlgorithm": "argon2id",
+    "sessionDelivery": "server-issued session cookie/token",
+    "organizationMembershipRequired": true,
+    "rolePermissionStoreRequired": true,
+    "sessionExpiryRequired": true,
+    "sessionRevocationRequired": true,
+    "independentOfPreviewAppSeedCredential": true,
+    "independentOfCustomizationSessionsTokenBudget": true
+  },
+  "authorizationEventSchema": {
+    "storageShape": "immutable append-only authorization-event store",
+    "requiredFields": [
+      "eventId",
+      "organizationId",
+      "decisionId",
+      "action",
+      "actorPrincipalId",
+      "actorKind",
+      "permittedRoleOrPermissionReference",
+      "authenticatedChannelOrSessionReference",
+      "eventTimestamp",
+      "resolutionContentDigest",
+      "dependencyBindingDigest",
+      "questionPresentationDigest",
+      "evidencePresentedDigest"
+    ],
+    "optionalFields": [
+      "priorEventOrSupersedeReference"
+    ],
+    "actionValues": [
+      "grant",
+      "revoke",
+      "supersede"
+    ],
+    "actorKindValues": [
+      "human"
+    ],
+    "eventTimestampFormat": "RFC 3339 UTC with milliseconds",
+    "digestFormat": "sha256:<lowercase hex>",
+    "requiredBindings": "Exact decision binding: resolution content, dependency binding, question/presentation shown, and evidence presented."
+  },
+  "effectiveAuthorizationRules": [
+    "A valid grant event exists for the exact decision binding.",
+    "No later revocation or supersede event removes the grant.",
+    "The actor was an authenticated human operator permitted at grant time for the organization and decision scope.",
+    "Resolution content, dependency binding, question presentation, and evidence digests match the current recomputed values.",
+    "Missing, revoked, superseded, expired, or non-matching effective grant yields R005_AUTHORIZATION_REQUIRED; malformed metadata, wrong actor kind/role/org, replay, or changed resolution content yields R005_AUTHORIZATION_INVALID."
+  ],
+  "blockingMilestones": [
+    "M3",
+    "M4",
+    "M5",
+    "M6"
+  ],
+  "affectedComponents": [
+    "C4",
+    "C5",
+    "C6"
+  ],
+  "explicitNonClaims": [
+    "This policy version does not implement authentication, sessions, role storage, authorization events, or any database schema.",
+    "This policy version does not validate the R-005 contract or any fixture."
+  ]
+}

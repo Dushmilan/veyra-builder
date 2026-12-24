@@ -1,0 +1,80 @@
+{
+  "artifactType": "r006_frozen_policy_version",
+  "policyId": "PD-02",
+  "policyVersion": "1.0.0",
+  "frozenArtifactId": "R006-POL-PD02-v1",
+  "title": "Discovery-relevant input classification (narrow allowlist)",
+  "status": "frozen_policy_not_implementation_authorization",
+  "owner": "Dushmilan",
+  "approvedOn": "2026-12-25",
+  "frozenOn": "2026-12-25",
+  "normativeOracle": "docs/experiments/R-005-verification-contract.md",
+  "authorityBoundary": "Frozen policy semantics for implementation planning only; M0-M6 and any production code, schema, migration, gate, executable validator, fixture, or test change remain unauthorized.",
+  "catalogId": "R006-PD02-DISCOVERY-ALLOWLIST-v1",
+  "selectedOption": {
+    "optionId": "narrow_allowlist",
+    "name": "Narrow allowlist",
+    "description": "Only explicitly listed discovery-relevant input fields participate in the discovery input projection; all other and new/unclassified fields fail closed as discovery-relevant."
+  },
+  "discoveryInputProjection": {
+    "projectionVersion": "1.0.0",
+    "classificationMode": "explicit_allowlist_fail_closed",
+    "allowlist": [
+      {
+        "fieldId": "description",
+        "semanticSource": "Resolved brief businessDescription or form value; fallback project profile businessDescription.",
+        "discoveryRelevant": true
+      },
+      {
+        "fieldId": "visualDirection",
+        "semanticSource": "Resolved brief/form visualDirection; fallback latest brief.",
+        "discoveryRelevant": true
+      },
+      {
+        "fieldId": "profile.businessName",
+        "semanticSource": "Project profile businessName; fallback organization name.",
+        "discoveryRelevant": true
+      },
+      {
+        "fieldId": "profile.businessType",
+        "semanticSource": "Project profile businessType; fallback \"services\".",
+        "discoveryRelevant": true
+      },
+      {
+        "fieldId": "profile.tagline",
+        "semanticSource": "Project profile tagline; fallback empty string.",
+        "discoveryRelevant": true,
+        "note": "Consumed by buildDiscoveryPrompt; distinct from output-only blueprint spec.app.tagline."
+      }
+    ],
+    "explicitExclusions": [],
+    "unlistedFieldBehavior": "discovery_relevant_fail_closed",
+    "newFieldRule": "Any field newly added to discovery input types or buildDiscoveryPrompt is discovery-relevant until recognized by a later versioned policy.",
+    "outputFieldClarification": "Blueprint output fields such as spec.app.tagline are not discovery inputs. This does not exempt them from decision dependency freshness; any output field later consumed by discovery becomes fail-closed discovery-relevant until explicitly classified by a versioned policy.",
+    "sourceDeduplicationRule": "Catalog entries name the resolved semantic source and fallback chain. Changing fallback resolution order or source selection is a discovery input projection change and invalidates prior completeness.",
+    "modelBoundary": "Model-generated text must not choose exclusion boundaries or declare its own complete dependency set."
+  },
+  "invalidationRules": [
+    "If any allowlisted input value in the discovery input projection changes relative to the pinned discovery artifact's bound projection digest, completeness is stale (R005_DISCOVERY_STALE) until discovery is rerun and a new artifact is pinned.",
+    "A policy/catalog version or digest change invalidates prior completeness and affected dependency bindings until explicit compatibility is established; unknown required versions fail closed.",
+    "Resolutions whose dependency projections are unchanged may remain fresh; this does not restore discovery completeness after a discovery input change.",
+    "Only an explicit versioned exclusion outside both discovery and all decision dependency projections can avoid invalidation; no such exclusions exist in version 1.0.0."
+  ],
+  "manifestBinding": {
+    "policyVersionPinnedInAdmissionManifest": true,
+    "catalogId": "R006-PD02-DISCOVERY-ALLOWLIST-v1",
+    "catalogVersion": "1.0.0"
+  },
+  "blockingMilestones": [
+    "M1",
+    "M4"
+  ],
+  "affectedComponents": [
+    "C2",
+    "C5"
+  ],
+  "explicitNonClaims": [
+    "This policy version does not implement discovery input projection, canonical digests, or discovery reruns.",
+    "This policy version does not claim discovery completeness or validate any fixture."
+  ]
+}

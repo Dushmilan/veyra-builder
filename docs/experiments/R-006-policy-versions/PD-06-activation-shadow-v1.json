@@ -1,0 +1,75 @@
+{
+  "artifactType": "r006_frozen_policy_version",
+  "policyId": "PD-06",
+  "policyVersion": "1.0.0",
+  "frozenArtifactId": "R006-POL-PD06-v1",
+  "title": "Fail-closed enforcement activation and legacy-backlog policy",
+  "status": "frozen_policy_not_implementation_authorization",
+  "owner": "Dushmilan",
+  "approvedOn": "2026-12-25",
+  "frozenOn": "2026-12-25",
+  "normativeOracle": "docs/experiments/R-005-verification-contract.md",
+  "authorityBoundary": "Frozen policy semantics for implementation planning only; M0-M6 and any production code, schema, migration, gate, executable validator, fixture, or test change remain unauthorized.",
+  "selectedOption": {
+    "optionId": "staged_shadow_first",
+    "name": "Staged + shadow first",
+    "description": "Shadow diagnostics first (never write verified_complete), then staged per-organization/per-entry-point enforcement; rollback stops new admissions without marking legacy state verified."
+  },
+  "activationPhases": [
+    {
+      "phase": "shadow_diagnostics",
+      "mayWriteVerifiedComplete": false,
+      "mayAuthorizeGeneration": false,
+      "mayMutateDecisionsOrAuthorizations": false,
+      "purpose": "Evaluate the verifier against real stored state and record verdicts and reason classes only as diagnostics."
+    },
+    {
+      "phase": "staged_enforcement",
+      "scope": "Per organization and per entry point.",
+      "requirements": [
+        "Every operation in the enabled scope passes the shared non-bypassable barrier before model calls or state-changing operations.",
+        "Activation state is server-evaluated and recorded with policy and rule versions in the checkpoint/manifest.",
+        "Partial bypass is forbidden; entry-point coverage must be demonstrated.",
+        "Unverified or legacy state is never reported as verified before or during activation."
+      ]
+    }
+  ],
+  "shadowModeConstraints": [
+    "Shadow diagnostics may record verdict and reason-class telemetry only.",
+    "Shadow diagnostics must never write verified_complete, mutate decisions or authorizations, or let a shadow-evaluated operation start generation.",
+    "Promotion from shadow to enforcement is an activation event with recorded policy and rule versions."
+  ],
+  "rollbackRules": [
+    "Disabling enforcement stops new admissions and records an explicit configuration state.",
+    "Rollback never converts blocked, unverified, or legacy state into verified and never labels legacy state verified_complete.",
+    "Rollback does not delete authorization or lineage evidence.",
+    "Any already-admitted operation remains bound to its checkpoint/manifest; revocation still propagates at guards."
+  ],
+  "legacyBacklogRules": {
+    "unremediatedExistingRevisions": "Visible and blocked; never grandfathered.",
+    "inFlightIterationsAtActivation": "No running, paused, escalated, or overridden iteration is grandfathered. In-flight work is paused/drained with explicit operator visibility; resuming requires fresh verification and a new checkpoint, or retirement.",
+    "operatorVisibility": "Blocked revisions report structured R-005 reason classes, affected decision classes/paths, and the required next action (resolve, rediscover, reauthorize, migrate) without leaking brief prose or credentials.",
+    "telemetry": "Verdict and reason-class diagnostics recorded without secrets or large raw artifacts."
+  },
+  "entryPointCoverageRequirement": "Every operation that can begin generation, regeneration, requirement enrichment or model analysis for an iteration, planning/implementation/review retries, resume, override, promotion, or release, or otherwise produce/ship an iteration version must pass the shared barrier before any model call or state-changing operation. This includes generateInitialVersion, startIteration/runIterationAsync, retryEscalated, resumeIteration, overrideEscalation, promotion, release, and any future runPipeline or iteration-advancement path.",
+  "checkpointLifecyclePolicyRef": {
+    "oneCheckpointPerAdmittedOperation": true,
+    "perTurnGuard": "Before every model call and every state-changing transition.",
+    "newEntryPoints": "Resume, retryEscalated, override, override continuation, promotion, release, and rollback are new entry points requiring fresh recomputation, fresh verification, and a new checkpoint.",
+    "preAdmissionBoundary": "Before a valid checkpoint exists, only request receipt/validation and a non-running queued record that consumes no budget, reserves no tokens, claims no screenshots, and mutates no business state are allowed.",
+    "promotionAndReleaseBinding": "Bind both the original admitted lineage checkpoint/manifest digest and the version-specific manifest; missing lineage is inadmissible.",
+    "activationTransitionForExistingIterations": "No existing iteration is grandfathered; paused/drained work requires fresh verification/new checkpoint or retirement."
+  },
+  "blockingMilestones": [
+    "M5",
+    "M6"
+  ],
+  "affectedComponents": [
+    "C5",
+    "C6"
+  ],
+  "explicitNonClaims": [
+    "This policy version does not implement shadow diagnostics, activation flags, enforcement, or rollback.",
+    "This policy version does not validate any entry point or claim production readiness."
+  ]
+}

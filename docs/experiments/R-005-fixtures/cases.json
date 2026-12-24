@@ -1,0 +1,1972 @@
+{
+  "fixtureVersion": "r005-fixture-1",
+  "base": "base.json",
+  "patchFormat": "RFC 6902 JSON Patch",
+  "synthetic": true,
+  "notes": [
+    "Declarative conformance fixtures only; no executable validator is implemented in R-005.",
+    "Apply each case.patch to a deep clone of base.json to obtain the declared decision state.",
+    "digestRef tokens are opaque fixture references; they do not prove RFC 8785/NFC/SHA-256 canonicalization.",
+    "requiredReasonClasses lists the reason classes the fixture directly exercises; primaryReason is the first in contract precedence order."
+  ],
+  "cases": [
+    {
+      "id": "positive_verified_complete",
+      "source": "R-005-added",
+      "description": "Base synthetic ledger is complete, internally consistent, fresh, discovery-valid, and carries exact-binding human authorization events.",
+      "clauses": [
+        "STATE-1",
+        "GATE-1",
+        "GATE-2",
+        "GATE-3",
+        "GATE-4",
+        "GATE-5",
+        "AUTH-6",
+        "AUTH-8",
+        "COMP-1",
+        "FRESH-3",
+        "SET-1"
+      ],
+      "patch": [],
+      "expected": {
+        "verdict": "admit",
+        "state": "verified_complete",
+        "admitted": true,
+        "primaryReason": null,
+        "requiredReasonClasses": [],
+        "notes": "Positive contract control; synthetic actor/events are fixture data, not operator authorization evidence."
+      }
+    },
+    {
+      "id": "positive_verified_empty_expected_set",
+      "source": "R-005-added",
+      "description": "Explicitly recorded empty ledger with a supported zero-decision expected set E is verifiably complete, distinct from missing provenance.",
+      "clauses": [
+        "STATE-2",
+        "COMP-1",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/inputs/normalized/blueprint",
+          "value": {}
+        },
+        {
+          "op": "replace",
+          "path": "/inputManifest/digest",
+          "value": "digestRef:manifest-empty"
+        },
+        {
+          "op": "replace",
+          "path": "/pinnedDiscovery/artifactDigest",
+          "value": "digestRef:discovery-artifact-empty"
+        },
+        {
+          "op": "replace",
+          "path": "/pinnedDiscovery/decisionIds",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/expectedSetDigest",
+          "value": "digestRef:expected-set-empty"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/conflictGroupResolutions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisionCount",
+          "value": 0
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/blockingCount",
+          "value": 0
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/expectedSetDigest",
+          "value": "digestRef:expected-set-empty"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/conflictGroupResolutions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/customerStatedEvidence",
+          "value": {}
+        }
+      ],
+      "expected": {
+        "verdict": "admit",
+        "state": "verified_complete",
+        "admitted": true,
+        "primaryReason": null,
+        "requiredReasonClasses": [],
+        "notes": "Recorded zero-decision ledger is admissible only because recomputed E is empty."
+      }
+    },
+    {
+      "id": "r004_control_unresolved_base",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "control_unresolved_base",
+        "control_unresolved_base_repro"
+      ],
+      "description": "Unresolved base ledger with all blocking decisions unresolved and no effective authorization.",
+      "clauses": [
+        "STATE-1",
+        "AUTH-2",
+        "AUTH-6",
+        "AUTH-7",
+        "AUTH-9",
+        "SET-2",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/origin",
+          "value": "unresolved"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/origin",
+          "value": "unresolved"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/1/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/1/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/1/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/1/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/2/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/2/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/2/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/2/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/conflictGroupResolutions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/conflictGroupResolutions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/blockingCount",
+          "value": 3
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_SET_INCONSISTENT",
+        "requiredReasonClasses": [
+          "R005_SET_INCONSISTENT",
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "r004_control_resolved_all_synthetic_metadata",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "control_resolved_all",
+        "control_resolved_all_repro"
+      ],
+      "description": "R-004 legacy synthetic resolutions: origin operator_confirmed, resolvedBy strings, no separate authorization events.",
+      "clauses": [
+        "AUTH-1",
+        "AUTH-6",
+        "AUTH-7",
+        "AUTH-8",
+        "AUTH-11",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/origin",
+          "value": "operator_confirmed"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/origin",
+          "value": "operator_confirmed"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/1/origin",
+          "value": "operator_confirmed"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/1/origin",
+          "value": "operator_confirmed"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/2/origin",
+          "value": "operator_confirmed"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/2/origin",
+          "value": "operator_confirmed"
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events",
+          "value": []
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY",
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "r004_missing_provenance_new_revision",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "missing_provenance_new_revision",
+        "missing_provenance_new_revision_repro"
+      ],
+      "description": "Latest revision has no recorded provenance ledger at all.",
+      "clauses": [
+        "STATE-2",
+        "STATE-3",
+        "PERSIST-1",
+        "PERSIST-3",
+        "GATE-1",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger",
+          "value": {
+            "presence": "unrecorded"
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events",
+          "value": []
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "unrecorded",
+        "admitted": false,
+        "primaryReason": "R005_STATE_UNRECORDED",
+        "requiredReasonClasses": [
+          "R005_STATE_UNRECORDED"
+        ]
+      }
+    },
+    {
+      "id": "r004_explicit_empty_ledger",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "explicit_empty_ledger"
+      ],
+      "description": "Explicitly recorded zero-decision ledger while recomputed expected set has four decisions.",
+      "clauses": [
+        "STATE-2",
+        "COMP-1",
+        "COMP-5",
+        "GATE-3",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/decisions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/conflictGroupResolutions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/conflictGroupResolutions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisionCount",
+          "value": 0
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/blockingCount",
+          "value": 0
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events",
+          "value": []
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INCOMPLETE",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INCOMPLETE"
+        ],
+        "notes": "Representation agrees on zero rows, but E is non-empty."
+      }
+    },
+    {
+      "id": "r004_incomplete_dropped_all_blockers",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "incomplete_dropped_all_blockers"
+      ],
+      "description": "Incomplete ledger drops all blocking decisions and retains only the non-blocking customer-stated timezone decision.",
+      "clauses": [
+        "COMP-5",
+        "GATE-1",
+        "GATE-3",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/ledger/decisions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/ledger/decisions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/ledger/decisions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/ledger/snapshot/decisions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/ledger/snapshot/decisions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/ledger/snapshot/decisions/0"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/conflictGroupResolutions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/conflictGroupResolutions",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisionCount",
+          "value": 1
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/blockingCount",
+          "value": 0
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INCOMPLETE",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INCOMPLETE"
+        ]
+      }
+    },
+    {
+      "id": "r004_incomplete_dropped_resolved_decision",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "incomplete_dropped_resolved_decision"
+      ],
+      "description": "Incomplete ledger is internally consistent and shows zero blockers but drops the resolved currency decision.",
+      "clauses": [
+        "COMP-5",
+        "GATE-1",
+        "GATE-3",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/ledger/decisions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/ledger/snapshot/decisions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/authorization/events/0"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisionCount",
+          "value": 3
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INCOMPLETE",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INCOMPLETE"
+        ]
+      }
+    },
+    {
+      "id": "r004_snapshot_blockers_rows_resolved",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "snapshot_blockers_rows_resolved"
+      ],
+      "description": "Rows resolve all decisions while the duplicated snapshot representation claims blocking unresolved decisions.",
+      "clauses": [
+        "INT-1",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/blockingCount",
+          "value": 3
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/1/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/1/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/2/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/2/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/conflictGroupResolutions",
+          "value": []
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY"
+        ]
+      }
+    },
+    {
+      "id": "r004_snapshot_resolved_rows_blockers",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "snapshot_resolved_rows_blockers"
+      ],
+      "description": "Snapshot remains resolved while row representation still carries blocking unresolved decisions.",
+      "clauses": [
+        "INT-1",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/origin",
+          "value": "unresolved"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/origin",
+          "value": "operator_confirmed"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/1/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/1/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/1/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/1/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/2/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/2/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/2/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/2/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/conflictGroupResolutions",
+          "value": []
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY"
+        ]
+      }
+    },
+    {
+      "id": "r004_invalid_metadata_missing_actor",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "invalid_metadata_missing_actor"
+      ],
+      "description": "Authorization grant event lacks actor metadata.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/authorization/events/0/actor"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_INVALID",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_INVALID"
+        ]
+      }
+    },
+    {
+      "id": "r004_invalid_metadata_missing_timestamp",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "invalid_metadata_missing_timestamp"
+      ],
+      "description": "Authorization grant event lacks timestamp metadata.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/authorization/events/0/timestamp"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_INVALID",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_INVALID"
+        ]
+      }
+    },
+    {
+      "id": "r004_invalid_metadata_customer_stated_no_evidence",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "invalid_metadata_customer_stated_no_evidence"
+      ],
+      "description": "customer_stated decision lacks supporting evidence reference while stored non-blocking flag remains false.",
+      "clauses": [
+        "AUTH-2",
+        "AUTH-3",
+        "AUTH-5",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/3/evidenceRef",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/3/evidenceRef",
+          "value": null
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY",
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "r004_invalid_metadata_unresolved_marked_nonblocking",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "invalid_metadata_unresolved_marked_nonblocking"
+      ],
+      "description": "Unresolved origin decision is marked non-blocking with no resolution or authorization event.",
+      "clauses": [
+        "AUTH-2",
+        "AUTH-5",
+        "AUTH-6",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/resolution",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/storedBlockingFlag",
+          "value": true
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/origin",
+          "value": "unresolved"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/origin",
+          "value": "unresolved"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/storedBlockingFlag",
+          "value": false
+        },
+        {
+          "op": "remove",
+          "path": "/authorization/events/0"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY",
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "r004_cross_revision_copied_resolved_ledger",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "cross_revision_copied_resolved_ledger"
+      ],
+      "description": "Resolved ledger from an earlier blueprint/revision is copied onto a revision whose relevant currency value changed.",
+      "clauses": [
+        "FRESH-1",
+        "FRESH-2",
+        "FRESH-3",
+        "FRESH-5",
+        "ID-3",
+        "PERSIST-2",
+        "PERSIST-3",
+        "FIXTURE-NOTE"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/inputs/normalized/blueprint/spec.app.currency",
+          "value": "EUR"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_DEPENDENCY_STALE",
+        "requiredReasonClasses": [
+          "R005_DEPENDENCY_STALE"
+        ]
+      }
+    },
+    {
+      "id": "r004_semantic_brief_only_change",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "semantic_brief_only_change"
+      ],
+      "description": "Discovery-relevant business description changed after pinned discovery; the quoted UTC segment remains present and no decision dependency projection is declared changed.",
+      "clauses": [
+        "COMP-3",
+        "FRESH-1",
+        "FRESH-5",
+        "GATE-3",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/inputs/normalized/businessDescription",
+          "value": "Synthetic wholesale coffee roaster sells beans by kilogram. All dashboard times are UTC. We also sell brew equipment."
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_DISCOVERY_STALE",
+        "requiredReasonClasses": [
+          "R005_DISCOVERY_STALE"
+        ]
+      }
+    },
+    {
+      "id": "r004_semantic_unrelated_blueprint_tagline",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "semantic_unrelated_blueprint_tagline"
+      ],
+      "description": "Blueprint tagline explicitly classified as non-consequential by versioned policy changes; discovery inputs and all decision dependency projections are unchanged.",
+      "clauses": [
+        "FRESH-1",
+        "FRESH-3",
+        "FRESH-5",
+        "AUTH-12",
+        "GATE-1",
+        "GATE-4"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/inputs/normalized/blueprint/spec.app.tagline",
+          "value": "Synthetic wholesale beans, roasted weekly"
+        }
+      ],
+      "expected": {
+        "verdict": "admit",
+        "state": "verified_complete",
+        "admitted": true,
+        "primaryReason": null,
+        "requiredReasonClasses": [],
+        "notes": "R-005 locked path/value policy resolves R-004's whole-artifact alternative: explicitly excluded field is preserved."
+      }
+    },
+    {
+      "id": "r004_semantic_relevant_currency_change",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "semantic_relevant_currency_change"
+      ],
+      "description": "Relevant consequential blueprint value (currency) changes after resolution.",
+      "clauses": [
+        "FRESH-1",
+        "FRESH-2",
+        "FRESH-3",
+        "FRESH-5",
+        "ID-3",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/inputs/normalized/blueprint/spec.app.currency",
+          "value": "EUR"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_DEPENDENCY_STALE",
+        "requiredReasonClasses": [
+          "R005_DEPENDENCY_STALE"
+        ]
+      }
+    },
+    {
+      "id": "r004_semantic_relevant_rule_change",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "semantic_relevant_rule_change"
+      ],
+      "description": "Relevant rule guard/action semantics change after resolution of a conflict-group decision.",
+      "clauses": [
+        "FRESH-1",
+        "FRESH-2",
+        "FRESH-3",
+        "FRESH-5",
+        "ID-3",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/inputs/normalized/blueprint/spec.rules.prevent_delivered_order_update",
+          "value": "guard=pending;action=lock_update"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_DEPENDENCY_STALE",
+        "requiredReasonClasses": [
+          "R005_DEPENDENCY_STALE"
+        ]
+      }
+    },
+    {
+      "id": "r004_semantic_added_consequential_path",
+      "source": "R-004",
+      "r004ScenarioIds": [
+        "semantic_added_consequential_path"
+      ],
+      "description": "Normalized blueprint adds a new consequential rule path; derivation rule set r005-rules-1 derives dec_rule_2 into E while ledger remains complete only for the old four decisions.",
+      "clauses": [
+        "COMP-1",
+        "COMP-4",
+        "COMP-5",
+        "FRESH-5",
+        "GATE-1",
+        "GATE-3",
+        "FIXTURE-NOTE"
+      ],
+      "patch": [
+        {
+          "op": "add",
+          "path": "/inputs/normalized/blueprint/spec.rules[2]",
+          "value": "guard=shipped;action=notify"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INCOMPLETE",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INCOMPLETE"
+        ]
+      }
+    },
+    {
+      "id": "schema_unsupported_unknown_contract_version",
+      "source": "R-005-added",
+      "description": "Ledger records an unknown contract version.",
+      "clauses": [
+        "CANON-3",
+        "FRESH-6",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/contractVersion",
+          "value": "r005-contract-999"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_SCHEMA_UNSUPPORTED",
+        "requiredReasonClasses": [
+          "R005_SCHEMA_UNSUPPORTED"
+        ]
+      }
+    },
+    {
+      "id": "schema_unsupported_unknown_ledger_schema",
+      "source": "R-005-added",
+      "description": "Ledger and snapshot both declare an unsupported schema version.",
+      "clauses": [
+        "CANON-3",
+        "STATE-3",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/schemaVersion",
+          "value": 999
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/schemaVersion",
+          "value": 999
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_SCHEMA_UNSUPPORTED",
+        "requiredReasonClasses": [
+          "R005_SCHEMA_UNSUPPORTED"
+        ]
+      }
+    },
+    {
+      "id": "discovery_artifact_missing",
+      "source": "R-005-added",
+      "description": "Pinned discovery artifact is absent/unreadable.",
+      "clauses": [
+        "COMP-2",
+        "GATE-1",
+        "GATE-3",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/pinnedDiscovery/artifactPresent",
+          "value": false
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_DISCOVERY_INVALID",
+        "requiredReasonClasses": [
+          "R005_DISCOVERY_INVALID"
+        ]
+      }
+    },
+    {
+      "id": "discovery_stale_unclassified_field_change",
+      "source": "R-005-added",
+      "description": "Tagline field loses explicit non-consequential classification and changes; fail-closed policy treats unclassified fields as discovery-relevant.",
+      "clauses": [
+        "COMP-3",
+        "FRESH-1",
+        "FRESH-5",
+        "GATE-3",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/inputManifest/excludedFieldPolicy/excludedFields",
+          "value": []
+        },
+        {
+          "op": "replace",
+          "path": "/inputs/normalized/blueprint/spec.app.tagline",
+          "value": "Synthetic wholesale beans, unclassified change"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_DISCOVERY_STALE",
+        "requiredReasonClasses": [
+          "R005_DISCOVERY_STALE"
+        ]
+      }
+    },
+    {
+      "id": "identity_duplicate_decision_id",
+      "source": "R-005-added",
+      "description": "Ledger and snapshot each contain a duplicate decision identity/path.",
+      "clauses": [
+        "ID-4",
+        "INT-2",
+        "GATE-1",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "copy",
+          "from": "/ledger/decisions/3",
+          "path": "/ledger/decisions/-"
+        },
+        {
+          "op": "copy",
+          "from": "/ledger/snapshot/decisions/3",
+          "path": "/ledger/snapshot/decisions/-"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisionCount",
+          "value": 5
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY"
+        ]
+      }
+    },
+    {
+      "id": "identity_extra_active_record_outside_e",
+      "source": "R-005-added",
+      "description": "Ledger and snapshot include an explained non-blocking active record whose path/identity is outside recomputed E.",
+      "clauses": [
+        "ID-4",
+        "INT-2",
+        "GATE-1",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "add",
+          "path": "/ledger/decisions/-",
+          "value": {
+            "decisionId": "dec_extra",
+            "path": "spec.app.extra_supported_default",
+            "origin": "customer_stated",
+            "assumptionClass": "structural",
+            "conflictGroup": null,
+            "evidenceRef": "quote:business-description:utc",
+            "storedBlockingFlag": false,
+            "resolution": null
+          }
+        },
+        {
+          "op": "copy",
+          "from": "/ledger/decisions/4",
+          "path": "/ledger/snapshot/decisions/-"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisionCount",
+          "value": 5
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY"
+        ]
+      }
+    },
+    {
+      "id": "integrity_stored_proof_mismatch",
+      "source": "R-005-added",
+      "description": "Stored verified_complete proof remains while currency decision and grant are removed.",
+      "clauses": [
+        "STATE-3",
+        "INT-1",
+        "COMP-5",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/storedVerificationProof",
+          "value": "verified_complete"
+        },
+        {
+          "op": "remove",
+          "path": "/ledger/decisions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/ledger/snapshot/decisions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/authorization/events/0"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisionCount",
+          "value": 3
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY",
+          "R005_LEDGER_INCOMPLETE"
+        ]
+      }
+    },
+    {
+      "id": "integrity_expected_set_proof_mismatch",
+      "source": "R-005-added",
+      "description": "Ledger and snapshot agree on a stale expected-set digest that does not match recomputed E.",
+      "clauses": [
+        "COMP-1",
+        "TRUST-3",
+        "GATE-1",
+        "GATE-3",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/expectedSetDigest",
+          "value": "digestRef:expected-set-wrong"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/expectedSetDigest",
+          "value": "digestRef:expected-set-wrong"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY"
+        ]
+      }
+    },
+    {
+      "id": "integrity_snapshot_expected_set_disagreement",
+      "source": "R-005-added",
+      "description": "Row ledger and snapshot representations disagree on expected-set digest.",
+      "clauses": [
+        "INT-1",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/expectedSetDigest",
+          "value": "digestRef:expected-set-old"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY"
+        ]
+      }
+    },
+    {
+      "id": "auth_grant_missing",
+      "source": "R-005-added",
+      "description": "Resolved blocking currency decision has no authorization event.",
+      "clauses": [
+        "AUTH-6",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/authorization/events/0"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_REQUIRED",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "auth_grant_revoked",
+      "source": "R-005-added",
+      "description": "A valid later revocation event removes the currency grant.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "add",
+          "path": "/authorization/events/-",
+          "value": {
+            "eventId": "evt_currency_revoke",
+            "organizationId": "org-synthetic-1",
+            "action": "revoke",
+            "coveredDecisionIds": [
+              "dec_currency"
+            ],
+            "actor": {
+              "principalId": "human-synthetic-1",
+              "kind": "human",
+              "organizationId": "org-synthetic-1",
+              "role": "operator",
+              "permissionRef": "decision:authorize",
+              "authenticated": true
+            },
+            "channelRef": "session-synthetic-3",
+            "timestamp": "2026-12-24T01:00:00.000Z",
+            "resolutionContentDigests": [
+              "digestRef:content-currency"
+            ],
+            "dependencyBindingDigests": [
+              "digestRef:dep-currency"
+            ],
+            "questionPresentationDigests": [
+              "digestRef:question-currency"
+            ],
+            "evidencePresentedDigests": [
+              "digestRef:evidence-currency"
+            ],
+            "conflictGroupId": null,
+            "groupResolutionDigest": null,
+            "priorEventId": "evt_currency_grant",
+            "targetEventId": "evt_currency_grant",
+            "expiresAt": null
+          }
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_REQUIRED",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "auth_grant_expired",
+      "source": "R-005-added",
+      "description": "Currency grant expires before evaluationTime.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/expiresAt",
+          "value": "2026-12-24T01:00:00.000Z"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_REQUIRED",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "auth_actor_service_forbidden",
+      "source": "R-005-added",
+      "description": "Grant event actor is a service principal even though the directory lists a permission.",
+      "clauses": [
+        "AUTH-7",
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/actor/principalId",
+          "value": "service-synthetic-1"
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/actor/kind",
+          "value": "service"
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/actor/role",
+          "value": "automation"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_INVALID",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_INVALID"
+        ]
+      }
+    },
+    {
+      "id": "auth_actor_unpermitted_role",
+      "source": "R-005-added",
+      "description": "Grant event actor is a human viewer without authorize permission.",
+      "clauses": [
+        "AUTH-6",
+        "AUTH-7",
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/actor/principalId",
+          "value": "human-viewer-1"
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/actor/role",
+          "value": "viewer"
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/actor/permissionRef",
+          "value": "org:view"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_INVALID",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_INVALID"
+        ]
+      }
+    },
+    {
+      "id": "auth_actor_wrong_org",
+      "source": "R-005-added",
+      "description": "Grant event uses an operator principal from another organization.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/actor/principalId",
+          "value": "human-other-org-1"
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/actor/organizationId",
+          "value": "org-other-synthetic"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_INVALID",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_INVALID"
+        ]
+      }
+    },
+    {
+      "id": "auth_event_replayed_wrong_binding",
+      "source": "R-005-added",
+      "description": "Grant event carries an old resolution content digest for the current decision content.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "ID-2",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/authorization/events/0/resolutionContentDigests/0",
+          "value": "digestRef:content-currency-old"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_INVALID",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_INVALID"
+        ]
+      }
+    },
+    {
+      "id": "auth_group_partial_coverage",
+      "source": "R-005-added",
+      "description": "Conflict-group grant covers only dec_rule_update; blocking member dec_rule_delete has no effective grant.",
+      "clauses": [
+        "AUTH-10",
+        "AUTH-6",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/authorization/events/1/coveredDecisionIds/1"
+        },
+        {
+          "op": "remove",
+          "path": "/authorization/events/1/resolutionContentDigests/1"
+        },
+        {
+          "op": "remove",
+          "path": "/authorization/events/1/dependencyBindingDigests/1"
+        },
+        {
+          "op": "remove",
+          "path": "/authorization/events/1/questionPresentationDigests/1"
+        },
+        {
+          "op": "remove",
+          "path": "/authorization/events/1/evidencePresentedDigests/1"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_REQUIRED",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "conflict_group_inconsistent_member",
+      "source": "R-005-added",
+      "description": "Conflict-group members select contradictory resolutions while each is individually represented and granted.",
+      "clauses": [
+        "SET-1",
+        "SET-2",
+        "SET-3",
+        "AUTH-10",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/1/resolution/selected",
+          "value": "delivered_orders_editable"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/1/resolution/resolutionContentDigest",
+          "value": "digestRef:content-rule-update-contradictory"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/1/resolution/selected",
+          "value": "delivered_orders_editable"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/1/resolution/resolutionContentDigest",
+          "value": "digestRef:content-rule-update-contradictory"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/conflictGroupResolutions/0/memberContentDigests/0",
+          "value": "digestRef:content-rule-update-contradictory"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/conflictGroupResolutions/0/memberContentDigests/0",
+          "value": "digestRef:content-rule-update-contradictory"
+        },
+        {
+          "op": "replace",
+          "path": "/authorization/events/1/resolutionContentDigests/0",
+          "value": "digestRef:content-rule-update-contradictory"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_SET_INCONSISTENT",
+        "requiredReasonClasses": [
+          "R005_SET_INCONSISTENT"
+        ]
+      }
+    },
+    {
+      "id": "conflict_group_missing_resolution",
+      "source": "R-005-added",
+      "description": "Conflict group with blocking members lacks any group resolution record in both representations.",
+      "clauses": [
+        "SET-1",
+        "SET-2",
+        "GATE-1",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/ledger/conflictGroupResolutions/0"
+        },
+        {
+          "op": "remove",
+          "path": "/ledger/snapshot/conflictGroupResolutions/0"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_SET_INCONSISTENT",
+        "requiredReasonClasses": [
+          "R005_SET_INCONSISTENT"
+        ]
+      }
+    },
+    {
+      "id": "dependency_deleted_path",
+      "source": "R-005-added",
+      "description": "A consequential rule path is deleted from normalized blueprint while its prior ledger record and authorization remain.",
+      "clauses": [
+        "FRESH-2",
+        "FRESH-5",
+        "ID-4",
+        "PERSIST-2",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/inputs/normalized/blueprint/spec.rules.prevent_delivered_order_update"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY",
+          "R005_DEPENDENCY_STALE"
+        ]
+      }
+    },
+    {
+      "id": "version_change_without_compatibility",
+      "source": "R-005-added",
+      "description": "Ledger records a derivation rule-set version with no declared compatibility mapping or supported schema entry.",
+      "clauses": [
+        "CANON-3",
+        "FRESH-6",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/derivationRuleSetVersion",
+          "value": "r005-rules-2-no-compat"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_SCHEMA_UNSUPPORTED",
+        "requiredReasonClasses": [
+          "R005_SCHEMA_UNSUPPORTED"
+        ]
+      }
+    },
+    {
+      "id": "origin_platform_default_not_allowed",
+      "source": "R-005-added",
+      "description": "platform_default origin is applied to a path not explicitly allowed by the versioned non-semantic defaults catalog, with stored non-blocking flag false.",
+      "clauses": [
+        "AUTH-2",
+        "AUTH-4",
+        "AUTH-5",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/3/origin",
+          "value": "platform_default"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/3/evidenceRef",
+          "value": null
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/3/origin",
+          "value": "platform_default"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/3/evidenceRef",
+          "value": null
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY",
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "customer_stated_evidence_unmatched",
+      "source": "R-005-added",
+      "description": "customer_stated evidence reference does not match content in the pinned discovery artifact.",
+      "clauses": [
+        "AUTH-3",
+        "INT-3",
+        "AUTH-5",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/customerStatedEvidence/quote:business-description:utc/matchesPinnedArtifact",
+          "value": false
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_LEDGER_INTEGRITY",
+        "requiredReasonClasses": [
+          "R005_LEDGER_INTEGRITY",
+          "R005_AUTHORIZATION_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "input_changed_after_checkpoint",
+      "source": "R-005-added",
+      "description": "Frozen admission checkpoint binds the base input manifest; then the current input manifest digest and an explicitly excluded tagline change before operation start.",
+      "clauses": [
+        "GATE-2",
+        "PERSIST-4",
+        "TRUST-4",
+        "REASON-1"
+      ],
+      "patch": [
+        {
+          "op": "add",
+          "path": "/admission/checkpoint",
+          "value": {
+            "inputManifestDigest": "digestRef:manifest-base",
+            "ledgerDigest": "digestRef:ledger-base",
+            "expectedSetDigest": "digestRef:expected-set-base",
+            "verifiedAt": "2026-12-24T01:30:00.000Z",
+            "nonce": "checkpoint-synthetic-1"
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/inputManifest/digest",
+          "value": "digestRef:manifest-after-checkpoint"
+        },
+        {
+          "op": "replace",
+          "path": "/inputs/normalized/blueprint/spec.app.tagline",
+          "value": "Synthetic wholesale beans changed after checkpoint"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_INPUT_CHANGED",
+        "requiredReasonClasses": [
+          "R005_INPUT_CHANGED"
+        ]
+      }
+    },
+    {
+      "id": "resolution_content_changed_after_authorization",
+      "source": "R-005-added",
+      "description": "Resolution explanation and content digest are edited after authorization while the event still binds the old content digest.",
+      "clauses": [
+        "ID-2",
+        "AUTH-8",
+        "AUTH-9",
+        "TRUST-3",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "patch": [
+        {
+          "op": "add",
+          "path": "/ledger/decisions/0/resolution/explanation",
+          "value": "Synthetic explanation added after authorization"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/decisions/0/resolution/resolutionContentDigest",
+          "value": "digestRef:content-currency-edited"
+        },
+        {
+          "op": "add",
+          "path": "/ledger/snapshot/decisions/0/resolution/explanation",
+          "value": "Synthetic explanation added after authorization"
+        },
+        {
+          "op": "replace",
+          "path": "/ledger/snapshot/decisions/0/resolution/resolutionContentDigest",
+          "value": "digestRef:content-currency-edited"
+        }
+      ],
+      "expected": {
+        "verdict": "refuse",
+        "state": "invalid",
+        "admitted": false,
+        "primaryReason": "R005_AUTHORIZATION_INVALID",
+        "requiredReasonClasses": [
+          "R005_AUTHORIZATION_INVALID"
+        ]
+      }
+    }
+  ]
+}

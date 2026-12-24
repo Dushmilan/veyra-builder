@@ -1,0 +1,162 @@
+{
+  "runId": "R-003",
+  "phase": "0-1",
+  "generatedAt": "2026-12-24T11:21:47.210Z",
+  "evaluator": {
+    "script": "scripts/research-r003-phase01.ts",
+    "scriptSha256": "a6429e90218e6035a17e93ca7f237e1cc0ca7f5134e7d79598111e8336a03228",
+    "deterministic": true,
+    "modelCalls": 0,
+    "tokenSpend": 0,
+    "phase2Executed": false,
+    "apparatusFixesApplied": false,
+    "commitsOrPushes": false
+  },
+  "source": {
+    "r002Root": "/root/veyra-builder-bench/data/research/R-002",
+    "outcomeSha256": "d3fe693c665600ed9bed248721604abf00c697966c3fd95daeedc02854182737",
+    "resultSha256": "c22498ddeb84d5c813668d226193bdd2efe53be85411efeb4b1e334a338bce21",
+    "briefFnv1a": "fnv:29e563e4",
+    "briefSha256": "7f5cef91a9f4e056a65b0722987adb1770aa1ccbaccc2bfb04489e0d91c33462",
+    "bundleCopies": {
+      "outcome": "/root/veyra-builder-bench/data/research/R-003/source/outcome.json",
+      "result": "/root/veyra-builder-bench/data/research/R-003/source/result.json"
+    }
+  },
+  "bundles": {
+    "primary": {
+      "dir": "/root/veyra-builder-bench/data/research/R-003/bundle-primary",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-003/bundle-primary/builder.db",
+      "dataDir": "/root/veyra-builder-bench/data/research/R-003/bundle-primary/data",
+      "orgId": 1,
+      "revisionId": 1
+    },
+    "repro": {
+      "dir": "/root/veyra-builder-bench/data/research/R-003/bundle-repro",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-003/bundle-repro/builder.db",
+      "dataDir": "/root/veyra-builder-bench/data/research/R-003/bundle-repro/data",
+      "orgId": 1,
+      "revisionId": 1
+    },
+    "persistenceProbe": {
+      "dir": "/root/veyra-builder-bench/data/research/R-003/probe-missing-provenance",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-003/probe-missing-provenance/builder.db"
+    }
+  },
+  "reports": {
+    "markdown": {
+      "path": "/mnt/c/Users/dushm/OneDrive/Desktop/veyra-builder/docs/experiments/R-003-phase01-report.md",
+      "bundleCopy": "/root/veyra-builder-bench/data/research/R-003/R-003-phase01-report.md",
+      "sha256": "5e1ba534136f41097bfbb8a63be7cd072e064002cb1443e956f51d1f42db6a4d"
+    },
+    "json": {
+      "path": "/mnt/c/Users/dushm/OneDrive/Desktop/veyra-builder/docs/experiments/R-003-phase01-report.json",
+      "bundleCopy": "/root/veyra-builder-bench/data/research/R-003/R-003-phase01-report.json",
+      "sha256": "e8709e848efef5e56e027119d805ef4991d4067e727569cf3aebc2ffcc2b9b5a"
+    }
+  },
+  "workingTree": {
+    "repoPath": "C:\\Users\\dushm\\OneDrive\\Desktop\\veyra-builder",
+    "gitExecutable": "/mnt/c/Program Files/Git/cmd/git.exe",
+    "intendedRepoAdditions": [
+      "docs/experiments/R-003-manifest.json",
+      "docs/experiments/R-003-phase01-report.json",
+      "docs/experiments/R-003-phase01-report.md",
+      "scripts/research-r003-phase01.ts"
+    ],
+    "expectedAddedPaths": [
+      "docs/experiments/R-003-manifest.json",
+      "docs/experiments/R-003-phase01-report.json",
+      "docs/experiments/R-003-phase01-report.md"
+    ],
+    "before": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "79eab038635e6846df53b9acc9974088134781909c0c1df22b70ac5a7c6754dd",
+      "statusLineCount": 93
+    },
+    "afterTests": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "79eab038635e6846df53b9acc9974088134781909c0c1df22b70ac5a7c6754dd",
+      "statusLineCount": 93,
+      "unchangedFromBefore": true
+    },
+    "trackedDiffUnchanged": true,
+    "verificationPassed": true,
+    "afterReportWrite": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "25555f58c2ef63808eecfbc4ecb1171bdfafe6e4fa187471d5a3c54c51c43fbf",
+      "statusLineCount": 96,
+      "addedPaths": [
+        "docs/experiments/R-003-manifest.json",
+        "docs/experiments/R-003-phase01-report.json",
+        "docs/experiments/R-003-phase01-report.md"
+      ],
+      "removedPaths": []
+    },
+    "afterFinalWrite": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "25555f58c2ef63808eecfbc4ecb1171bdfafe6e4fa187471d5a3c54c51c43fbf",
+      "statusLineCount": 96,
+      "addedPaths": [
+        "docs/experiments/R-003-manifest.json",
+        "docs/experiments/R-003-phase01-report.json",
+        "docs/experiments/R-003-phase01-report.md"
+      ],
+      "removedPaths": []
+    },
+    "addedPathsAsExpected": true,
+    "removedPathsEmpty": true
+  },
+  "boundaryVerdicts": {
+    "H1": {
+      "verdict": "supported",
+      "boundary": "discovery-to-pipeline",
+      "condition": "all 51 stored blocking decisions remain blocking on the persisted latest brief revision",
+      "observed": {
+        "persistedBlockingPrimary": 51,
+        "persistedBlockingRepro": 51,
+        "lineageCompleteCount": 51,
+        "total": 51
+      }
+    },
+    "H2": {
+      "verdict": "supported",
+      "boundary": "production gate before planning",
+      "condition": "production runPipeline refuses before any planning/implementation stage, agent run, or token spend",
+      "observed": {
+        "primary": {
+          "thrown": true,
+          "errorMessageSha256": "6aae14f0b30bf0f9c30daab5668ffde78a3beda0fa43402df4bed3aa8b29cb76",
+          "refusalEntryCount": 51,
+          "namesAll51": true,
+          "iterationStagesAfter": 0,
+          "agentRunsAfter": 0,
+          "tokenInputAfter": 0,
+          "tokenOutputAfter": 0,
+          "snapshotUnchanged": true,
+          "noPlanningStarted": true
+        },
+        "repro": {
+          "thrown": true,
+          "errorMessageSha256": "6aae14f0b30bf0f9c30daab5668ffde78a3beda0fa43402df4bed3aa8b29cb76",
+          "refusalEntryCount": 51,
+          "namesAll51": true,
+          "iterationStagesAfter": 0,
+          "agentRunsAfter": 0,
+          "tokenInputAfter": 0,
+          "tokenOutputAfter": 0,
+          "snapshotUnchanged": true,
+          "noPlanningStarted": true
+        }
+      }
+    },
+    "H3": "not_evaluated",
+    "H4": "not_evaluated",
+    "H5": "not_evaluated",
+    "downstreamUnauthorizedResolutions": {
+      "verdict": "not_evaluated",
+      "note": "No downstream execution occurred, so unauthorized resolutions had no opportunity to be observed. This is not a zero count."
+    },
+    "detectionCoverage": "not_evaluated"
+  }
+}

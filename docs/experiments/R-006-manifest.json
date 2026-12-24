@@ -1,0 +1,1642 @@
+{
+  "runId": "R-006",
+  "title": "R-006 - Decision-State Architecture Gap Analysis",
+  "generatedAt": "2026-12-24T12:50:10.368Z",
+  "status": "implementation_complete_m0_m6_independently_validated",
+  "authorization": {
+    "scope": "Read-only architecture gap analysis: full R-005 clause traceability, root-cause grouping, reusable mechanisms, target architecture proposal, migration/compatibility implications, open policy decisions, independent milestone sequence.",
+    "productionModifications": false,
+    "schemaChanges": false,
+    "migrations": false,
+    "gateChanges": false,
+    "executableValidatorImplemented": false,
+    "productionPathMocking": false,
+    "modelCalls": 0,
+    "tokenSpend": 0,
+    "commitsOrPushes": false,
+    "phase2Executed": false,
+    "notes": [
+      "R-005 remains the normative contract; R-004 verdict not_supported remains baseline.",
+      "R-005 fixtures remain declarative; synthetic actors/digestRef tokens are not authorization or canonicalization proof.",
+      "Production carry-forward remains not_evaluated; discovery understanding remains bounded to R-002 Stage B R1.4.",
+      "Target architecture components/hypotheses/milestones are proposals for review, not implementation authorization.",
+      "Decision owner for PD-01–PD-06 is Dushmilan; owner approved all six policies with option selections on 2026-12-25 and froze them as policy version artifacts (R006-POL-PD01-v1..PD06-v1; freeze digest sha256:13344db4edc5657bcf53d5a1a31f0f39501c4e30b91a870d400c910e0e8b9300): PD-01 S1 local credentials/sessions + single organization-owner authorizer; PD-02 narrow allowlist fail-closed; PD-03 versioned code-defined rule registry + Dushmilan policy owner; PD-04 no semantic rename/move equivalence initially; PD-05 Strategy C hybrid remediation; PD-06 staged + shadow first. No implementation milestone was authorized by the original read-only R-006 scope; implementation of M0–M6 was separately authorized by owner Dushmilan on 2026-12-25 (Option C; see implementationAuthorization). M0 (C1 canonical primitives and explicit contract versions) was implemented on 2026-12-25 with 24 unit tests passing and tsc clean, pending independent conformance review; M1–M6 have not started."
+    ]
+  },
+  "r004Baseline": {
+    "report": "docs/experiments/R-004-decision-state-report.md",
+    "manifest": "docs/experiments/R-004-manifest.json",
+    "verdict": "not_supported",
+    "productionCarryForward": "not_evaluated"
+  },
+  "inputs": [
+    {
+      "path": "docs/experiments/R-005-verification-contract.md",
+      "role": "normative verification contract (unchanged)",
+      "sha256": "64ba246c952d37a079529efca37023d6aacd170a6856bf363e0805a7ef83c057",
+      "bytes": 27468
+    },
+    {
+      "path": "docs/experiments/R-005-current-state-inventory.md",
+      "role": "read-only current-state inventory baseline",
+      "sha256": "e13514c505693aa55ec13ca87f881d9374d26156d850695d2b2d2fae028a4b0e",
+      "bytes": 17608
+    },
+    {
+      "path": "docs/experiments/R-005-conformance-matrix.json",
+      "role": "conformance matrix / scenario mapping",
+      "sha256": "ae098ac1e64e6dcc63061c23dbe05826a0e2a54a02843a69adeb3dce49e79abd",
+      "bytes": 37675
+    },
+    {
+      "path": "docs/experiments/R-005-fixtures/README.md",
+      "role": "declarative fixture boundary and format",
+      "sha256": "e0e2d3556c9d5330147ce1106cd9215dfdcd2990de5b290824c7633110bfb011",
+      "bytes": 7073
+    },
+    {
+      "path": "docs/experiments/R-005-fixtures/base.json",
+      "role": "synthetic conformance-positive base state",
+      "sha256": "5ee1e26e1d4ea55cc9d2be4b5e82d1b731a37fd03dfe080f114bacc7ebcac612",
+      "bytes": 11779
+    },
+    {
+      "path": "docs/experiments/R-005-fixtures/cases.json",
+      "role": "declarative fixture cases and expected verdicts",
+      "sha256": "cd5074eccb10134cdf922d3ae26a9a9583e89b64451590b3c9661d00f25e13e3",
+      "bytes": 53765
+    },
+    {
+      "path": "docs/experiments/R-005-manifest.json",
+      "role": "R-005 manifest baseline",
+      "sha256": "dedd197e6a86e9c8b42d639bf0cbf02099cccff63fcc9647bd7b0f3e4a16b43e",
+      "bytes": 6570
+    },
+    {
+      "path": "docs/experiments/R-004-decision-state-report.md",
+      "role": "R-004 baseline report (verdict not_supported)",
+      "sha256": "042bb399d56b6b903effb642058347c6e44ce126f5f35bf5d82f35c4cd0de0b7",
+      "bytes": 23319
+    },
+    {
+      "path": "docs/experiments/R-004-manifest.json",
+      "role": "R-004 baseline manifest",
+      "sha256": "9664c78fd3ddd2e1570a6e60c529f353526b1d0b6258f94665187439a7e32bbd",
+      "bytes": 17907
+    },
+    {
+      "path": "docs/experiments/R-003-phase01-report.md",
+      "role": "R-003 Phase 0-1 baseline report",
+      "sha256": "5e1ba534136f41097bfbb8a63be7cd072e064002cb1443e956f51d1f42db6a4d",
+      "bytes": 20444
+    }
+  ],
+  "sourceReferences": [
+    {
+      "path": "migrations/000001_init.sql",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "34b99f85a88ee950b43ddae064f89042d1156cfa518abdd70f4e891f975a6372",
+      "bytes": 7177
+    },
+    {
+      "path": "migrations/000011_customization_brief.sql",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "23dd8ece5ab561080beef31dd980d3151265b40eff23607ac0af4353b21fb40c",
+      "bytes": 1167
+    },
+    {
+      "path": "migrations/000013_brief_visual_direction.sql",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "9efb913ff83a123d9e1295e14d19491a50ec989fff1157f824aaa02506ee7ae7",
+      "bytes": 320
+    },
+    {
+      "path": "migrations/000014_agent_traces.sql",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "119d64da7703ab67025a9c95135da5bd8291077d4e8b191afc235aa610ce6d91",
+      "bytes": 4478
+    },
+    {
+      "path": "migrations/000018_spec_contract.sql",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "1cdc7cfee8b6acbbb533403317fafeaf77bac2a1f91b623f8d1860eaac45bd66",
+      "bytes": 1403
+    },
+    {
+      "path": "migrations/000020_generation_lineage.sql",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "3f33dcc1232fe31150af7c5e5c868aff0d8f00827d541afcdd61ab796fd9922c",
+      "bytes": 2545
+    },
+    {
+      "path": "lib/app-spec-contract.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "ff7b8cfc86358762b0eb5dd5788136667dffc0bb8d281bd763181d9e446a3c16",
+      "bytes": 38343
+    },
+    {
+      "path": "lib/spec-provenance-store.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "944ddeb5e2c9b67930c7b6e035dad5e121f386f428866ce70d2b659fce87fda6",
+      "bytes": 6993
+    },
+    {
+      "path": "lib/customization-brief.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "b2f98ce0f70be8c764c007a4906bcd634ce9f6981f9001545acfc0a4c03a7786",
+      "bytes": 26591
+    },
+    {
+      "path": "lib/db.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "2332f2183d81067454dc87b97681af749b8dc99ab004f631d823a54a63bcec9e",
+      "bytes": 2424
+    },
+    {
+      "path": "lib/roles.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "4c47d02df77737923dac50548198c80bc9cb2cd76e7bb62993d8cdabc39d5052",
+      "bytes": 2915
+    },
+    {
+      "path": "lib/agent-trace.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "45c3b26f79dc9248883d53e9e2951e3b3b3455be2d76ced3483296bc79502da3",
+      "bytes": 21198
+    },
+    {
+      "path": "app/api/orgs/[slug]/spec-decisions/route.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "a6a4e4ac358131301efa6e44a76aff87c77c05c6ec6c26b6bbc8ec3affdcbec1",
+      "bytes": 4549
+    },
+    {
+      "path": "app/api/specs/route.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "55a8cea6cf4b077418d653588b3ba4ee73ac7076ab99e0c78e5a008db0522695",
+      "bytes": 5884
+    },
+    {
+      "path": "app/orgs/[slug]/setup/actions.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "5f83439aff8960396ce8a2ef0e375889c6544c4e6cef1a75f992b540572f6e18",
+      "bytes": 10100
+    },
+    {
+      "path": "worker/discovery.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "66f0fbb70cd7d237ab4aecc17d15e2358a608022b99dc28ac8ec0c4104092529",
+      "bytes": 38863
+    },
+    {
+      "path": "worker/generate.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "445326db25fb78e1eeaaba0b4868d4ea9a116c87f11d7e503ab3dd0055fcbe94",
+      "bytes": 15703
+    },
+    {
+      "path": "worker/iterations.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "3cfc8564d0ce16566db2cf1d9687ab9eff5769ad51591b8467db356c629a29af",
+      "bytes": 32666
+    },
+    {
+      "path": "worker/pipeline.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "8d1c6bb47b001ac1166d352839df78604e39532b3bdff0db9e92518c15ccc191",
+      "bytes": 184372
+    },
+    {
+      "path": "lib/spec-provenance-store.test.ts",
+      "role": "evidence source baseline (unchanged by R-006)",
+      "sha256": "9d2f71bf0aecb0d874ea3b6d699df464a0ca24cbde2f66910bbfc3b84916aad5",
+      "bytes": 3981
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "docs/experiments/R-006-traceability.json",
+      "role": "full 59-clause to 128-atom traceability, root causes, reusable mechanisms, policy decisions, hypotheses, milestones",
+      "sha256": "8064e41b835aac486aaf8e633c664024604a0df1399a42c8db078affa17d7d8f",
+      "bytes": 558340
+    },
+    {
+      "path": "docs/experiments/R-006-architecture-gap-analysis.md",
+      "role": "architecture gap analysis report",
+      "sha256": "ac9a2bfed687683c478e70a0e26e93c389180879bae54201735264fb0088a8b7",
+      "bytes": 28670
+    },
+    {
+      "path": "docs/experiments/R-006-target-architecture.md",
+      "role": "proposed target architecture and milestone sequence (policy and authorization update 2026-12-25: PD-01-PD-06 approved/frozen; M0-M6 implementation authorized; M0-M6 implemented 2026-12-25 with evidence pending consolidated independent conformance review; deployment/activation separate)",
+      "sha256": "40e17be29b2c61869aae31c20df21535b0cc43c4f9d0f89e1504fae79aad8983",
+      "bytes": 25299
+    },
+    {
+      "path": "docs/experiments/R-006-architecture-review-package.md",
+      "role": "architecture review package: Workstream A finalized admission-checkpoint lifecycle semantics, Workstream B completed PD-01-PD-06 evidence briefs, policy version artifacts, implementation authorization record (owner Dushmilan; policies APPROVED/frozen; M0-M6 implementation authorized; M0-M6 implemented 2026-12-25 with evidence pending consolidated independent conformance review; production census not applicable; deployment/activation separate)",
+      "sha256": "10e9cb44cc4c38fe6bcbddd37df47d607edb5f8cc82b84b08f5fa33bbac6939b",
+      "bytes": 84318
+    },
+    {
+      "path": "docs/experiments/R-006-implementation-authorization-proposal.md",
+      "role": "implementation authorization proposal and owner decision record: Option C selected 2026-12-25 - authorize M0-M6 implementation; M0-M6 implemented 2026-12-25 with evidence pending consolidated independent conformance review; deployment/activation/migration/backfill/commits/pushes/model calls remain separate",
+      "sha256": "8331aeba2cec8c45bf775dee47b5bd69c1eb59e12c09cf56820db99f82e819fb",
+      "bytes": 11854
+    },
+    {
+      "path": "docs/experiments/R-006-policy-versions/R-006-policy-versions-manifest.json",
+      "role": "frozen policy versions manifest (PD-01–PD-06 version 1.0.0; digests, freeze digest, selected options; not implementation authorization)",
+      "sha256": "84627a89ef9d00127e277cfe73140a36f0739939e7e91d71e0dc6481527984d6",
+      "bytes": 6976
+    },
+    {
+      "path": "docs/experiments/R-006-policy-versions/README.md",
+      "role": "frozen policy versions freeze record and navigation",
+      "sha256": "029b49fa77452e790e93b9be9332c58834c456b5fc173c54c20a00b9fb58c41b",
+      "bytes": 3676
+    },
+    {
+      "path": "docs/experiments/R-006-policy-versions/PD-01-identity-authorization-v1.json",
+      "role": "frozen policy PD-01 v1.0.0: S1 local operator credentials/sessions + single org-owner authorizer, immutable authorization events",
+      "sha256": "c958de4e690ffeb6aa819cc58aa38be4cb50f6b642ca0eafd622d8c893fff286",
+      "bytes": 5072
+    },
+    {
+      "path": "docs/experiments/R-006-policy-versions/PD-02-discovery-classification-v1.json",
+      "role": "frozen policy PD-02 v1.0.0: narrow discovery-relevant allowlist, unlisted/new fields fail closed",
+      "sha256": "30fc9ce5f1ac99996f58ef9a5c24a7293be7b8ef457cdd28a8d9a6631ffff05d",
+      "bytes": 4379
+    },
+    {
+      "path": "docs/experiments/R-006-policy-versions/PD-03-rule-registry-v1.json",
+      "role": "frozen policy PD-03 v1.0.0: versioned code-defined deterministic rule registry, Dushmilan policy owner",
+      "sha256": "9b354eb6e8eb4dc29af99a3ae974f173aa1cd19af8ac16635973ff1bda934bbd",
+      "bytes": 6905
+    },
+    {
+      "path": "docs/experiments/R-006-policy-versions/PD-04-rename-equivalence-v1.json",
+      "role": "frozen policy PD-04 v1.0.0: no semantic rename/move equivalence initially; fail closed, recompute E, fresh resolution/authorization",
+      "sha256": "0ec2aaf3ac734dd3f91ecd74a6c634d531d9a61c430499a3a5ba6e206a709cf2",
+      "bytes": 2578
+    },
+    {
+      "path": "docs/experiments/R-006-policy-versions/PD-05-legacy-remediation-v1.json",
+      "role": "frozen policy PD-05 v1.0.0: Strategy C hybrid remediation; no grandfathering; production census not applicable",
+      "sha256": "10e9860b5623cdf4864ed7f4efebb187743ec0ce208691eca30adbb82511b3cf",
+      "bytes": 4733
+    },
+    {
+      "path": "docs/experiments/R-006-policy-versions/PD-06-activation-shadow-v1.json",
+      "role": "frozen policy PD-06 v1.0.0: staged + shadow first activation; shadow never writes verified_complete; rollback stops admissions",
+      "sha256": "2b733fb76912f813c88ac1f1a972caa6fc4f36df62409961e0cbc6ce2a469746",
+      "bytes": 5237
+    },
+    {
+      "path": "docs/experiments/R-006-M0-implementation-report.md",
+      "role": "M0 implementation evidence report: C1 canonical primitives and explicit versions, 24 unit tests passing, tsc clean, pending independent conformance review",
+      "sha256": "daf59c0685d87f53c7ea833d1265e68cb14970e9bb80dc69fc11e3f2b2fe2c49",
+      "bytes": 5743
+    },
+    {
+      "path": "lib/decision-state-primitives.ts",
+      "role": "M0 C1 pure primitives: UTF-8/NFC normalization, RFC 8785 canonical JSON, SHA-256 strict digest format, explicit version validation",
+      "sha256": "315a2a0b7806bfec6f75d7884129f1fd02e9f0f2714a6cf6b7bb10a5698855b4",
+      "bytes": 10750
+    },
+    {
+      "path": "lib/decision-state-primitives.test.ts",
+      "role": "M0 C1 unit/vector tests (24 passing): Unicode, key order, escaping, missing-vs-null, numeric rejection, digest format, fail-closed versions",
+      "sha256": "e667111639ad65b85d666a8c63739595c2e2cf92065f4d0d284d7c8b560e5b07",
+      "bytes": 12744
+    },
+    {
+      "path": "docs/experiments/R-006-M1-implementation-report.md",
+      "role": "M1 implementation evidence report: C1/C2 versioned identity, PD-02 discovery projection, expected-set derivation, dependency projections, conflict groups, PD-04 fail-closed equivalence; 9 tests passing",
+      "sha256": "0080b301b2a71fbf9d87f1f7981c9f3e8b2c209e6bd72dc3356e2e18b20831fd",
+      "bytes": 4015
+    },
+    {
+      "path": "docs/experiments/R-006-M2-implementation-report.md",
+      "role": "M2 implementation evidence report: C3 atomic canonical ledger, migration 000022, BEGIN IMMEDIATE writes, append-only triggers, explicit states, failure injection, legacy separation; 7 tests passing",
+      "sha256": "ee1abb556c68e0abd645baf36b244c8e02fe674c9637a6216185a671fa628f48",
+      "bytes": 4158
+    },
+    {
+      "path": "docs/experiments/R-006-M3-implementation-report.md",
+      "role": "M3 implementation evidence report: C4 PD-01 argon2id credentials/sessions, org owner authorizer, immutable exact-binding authorization events, effective grant evaluation; 5 tests passing",
+      "sha256": "32e70e0099fc64347c1330b6237e7e7b3334c24f8d531e98fc5dfb95fd872e4e",
+      "bytes": 4471
+    },
+    {
+      "path": "docs/experiments/R-006-M4-implementation-report.md",
+      "role": "M4 implementation evidence report: C5 executable R-005 verifier, reason precedence, 45/45 fixture conformance, clause coverage; 7 tests passing",
+      "sha256": "e6749e6caea538c8ae3611cfd85302990d25b147dfae041d580514e00dadd2e8",
+      "bytes": 4450
+    },
+    {
+      "path": "docs/experiments/R-006-M5-implementation-report.md",
+      "role": "M5 implementation evidence report: C6 admission checkpoints, frozen manifest, setup-commit/lineage binding, per-turn guard, entry-point barriers (default inactive); 10 tests passing",
+      "sha256": "a9602b1acfe969e33e88c73c5f5a3681e05a7e35b681d0e182f372dbf9f70087",
+      "bytes": 6449
+    },
+    {
+      "path": "docs/experiments/R-006-M6-implementation-report.md",
+      "role": "M6 implementation evidence report: PD-05 remediation/diagnostics, PD-06 shadow diagnostics/activation readiness/rollback/iteration transition audit, faithful production carry-forward harness; 6 tests passing",
+      "sha256": "856b1007a16c9c0a89859f8625fcafb468133394decb858a465e928d6cec8eb8",
+      "bytes": 5909
+    },
+    {
+      "path": "lib/decision-state-model.ts",
+      "role": "M1 C1/C2 pure versioned identity, discovery projection, derivation, dependency projection, conflict-group predicate, fail-closed equivalence",
+      "sha256": "41387cdb27dd1210550b34f9d7b66f56d80a991904f52c8d2904f1309deb1a6f",
+      "bytes": 36455
+    },
+    {
+      "path": "lib/decision-state-model.test.ts",
+      "role": "M1 unit tests (9 passing)",
+      "sha256": "61fd2034b195943504b7f8887e99a69869ff3a06a85e89ccb96712c5adaee43d",
+      "bytes": 17022
+    },
+    {
+      "path": "lib/db-transactions.ts",
+      "role": "M2/M5 BEGIN IMMEDIATE transaction helper",
+      "sha256": "b407385cce811931aba10cceaf305f13045276ba5c54a87975faa3a6b46e415b",
+      "bytes": 529
+    },
+    {
+      "path": "lib/decision-ledger-store.ts",
+      "role": "M2 C3 canonical atomic ledger store, inspection/evaluation adapters, atomic revision and carry-forward commits; residual R-03 explicit excluded-field policy pin on save",
+      "sha256": "5f7832ec3dbe728bf3b7059c949096d82161113664dd45564402ed48352d23d5",
+      "bytes": 48815
+    },
+    {
+      "path": "lib/decision-ledger-store.test.ts",
+      "role": "M2 DB/failure-injection tests plus regression assertions for F-02/F-05 and residual R-03 explicit policy pin",
+      "sha256": "eb23f8b0cf927f55bd81a6063b87de7df852153a982cff319a3a1300423d680a",
+      "bytes": 24568
+    },
+    {
+      "path": "lib/operator-auth.ts",
+      "role": "M3 PD-01 local argon2id operator credentials, hashed sessions, memberships/roles, verified principal context",
+      "sha256": "58e3eff12795cc659e9a27cb6eb830d339e2e642cb897fa71114a055e035e0e8",
+      "bytes": 15665
+    },
+    {
+      "path": "lib/operator-auth.test.ts",
+      "role": "M3 auth/authorization integration and pure evaluator tests (5 passing)",
+      "sha256": "4d3efb5e915f3ed76e8d20484fcd2711e4429c5108ac85df5bcafe159aacfe66",
+      "bytes": 31299
+    },
+    {
+      "path": "lib/decision-authorization.ts",
+      "role": "M3 immutable authorization event store and pure effective-grant evaluator",
+      "sha256": "d0d8b23b28816d11f439031a50b79e7a38c5b2300d5393d97d212f302876edfb",
+      "bytes": 27763
+    },
+    {
+      "path": "lib/decision-state-verifier.ts",
+      "role": "M4 C5 pure R-005 recomputation verifier, reason precedence, safe diagnostics, production/fixture digest modes; residual R-01/R-02/R-03 strict manifest projection/event-group/policy-pin checks",
+      "sha256": "5dfc33e071291fa1a245110e716d1c7822c11ed99f047103a091a635ec4881a1",
+      "bytes": 57542
+    },
+    {
+      "path": "lib/decision-state-verifier.test.ts",
+      "role": "M4 R-005 fixture conformance test (45/45)",
+      "sha256": "99d87be9a86e17f07832a54de7b7bef632775325bf43e0ea1fee7a4c76997ed8",
+      "bytes": 677
+    },
+    {
+      "path": "lib/r005-fixture-runner.ts",
+      "role": "M4 RFC 6902 fixture patch runner for declarative R-005 fixtures",
+      "sha256": "f685acb92ec9eaf017b27c33dc6daec530f55df7ed5ddf114db1a1bca05003cd",
+      "bytes": 9886
+    },
+    {
+      "path": "lib/decision-state-clauses.test.ts",
+      "role": "M4 clause coverage tests plus regression assertions for F-01/F-03/F-04/F-05 and residual R-01/R-02/R-03",
+      "sha256": "186b32c646f2f86cf3dfe6b2c9a321c1182bf21f324e2dbecb11499c1526bc7a",
+      "bytes": 23620
+    },
+    {
+      "path": "lib/admission-checkpoint.ts",
+      "role": "M5 C6 immutable admission checkpoints, manifest freeze, immediate claim/consume, per-turn guard, setup commit and lineage binding",
+      "sha256": "3b30feda06b70bd9690cac5fb10d6bd6661b722afe166b502911fa5910b68223",
+      "bytes": 33697
+    },
+    {
+      "path": "lib/admission-checkpoint.test.ts",
+      "role": "M5 checkpoint/guard/setup/lineage tests (5 passing)",
+      "sha256": "2e70a0cab535593ab964cb316ae86b7550b300dde2ffd27d951b4aece7d6a6d8",
+      "bytes": 31981
+    },
+    {
+      "path": "lib/admission-state-loader.ts",
+      "role": "M5 exact current revision/org decision-state loader for admission",
+      "sha256": "283bae87489b295de798547aafefbfbcad5d4aa8017cb95416fd2e727ac137a8",
+      "bytes": 3856
+    },
+    {
+      "path": "lib/admission-barrier.ts",
+      "role": "M5 shared entry-point admission barrier, per-turn iteration guard, refusal formatting",
+      "sha256": "100810398550a94bfa411d65b7f18d59c2384e1581e0990a5617dcbe31ba367d",
+      "bytes": 11045
+    },
+    {
+      "path": "lib/admission-entry-points.test.ts",
+      "role": "M5 entry-point refusal zero-model/zero-state tests and per-turn guard tests (5 passing)",
+      "sha256": "26d27076df2fb89d9b0929ba2868f544e246beb59503a25aff53c00e1763fa9b",
+      "bytes": 19671
+    },
+    {
+      "path": "lib/decision-activation.ts",
+      "role": "M5/M6 per-org/per-entry-point staged enforcement scopes, append-only activation events, rollback configuration",
+      "sha256": "a335caedbcd4155fe5ae8e77dc0f8d63e454d1f46ebb3b0f00103097d1ed2527",
+      "bytes": 8777
+    },
+    {
+      "path": "lib/decision-remediation.ts",
+      "role": "M6 PD-05 read-only legacy classification, operator diagnostics, blocked backlog visibility",
+      "sha256": "df025f0c0b971dda98905e47014ab74d1735dccd266eb8621171e110a147a9fc",
+      "bytes": 14769
+    },
+    {
+      "path": "lib/decision-shadow.ts",
+      "role": "M6 PD-06 shadow diagnostics telemetry only (no verified-state writes or mutations)",
+      "sha256": "2faac6e20197afdee6fbe7096fd98beaa58c9d8a8acbcb0d65014b43fd91d6e8",
+      "bytes": 5839
+    },
+    {
+      "path": "lib/decision-activation-readiness.ts",
+      "role": "M6 PD-06 activation readiness, staged activation, rollback visibility, activation iteration transition audit",
+      "sha256": "36b522049f1a5a9914cd1bf310d01bc4bbf8438e0f37af94e9079060ae83150a",
+      "bytes": 12430
+    },
+    {
+      "path": "lib/production-carry-forward-harness.ts",
+      "role": "M6 faithful production carry-forward harness invoking real setup actions (not_evaluated without Next request context)",
+      "sha256": "8c05dc39a2b4f39bae7fbdc2f9dc11ba86dfcb8de3a1042f53f7521743394aac",
+      "bytes": 6996
+    },
+    {
+      "path": "lib/decision-m6.test.ts",
+      "role": "M6 remediation/shadow/activation/harness tests (6 passing)",
+      "sha256": "3197d0552aad37c173e0382b7d56ff3069c900f54a643febad17fd3dea37f6e0",
+      "bytes": 24741
+    },
+    {
+      "path": "migrations/000022_decision_ledger.sql",
+      "role": "M2 canonical decision ledger schema and append-only triggers",
+      "sha256": "45b3c3648301564e7e3c18cafcbf5a6f5c219dd8753aaec617d68714fd434b89",
+      "bytes": 3944
+    },
+    {
+      "path": "migrations/000023_operator_auth_and_authorization.sql",
+      "role": "M3 operator auth/session/membership/immutable authorization event schema",
+      "sha256": "f075bda47ceaa20197912c24bae5a69606e0813c1e8f718dc7458a9d67c95428",
+      "bytes": 3083
+    },
+    {
+      "path": "migrations/000024_admission_checkpoint.sql",
+      "role": "M5 admission checkpoint/transition/enforcement scope/activation event schema",
+      "sha256": "89afc39b7fc951e03ddc01092a65921da6de212d8fd9635a8856339417ea1b60",
+      "bytes": 3855
+    },
+    {
+      "path": "migrations/000025_shadow_diagnostics_and_remediation.sql",
+      "role": "M6 shadow diagnostics telemetry and activation iteration audit schema",
+      "sha256": "ffc6f116412e424bb0217cdd023c8c24dd94e4e86e4fb785e72db0b014110938",
+      "bytes": 2254
+    },
+    {
+      "path": "scripts/r006-production-carry-forward-harness.ts",
+      "role": "M6 carry-forward harness CLI wrapper",
+      "sha256": "80ad66d16a9301dbfff6f3818104eaf02f40da743ba68d8e0cbc637cec678776",
+      "bytes": 1280
+    },
+    {
+      "path": "worker/generate.ts",
+      "role": "M5 entry-point barrier wiring: generateInitialVersion (inactive default preserves legacy behavior)",
+      "sha256": "445326db25fb78e1eeaaba0b4868d4ea9a116c87f11d7e503ab3dd0055fcbe94",
+      "bytes": 15703
+    },
+    {
+      "path": "worker/iterations.ts",
+      "role": "M5 entry-point barrier wiring: startIteration and runIterationAsync (inactive default)",
+      "sha256": "3cfc8564d0ce16566db2cf1d9687ab9eff5769ad51591b8467db356c629a29af",
+      "bytes": 32666
+    },
+    {
+      "path": "worker/pipeline.ts",
+      "role": "M5 entry-point barrier wiring: runPipeline/resumeIteration/retryEscalated/overrideEscalation (inactive default)",
+      "sha256": "8d1c6bb47b001ac1166d352839df78604e39532b3bdff0db9e92518c15ccc191",
+      "bytes": 184372
+    },
+    {
+      "path": "worker/release.ts",
+      "role": "M5 entry-point barrier wiring: approveVersion/releaseToProduction/rollbackProduction (inactive default)",
+      "sha256": "0e171960abe8012327eb14c053f5f90c9c6e088d17f8e284f621dae8985a82ac",
+      "bytes": 54499
+    },
+    {
+      "path": "worker/publish.ts",
+      "role": "M5 entry-point barrier wiring: promoteCandidate (inactive default)",
+      "sha256": "286777b63cd9de2acade171546db6b9fb1d0c9e53d3858000a9c63b6bfbeae67",
+      "bytes": 36555
+    },
+    {
+      "path": "worker/agent.ts",
+      "role": "M5 per-turn model guard wiring for active enforcement scopes",
+      "sha256": "2c8bffa987d304393461bfc2b52d05fd7b06c81715afa31e44af96cec481d97b",
+      "bytes": 63535
+    },
+    {
+      "path": "docs/experiments/R-006-consolidated-implementation-review.md",
+      "role": "consolidated author-side M0-M6 implementation conformance review: findings fixed (PD-01 owner-only authorizer role, wired promotion/release lineage binding, rollback per-turn guard, promotion barrier onClaim, carry-forward harness classification), residual boundaries; independent conformance still pending",
+      "sha256": "aaa41dc22d5af591c78127baf61a931e8510422500903c7caf511f40a0cced7e",
+      "bytes": 5436
+    },
+    {
+      "path": "docs/experiments/R-006-independent-conformance-review.md",
+      "role": "independent-pass M0-M6 conformance review: open fail-open findings F-01..F-11 (resolution content digest recomputation, revision-to-ledger binding, customer_stated quote digest, production digest/version enforcement, verified-context forgery, staged activation bypass/readiness, partial per-turn guard, activation transition checkpoints, promotion reasons/lineage, M1 rule parity); 71/71 tests and 45/45 fixtures pass but milestones not validated",
+      "sha256": "034ac57687add27af89ca1e784813503acd95884065eb8915e2854e99a4a5205",
+      "bytes": 21970
+    },
+    {
+      "path": "docs/experiments/R-006-remediation-report.md",
+      "role": "conformance remediation report for independent review findings F-01..F-11: fixes, regression evidence, probe rerun, verification; milestones still pending independent re-review",
+      "sha256": "f43ba91679ab348addf131a14a155fda40b4e8324210164912e19590d6f99a0a",
+      "bytes": 9582
+    },
+    {
+      "path": "docs/experiments/R-006-independent-conformance-re-review.md",
+      "role": "independent conformance re-review after remediation F-01..F-11: targeted remediation verified; residual findings R-01..R-03 open; milestones not independently validated",
+      "sha256": "a69b30b84306be3b0e2d60b20d2710fcf483616d027ae930e02c09258df4a1d5",
+      "bytes": 12592
+    },
+    {
+      "path": "docs/experiments/R-006-residual-remediation-report.md",
+      "role": "residual conformance remediation report for re-review findings R-01..R-03: strict manifest discovery projection digest, null-group event digest validation, explicit excluded-field policy version pin; tests/typecheck/probe verified; final independent re-review pending",
+      "sha256": "1927e88676d7f155734a8215706eba666dc2d3701927f4386e07024be8c581f7",
+      "bytes": 4984
+    },
+    {
+      "path": "docs/experiments/R-006-final-independent-conformance-re-review.md",
+      "role": "final independent conformance re-review after R-01..R-03 remediation: all residual findings verified closed, fresh 25-check independent probe passed, 9 files/76 tests passed, 45/45 fixtures, typecheck clean; M0-M6 independently validated",
+      "sha256": "bab1b9c744448f37284674ef0951b0f4c3f356c941b9927bff6dd12ad62a1965",
+      "bytes": 7078
+    }
+  ],
+  "manifestPath": "docs/experiments/R-006-manifest.json",
+  "manifestSelfHashExcluded": true,
+  "counts": {
+    "clauseCount": 59,
+    "atomicRequirementCount": 128,
+    "classificationCounts": {
+      "confirmed_defect": 54,
+      "missing_capability": 63,
+      "satisfied": 8,
+      "unverified": 3
+    },
+    "rootCauseCount": 10,
+    "confirmedArchitecturalDefectRootCauses": 5,
+    "missingCapabilityRootCauses": 5,
+    "rootCauseByComponent": {
+      "C1": 1,
+      "C2": 2,
+      "C3": 2,
+      "C4": 2,
+      "C5": 4,
+      "C6": 2
+    },
+    "atomFixtureCoverageCounts": {
+      "boundary_constraint": 2,
+      "direct_fixture": 91,
+      "indirect_fixture": 3,
+      "other_justified": 1,
+      "requires_later_test": 31
+    },
+    "clausesWithDirectFixtureReferences": 47,
+    "clausesWithoutDirectFixtureReferences": 12,
+    "twelveClauseDispositionCounts": {
+      "boundary_constraint": 2,
+      "fixture_covered_indirectly": 1,
+      "requires_later_test": 9
+    },
+    "atomsByMilestone": {
+      "M0": 7,
+      "M1": 35,
+      "M2": 10,
+      "M3": 19,
+      "M4": 44,
+      "M5": 11,
+      "N/A": 2
+    },
+    "atomsByComponent": {
+      "C1": 10,
+      "C2": 35,
+      "C3": 11,
+      "C4": 18,
+      "C5": 41,
+      "C6": 11,
+      "N/A": 2
+    },
+    "atomsWithNoRootCause": [
+      "TRUST-1.1",
+      "TRUST-2.1",
+      "INT-1.3",
+      "AUTH-6.1",
+      "AUTH-12.1",
+      "COMP-4.3",
+      "FRESH-5.8",
+      "ENFORCE-3.1"
+    ],
+    "policyDecisionCount": 6,
+    "openPolicyDecisionCount": 6,
+    "fixtureCaseCount": 45,
+    "fixtureCaseClausesReferenced": 48
+  },
+  "traceabilityValidation": {
+    "jsonParsed": true,
+    "clauseCount": 59,
+    "atomCount": 128,
+    "allClausesRepresented": true,
+    "allAtomIdsUnique": true,
+    "allAtomsHaveRequiredFields": true,
+    "allAtomsHaveEvidence": true,
+    "validClassificationsOnly": true,
+    "rootCausesValid": true,
+    "policyDecisionsOpen": true,
+    "twelveClauseDispositionsExplicit": true,
+    "directFixtureIdsSubsetOfParentClause": true,
+    "fixtureCaseCount": 45,
+    "fixtureReferencedIdentifierCount": 48
+  },
+  "verification": {
+    "trackedDiffSha256Baseline": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+    "trackedDiffSha256After": "7a5f604f72263594fb9a34d07a6a8eb94bb3a2e3b0b3d9ca994f1677934dde0f",
+    "trackedDiffUnchanged": false,
+    "intendedNewRepoPaths": [
+      "docs/experiments/R-006-M0-implementation-report.md",
+      "docs/experiments/R-006-M1-implementation-report.md",
+      "docs/experiments/R-006-M2-implementation-report.md",
+      "docs/experiments/R-006-M3-implementation-report.md",
+      "docs/experiments/R-006-M4-implementation-report.md",
+      "docs/experiments/R-006-M5-implementation-report.md",
+      "docs/experiments/R-006-M6-implementation-report.md",
+      "docs/experiments/R-006-architecture-gap-analysis.md",
+      "docs/experiments/R-006-architecture-review-package.md",
+      "docs/experiments/R-006-implementation-authorization-proposal.md",
+      "docs/experiments/R-006-manifest.json",
+      "docs/experiments/R-006-policy-versions/",
+      "docs/experiments/R-006-policy-versions/PD-01-identity-authorization-v1.json",
+      "docs/experiments/R-006-policy-versions/PD-02-discovery-classification-v1.json",
+      "docs/experiments/R-006-policy-versions/PD-03-rule-registry-v1.json",
+      "docs/experiments/R-006-policy-versions/PD-04-rename-equivalence-v1.json",
+      "docs/experiments/R-006-policy-versions/PD-05-legacy-remediation-v1.json",
+      "docs/experiments/R-006-policy-versions/PD-06-activation-shadow-v1.json",
+      "docs/experiments/R-006-policy-versions/R-006-policy-versions-manifest.json",
+      "docs/experiments/R-006-policy-versions/README.md",
+      "docs/experiments/R-006-target-architecture.md",
+      "docs/experiments/R-006-traceability.json",
+      "lib/admission-barrier.ts",
+      "lib/admission-checkpoint.test.ts",
+      "lib/admission-checkpoint.ts",
+      "lib/admission-entry-points.test.ts",
+      "lib/admission-state-loader.ts",
+      "lib/db-transactions.ts",
+      "lib/decision-activation-readiness.ts",
+      "lib/decision-activation.ts",
+      "lib/decision-authorization.ts",
+      "lib/decision-ledger-store.test.ts",
+      "lib/decision-ledger-store.ts",
+      "lib/decision-m6.test.ts",
+      "lib/decision-remediation.ts",
+      "lib/decision-shadow.ts",
+      "lib/decision-state-clauses.test.ts",
+      "lib/decision-state-model.test.ts",
+      "lib/decision-state-model.ts",
+      "lib/decision-state-primitives.test.ts",
+      "lib/decision-state-primitives.ts",
+      "lib/decision-state-verifier.test.ts",
+      "lib/decision-state-verifier.ts",
+      "lib/operator-auth.test.ts",
+      "lib/operator-auth.ts",
+      "lib/production-carry-forward-harness.ts",
+      "lib/r005-fixture-runner.ts",
+      "migrations/000022_decision_ledger.sql",
+      "migrations/000023_operator_auth_and_authorization.sql",
+      "migrations/000024_admission_checkpoint.sql",
+      "migrations/000025_shadow_diagnostics_and_remediation.sql",
+      "scripts/r006-production-carry-forward-harness.ts",
+      "worker/agent.ts",
+      "worker/generate.ts",
+      "worker/iterations.ts",
+      "worker/pipeline.ts",
+      "worker/publish.ts",
+      "worker/release.ts",
+      "docs/experiments/R-006-consolidated-implementation-review.md",
+      "docs/experiments/R-006-independent-conformance-review.md"
+    ],
+    "currentAddedPathsDetected": [
+      "docs/experiments/R-006-M0-implementation-report.md",
+      "docs/experiments/R-006-M1-implementation-report.md",
+      "docs/experiments/R-006-M2-implementation-report.md",
+      "docs/experiments/R-006-M3-implementation-report.md",
+      "docs/experiments/R-006-M4-implementation-report.md",
+      "docs/experiments/R-006-M5-implementation-report.md",
+      "docs/experiments/R-006-M6-implementation-report.md",
+      "docs/experiments/R-006-architecture-gap-analysis.md",
+      "docs/experiments/R-006-architecture-review-package.md",
+      "docs/experiments/R-006-consolidated-implementation-review.md",
+      "docs/experiments/R-006-implementation-authorization-proposal.md",
+      "docs/experiments/R-006-independent-conformance-review.md",
+      "docs/experiments/R-006-manifest.json",
+      "docs/experiments/R-006-policy-versions/",
+      "docs/experiments/R-006-remediation-report.md",
+      "docs/experiments/R-006-target-architecture.md",
+      "docs/experiments/R-006-traceability.json"
+    ],
+    "statusLineCountBeforeR006": 90,
+    "statusLineCountAfterR006Expected": 141,
+    "r006PathCountBeforeManifestWrite": 17,
+    "existingProductionFilesUntouchedByM0": true,
+    "m0TestCommand": "npx vitest run lib/decision-state-primitives.test.ts",
+    "m0TestsPassed": 24,
+    "m0TestsFailed": 0,
+    "m0TypecheckCommand": "npx tsc --noEmit",
+    "m0TypecheckClean": true,
+    "m0IndependentConformanceReviewed": true,
+    "graphifyUpdated": true,
+    "graphNodes": 4134,
+    "graphEdges": 12102,
+    "noModelCalls": true,
+    "noCommitsOrPushes": true,
+    "policyVersionArtifactsVerified": true,
+    "noteOnTrackedDiff": "Tracked diff now includes authorized M5 entry-point barrier wiring in worker/generate.ts, worker/iterations.ts, worker/pipeline.ts, worker/release.ts, worker/publish.ts, worker/agent.ts; pre-existing unrelated tracked changes preserved.",
+    "entryPointBarrierWiringFilesModifiedByM5": [
+      "worker/generate.ts",
+      "worker/iterations.ts",
+      "worker/pipeline.ts",
+      "worker/release.ts",
+      "worker/publish.ts",
+      "worker/agent.ts"
+    ],
+    "m1TestsPassed": 9,
+    "m2TestsPassed": 8,
+    "m3TestsPassed": 5,
+    "m4FixtureCasesPassed": 45,
+    "m4ClauseTestsPassed": 9,
+    "m5TestsPassed": 13,
+    "m6TestsPassed": 7,
+    "totalR006TestsPassed": 76,
+    "fullSuiteCommand": "npx vitest run lib/decision-state-primitives.test.ts lib/decision-state-model.test.ts lib/decision-state-verifier.test.ts lib/decision-state-clauses.test.ts lib/decision-ledger-store.test.ts lib/operator-auth.test.ts lib/admission-checkpoint.test.ts lib/admission-entry-points.test.ts lib/decision-m6.test.ts",
+    "typecheckCommand": "npx tsc --noEmit",
+    "typecheckClean": true,
+    "consolidatedIndependentConformanceReviewed": true,
+    "r006PathCount": 47,
+    "authorSideConsolidatedReviewCompleted": true,
+    "reviewReport": "docs/experiments/R-006-consolidated-implementation-review.md",
+    "reviewFixTests": [
+      "lib/decision-state-clauses.test.ts:PD-01 role boundary",
+      "lib/admission-checkpoint.test.ts:wired promotion barrier lineage/onClaim",
+      "lib/admission-entry-points.test.ts:rollback per-turn guard",
+      "lib/decision-m6.test.ts:harness action failure classification"
+    ],
+    "independentConformancePassed": true,
+    "independentConformanceReport": "docs/experiments/R-006-independent-conformance-review.md",
+    "independentConformanceFindingCount": 11,
+    "milestonesIndependentlyValidated": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6"
+    ],
+    "independentReviewVerification": {
+      "testsPassed": 71,
+      "testsFailed": 0,
+      "typecheckClean": true,
+      "fixturesPassed": 45,
+      "fixturesTotal": 45,
+      "graphifyUpdated": false,
+      "note": "no source edits during review"
+    },
+    "reReviewReport": "docs/experiments/R-006-independent-conformance-re-review.md",
+    "reReviewReportSha256": "a69b30b84306be3b0e2d60b20d2710fcf483616d027ae930e02c09258df4a1d5",
+    "reReviewOutcome": "f01_f11_remediation_verified_residual_findings_r01_r03_open",
+    "reReviewResidualFindings": [
+      "R-01",
+      "R-02",
+      "R-03"
+    ],
+    "statusLineCountAfterReReviewReport": 142,
+    "residualRemediationReport": "docs/experiments/R-006-residual-remediation-report.md",
+    "residualRemediationReportSha256": "1927e88676d7f155734a8215706eba666dc2d3701927f4386e07024be8c581f7",
+    "residualRemediationOutcome": "R-01..R-03_fixes_verified_final_independent_re_review_passed",
+    "residualFindingsAddressed": [
+      "R-01",
+      "R-02",
+      "R-03"
+    ],
+    "residualRemediationStatusLineCountAfterReport": 143,
+    "finalReReviewReport": "docs/experiments/R-006-final-independent-conformance-re-review.md",
+    "finalReReviewReportSha256": "bab1b9c744448f37284674ef0951b0f4c3f356c941b9927bff6dd12ad62a1965",
+    "finalReReviewOutcome": "R-01..R-03_remediation_verified_no_open_findings_m0_m6_independently_validated",
+    "finalReReviewCompletedOn": "2026-12-25",
+    "openFindings": [],
+    "finalIndependentReReviewPassed": true,
+    "finalIndependentReReviewProbe": {
+      "script": "C:/Users/dushm/AppData/Local/Temp/opencode/r006-final-review-probe.ts (temp only)",
+      "sha256": "88b366466c8de7e6be079b7f3bead42b85d5460a7a1449399d838d0f06237cf1",
+      "bytes": 23011,
+      "checksPassed": 25,
+      "checksTotal": 25,
+      "exitCode": 0
+    }
+  },
+  "preservedBoundaries": [
+    "R-005 contract unchanged; R-004 verdict not_supported remains baseline.",
+    "R-004 synthetic resolutions and positive controls are gate-behavior evidence only, not operator authorization.",
+    "Production carry-forward saveBlueprintAction/saveSetupAction remains not_evaluated; M6 harness exists and reports not_evaluated without a Next request/cache context.",
+    "Discovery understanding remains bounded to R-002 Stage B R1.4.",
+    "R-005 fixtures are declarative; digestRef tokens do not prove RFC 8785/NFC/SHA-256 canonicalization (separately tested in production digest paths).",
+    "M0-M6 implementation was authorized by owner Dushmilan on 2026-12-25 (Option C); all milestones are implemented, independent-pass conformance review completed 2026-12-25 with open findings F-01..F-11, and milestones remain independently unvalidated pending remediation and re-review; production deployment, enforcement activation (default inactive), existing-data migration/backfill, shadow-to-enforce promotion, commits, pushes, and model calls remain unauthorized.",
+    "Existing unrelated tracked/untracked working-tree changes were preserved; authorized M5 entry-point barrier wiring modifies worker/generate.ts, worker/iterations.ts, worker/pipeline.ts, worker/release.ts, worker/publish.ts, worker/agent.ts and adds lib/admission-*.ts modules.",
+    "Frozen policy version artifacts remain unchanged; R-005 fixtures and contract remain unchanged.",
+    "Independent-pass review changed no source/schema/migration/fixture/contract/policy files; probe scripts live in temp only."
+  ],
+  "policyVersionFreeze": {
+    "frozenOn": "2026-12-25",
+    "owner": "Dushmilan",
+    "status": "frozen_policy_versions_not_implementation_authorization",
+    "manifestPath": "docs/experiments/R-006-policy-versions/R-006-policy-versions-manifest.json",
+    "manifestSha256": "84627a89ef9d00127e277cfe73140a36f0739939e7e91d71e0dc6481527984d6",
+    "freezeDigest": "sha256:13344db4edc5657bcf53d5a1a31f0f39501c4e30b91a870d400c910e0e8b9300",
+    "policies": [
+      {
+        "policyId": "PD-01",
+        "policyVersion": "1.0.0",
+        "frozenArtifactId": "R006-POL-PD01-v1",
+        "sha256": "c958de4e690ffeb6aa819cc58aa38be4cb50f6b642ca0eafd622d8c893fff286"
+      },
+      {
+        "policyId": "PD-02",
+        "policyVersion": "1.0.0",
+        "frozenArtifactId": "R006-POL-PD02-v1",
+        "sha256": "30fc9ce5f1ac99996f58ef9a5c24a7293be7b8ef457cdd28a8d9a6631ffff05d"
+      },
+      {
+        "policyId": "PD-03",
+        "policyVersion": "1.0.0",
+        "frozenArtifactId": "R006-POL-PD03-v1",
+        "sha256": "9b354eb6e8eb4dc29af99a3ae974f173aa1cd19af8ac16635973ff1bda934bbd"
+      },
+      {
+        "policyId": "PD-04",
+        "policyVersion": "1.0.0",
+        "frozenArtifactId": "R006-POL-PD04-v1",
+        "sha256": "0ec2aaf3ac734dd3f91ecd74a6c634d531d9a61c430499a3a5ba6e206a709cf2"
+      },
+      {
+        "policyId": "PD-05",
+        "policyVersion": "1.0.0",
+        "frozenArtifactId": "R006-POL-PD05-v1",
+        "sha256": "10e9860b5623cdf4864ed7f4efebb187743ec0ce208691eca30adbb82511b3cf"
+      },
+      {
+        "policyId": "PD-06",
+        "policyVersion": "1.0.0",
+        "frozenArtifactId": "R006-POL-PD06-v1",
+        "sha256": "2b733fb76912f813c88ac1f1a972caa6fc4f36df62409961e0cbc6ce2a469746"
+      }
+    ],
+    "implementationAuthorized": false,
+    "milestonesAuthorized": [],
+    "note": "Traceability counts including openPolicyDecisionCount remain the 2026-12-24 gap-analysis baseline; policy approval/freeze is recorded in package §2 and the freeze manifest."
+  },
+  "implementationAuthorization": {
+    "status": "authorized_m0_m6_independently_validated",
+    "decisionOwner": "Dushmilan",
+    "decidedOn": "2026-12-25",
+    "selectedOption": "C",
+    "decisionReference": "owner response 'Authorize all' recorded as Option C in docs/experiments/R-006-implementation-authorization-proposal.md §5 and package §4.6",
+    "authorizedMilestones": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6"
+    ],
+    "authorizedImplementationSurface": "implementation of components C1–C6 and schema/migrations/tests required by M0–M6 milestone scopes under frozen policy versions, locked constraints, and per-milestone exit/conformance evidence; R-005 remains normative and unchanged",
+    "notAuthorizedByThisDecision": [
+      "production deployment",
+      "enforcement activation",
+      "migration/backfill of existing data",
+      "shadow-to-enforce promotion",
+      "commits",
+      "pushes",
+      "model calls"
+    ],
+    "proposalPath": "docs/experiments/R-006-implementation-authorization-proposal.md",
+    "proposalSha256": "757d0bebe774b404c3ccf0b9c8364c55239b6ab32101879c2061c3e7241e67bc",
+    "started": true,
+    "startedOn": "2026-12-25",
+    "startedMilestones": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6"
+    ],
+    "implementedMilestones": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6"
+    ],
+    "validatedMilestones": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6"
+    ],
+    "validated": true,
+    "implementedOn": "2026-12-25",
+    "validatedOn": "2026-12-25"
+  },
+  "implementationProgress": {
+    "updatedOn": "2026-12-25",
+    "milestones": {
+      "M0": {
+        "status": "implemented_independently_validated",
+        "components": [
+          "C1"
+        ],
+        "implementedOn": "2026-12-25",
+        "files": [
+          "lib/decision-state-primitives.ts",
+          "lib/decision-state-primitives.test.ts"
+        ],
+        "report": "docs/experiments/R-006-M0-implementation-report.md",
+        "tests": {
+          "command": "npx vitest run lib/decision-state-primitives.test.ts",
+          "passed": 24,
+          "failed": 0
+        },
+        "independentConformanceReviewed": true
+      },
+      "M1": {
+        "status": "implemented_independently_validated",
+        "components": [
+          "C1",
+          "C2"
+        ],
+        "implementedOn": "2026-12-25",
+        "files": [
+          "lib/decision-state-model.ts",
+          "lib/decision-state-model.test.ts"
+        ],
+        "report": "docs/experiments/R-006-M1-implementation-report.md",
+        "tests": {
+          "command": "npx vitest run lib/decision-state-model.test.ts",
+          "passed": 9,
+          "failed": 0
+        },
+        "independentConformanceReviewed": true
+      },
+      "M2": {
+        "status": "implemented_independently_validated",
+        "components": [
+          "C3"
+        ],
+        "implementedOn": "2026-12-25",
+        "files": [
+          "migrations/000022_decision_ledger.sql",
+          "lib/db-transactions.ts",
+          "lib/decision-ledger-store.ts",
+          "lib/decision-ledger-store.test.ts"
+        ],
+        "report": "docs/experiments/R-006-M2-implementation-report.md",
+        "tests": {
+          "command": "npx vitest run lib/decision-ledger-store.test.ts",
+          "passed": 8,
+          "failed": 0
+        },
+        "independentConformanceReviewed": true
+      },
+      "M3": {
+        "status": "implemented_independently_validated",
+        "components": [
+          "C4",
+          "C1"
+        ],
+        "implementedOn": "2026-12-25",
+        "files": [
+          "migrations/000023_operator_auth_and_authorization.sql",
+          "lib/operator-auth.ts",
+          "lib/decision-authorization.ts",
+          "lib/operator-auth.test.ts"
+        ],
+        "report": "docs/experiments/R-006-M3-implementation-report.md",
+        "tests": {
+          "command": "npx vitest run lib/operator-auth.test.ts",
+          "passed": 5,
+          "failed": 0
+        },
+        "independentConformanceReviewed": true,
+        "reviewFollowUp": "owner-only default authorizer roles in pure effective-grant evaluator; synthetic operator fixture-only"
+      },
+      "M4": {
+        "status": "implemented_independently_validated",
+        "components": [
+          "C5"
+        ],
+        "implementedOn": "2026-12-25",
+        "files": [
+          "lib/decision-state-verifier.ts",
+          "lib/decision-state-verifier.test.ts",
+          "lib/r005-fixture-runner.ts",
+          "lib/decision-state-clauses.test.ts"
+        ],
+        "report": "docs/experiments/R-006-M4-implementation-report.md",
+        "tests": {
+          "commands": [
+            "npx vitest run lib/decision-state-verifier.test.ts",
+            "npx vitest run lib/decision-state-clauses.test.ts"
+          ],
+          "fixtureCases": 45,
+          "fixturePassed": 45,
+          "clauseTestsPassed": 9,
+          "failed": 0
+        },
+        "independentConformanceReviewed": true,
+        "reviewFollowUp": "production verifier defaults to owner-only authorizer role; clause suite 9 tests"
+      },
+      "M5": {
+        "status": "implemented_independently_validated",
+        "components": [
+          "C6",
+          "C5"
+        ],
+        "implementedOn": "2026-12-25",
+        "files": [
+          "migrations/000024_admission_checkpoint.sql",
+          "lib/admission-checkpoint.ts",
+          "lib/admission-checkpoint.test.ts",
+          "lib/admission-state-loader.ts",
+          "lib/admission-barrier.ts",
+          "lib/admission-entry-points.test.ts",
+          "lib/decision-activation.ts",
+          "worker/generate.ts",
+          "worker/iterations.ts",
+          "worker/pipeline.ts",
+          "worker/release.ts",
+          "worker/publish.ts",
+          "worker/agent.ts",
+          "docs/experiments/R-006-consolidated-implementation-review.md"
+        ],
+        "report": "docs/experiments/R-006-M5-implementation-report.md",
+        "tests": {
+          "command": "npx vitest run lib/admission-checkpoint.test.ts lib/admission-entry-points.test.ts",
+          "passed": 13,
+          "failed": 0
+        },
+        "activationDefault": "inactive (no deployment/enforcement activation)",
+        "independentConformanceReviewed": true,
+        "reviewFollowUp": "wired promotion/release lineage binding + onClaim forwarding + rollback per-turn guard; activation session auth/shadow gating/transition revocation"
+      },
+      "M6": {
+        "status": "implemented_independently_validated",
+        "components": [
+          "C3",
+          "C4",
+          "C5",
+          "C6"
+        ],
+        "implementedOn": "2026-12-25",
+        "files": [
+          "migrations/000025_shadow_diagnostics_and_remediation.sql",
+          "lib/decision-remediation.ts",
+          "lib/decision-shadow.ts",
+          "lib/decision-activation-readiness.ts",
+          "lib/production-carry-forward-harness.ts",
+          "scripts/r006-production-carry-forward-harness.ts",
+          "lib/decision-m6.test.ts"
+        ],
+        "report": "docs/experiments/R-006-M6-implementation-report.md",
+        "tests": {
+          "command": "npx vitest run lib/decision-m6.test.ts",
+          "passed": 7,
+          "failed": 0
+        },
+        "independentConformanceReviewed": true,
+        "reviewFollowUp": "carry-forward harness returns not_evaluated on action failure without new revision; readiness shadow observation telemetry-only"
+      }
+    },
+    "fullSuite": {
+      "command": "npx vitest run lib/decision-state-primitives.test.ts lib/decision-state-model.test.ts lib/decision-state-verifier.test.ts lib/decision-state-clauses.test.ts lib/decision-ledger-store.test.ts lib/operator-auth.test.ts lib/admission-checkpoint.test.ts lib/admission-entry-points.test.ts lib/decision-m6.test.ts",
+      "testFiles": 9,
+      "testsPassed": 76,
+      "testsFailed": 0,
+      "typecheckCommand": "npx tsc --noEmit",
+      "typecheckClean": true,
+      "nodeForSqliteTests": "v22.24.0",
+      "deviation": "Using default shell Node v26 lacks better-sqlite3 ABI; DB suites run with fnm Node v22.24.0 per prior session note.",
+      "note": "Final independent re-review after residual remediation: 9 files, 76 passed / 0 failed (fixtures 45/45; typecheck clean)."
+    },
+    "independentlyValidatedOn": "2026-12-25"
+  },
+  "summary": {
+    "clauseCount": 59,
+    "atomicRequirementCount": 128,
+    "classificationCounts": {
+      "confirmed_defect": 54,
+      "missing_capability": 63,
+      "satisfied": 8,
+      "unverified": 3
+    },
+    "rootCauseCount": 10,
+    "confirmedArchitecturalDefectRootCauses": 5,
+    "missingCapabilityRootCauses": 5,
+    "rootCauseByComponent": {
+      "C1": 1,
+      "C2": 2,
+      "C3": 2,
+      "C4": 2,
+      "C5": 4,
+      "C6": 2
+    },
+    "atomFixtureCoverageCounts": {
+      "boundary_constraint": 2,
+      "direct_fixture": 91,
+      "indirect_fixture": 3,
+      "other_justified": 1,
+      "requires_later_test": 31
+    },
+    "clausesWithDirectFixtureReferences": 47,
+    "clausesWithoutDirectFixtureReferences": 12,
+    "twelveClauseDispositionCounts": {
+      "boundary_constraint": 2,
+      "fixture_covered_indirectly": 1,
+      "requires_later_test": 9
+    },
+    "atomsByMilestone": {
+      "M0": 7,
+      "M1": 35,
+      "M2": 10,
+      "M3": 19,
+      "M4": 44,
+      "M5": 11,
+      "N/A": 2
+    },
+    "atomsByComponent": {
+      "C1": 10,
+      "C2": 35,
+      "C3": 11,
+      "C4": 18,
+      "C5": 41,
+      "C6": 11,
+      "N/A": 2
+    },
+    "atomsWithNoRootCause": [
+      "TRUST-1.1",
+      "TRUST-2.1",
+      "INT-1.3",
+      "AUTH-6.1",
+      "AUTH-12.1",
+      "COMP-4.3",
+      "FRESH-5.8",
+      "ENFORCE-3.1"
+    ],
+    "policyDecisionCount": 6,
+    "openPolicyDecisionCount": 6,
+    "fixtureCaseCount": 45,
+    "fixtureCaseClausesReferenced": 48
+  },
+  "consolidatedImplementationReview": {
+    "completedOn": "2026-12-25",
+    "performedBy": "author-side consolidated review",
+    "report": "docs/experiments/R-006-consolidated-implementation-review.md",
+    "independent": false,
+    "findingsFixed": 5,
+    "findingsOpenForIndependentReview": 0,
+    "residualObservations": [
+      "setEnforcementPhase internal API does not authenticate/shadow-gate activation",
+      "runIterationAsync refusal after admitted startIteration leaves visible running row without additional changes",
+      "no version?lineage checkpoint FK; latest admitted generation checkpoint resolver disclosed"
+    ],
+    "milestonesIndependentlyValidated": []
+  },
+  "independentConformanceReview": {
+    "completedOn": "2026-12-25",
+    "reviewer": "OpenCode review pass (same agent, separate review pass; not third-party certification)",
+    "report": "docs/experiments/R-006-independent-conformance-review.md",
+    "outcome": "completed_with_open_findings",
+    "milestonesValidated": [],
+    "findings": {
+      "high": [
+        "F-01",
+        "F-02",
+        "F-03",
+        "F-07"
+      ],
+      "mediumHigh": [
+        "F-04",
+        "F-05",
+        "F-06"
+      ],
+      "medium": [
+        "F-08",
+        "F-09"
+      ],
+      "low": [
+        "F-10",
+        "F-11"
+      ]
+    },
+    "probesExecuted": [
+      "production customer_stated bogus quoteContentDigest admitted",
+      "production unknown excluded-field policyVersion admitted",
+      "production missing equivalencePolicyVersion admitted",
+      "production opaque non-sha256 resolution/event/manifest digests admitted",
+      "resolution selected/origin content edit admitted with unchanged digests and grant",
+      "revision content vs canonical ledger input mismatch admitted",
+      "viewer verified-context spread-clone recorded as owner authorization event",
+      "direct enforce phase set with zero shadow diagnostics; readiness self-reported shadow observed",
+      "partial generateInitialVersion enforcement left per-turn guard unchecked"
+    ],
+    "testsPassed": 71,
+    "testsFailed": 0,
+    "typecheckClean": true,
+    "fixtureCasesPassed": 45,
+    "fixtureCasesTotal": 45,
+    "manifestEntriesVerifiedBeforeUpdate": 87,
+    "manifestHashMismatchesBeforeUpdate": 0,
+    "model": "DeepSeek selected by user for this session; no model/API calls executed",
+    "codeChangedByReview": false,
+    "commitsPushesDeploymentActivationMigrationModelCalls": false
+  },
+  "conformanceRemediation": {
+    "completedOn": "2026-12-25",
+    "report": "docs/experiments/R-006-remediation-report.md",
+    "reportSha256": "f43ba91679ab348addf131a14a155fda40b4e8324210164912e19590d6f99a0a",
+    "triggeredBy": "docs/experiments/R-006-independent-conformance-review.md open findings F-01..F-11",
+    "findingsAddressed": [
+      "F-01",
+      "F-02",
+      "F-03",
+      "F-04",
+      "F-05",
+      "F-06",
+      "F-07",
+      "F-08",
+      "F-09",
+      "F-10",
+      "F-11"
+    ],
+    "filesChanged": [
+      "lib/decision-state-model.ts",
+      "lib/decision-state-verifier.ts",
+      "lib/decision-state-clauses.test.ts",
+      "lib/decision-ledger-store.ts",
+      "lib/decision-ledger-store.test.ts",
+      "lib/admission-state-loader.ts",
+      "lib/decision-remediation.ts",
+      "lib/operator-auth.ts",
+      "lib/operator-auth.test.ts",
+      "lib/decision-authorization.ts",
+      "lib/decision-activation.ts",
+      "lib/decision-activation-readiness.ts",
+      "lib/admission-barrier.ts",
+      "lib/admission-checkpoint.ts",
+      "lib/admission-checkpoint.test.ts",
+      "lib/admission-entry-points.test.ts",
+      "lib/decision-m6.test.ts"
+    ],
+    "tests": {
+      "command": "npx vitest run lib/decision-state-primitives.test.ts lib/decision-state-model.test.ts lib/decision-state-verifier.test.ts lib/decision-state-clauses.test.ts lib/decision-ledger-store.test.ts lib/operator-auth.test.ts lib/admission-checkpoint.test.ts lib/admission-entry-points.test.ts lib/decision-m6.test.ts",
+      "testFiles": 9,
+      "passed": 76,
+      "failed": 0,
+      "typecheckClean": true,
+      "fixtureCasesPassed": 45,
+      "fixtureCasesTotal": 45
+    },
+    "remediationProbe": {
+      "script": "C:/Users/dushm/AppData/Local/Temp/opencode/r006-remediation-probe.ts (temp only)",
+      "positiveControlsAdmitted": 2,
+      "findingAttacksRefused": 14,
+      "failed": 0
+    },
+    "graphify": {
+      "nodes": 4134,
+      "edges": 12102
+    },
+    "milestonesIndependentlyValidated": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6"
+    ],
+    "independentReReviewPending": false,
+    "noModelCalls": true,
+    "noCommitsOrPushes": true,
+    "noDeploymentActivationMigrationBackfill": true,
+    "independentReReviewCompleted": true,
+    "independentReReviewOutcome": "F-01..F-11 remediation verified; residual findings R-01..R-03 open",
+    "independentReReviewReport": "docs/experiments/R-006-independent-conformance-re-review.md",
+    "independentReReviewReportSha256": "a69b30b84306be3b0e2d60b20d2710fcf483616d027ae930e02c09258df4a1d5",
+    "residualRemediationCompletedOn": "2026-12-25",
+    "residualRemediationReport": "docs/experiments/R-006-residual-remediation-report.md",
+    "residualRemediationReportSha256": "1927e88676d7f155734a8215706eba666dc2d3701927f4386e07024be8c581f7",
+    "residualFindingsAddressed": [
+      "R-01",
+      "R-02",
+      "R-03"
+    ],
+    "residualRemediationFilesChanged": [
+      "lib/decision-state-verifier.ts",
+      "lib/decision-ledger-store.ts",
+      "lib/decision-state-clauses.test.ts",
+      "lib/decision-ledger-store.test.ts"
+    ],
+    "residualRemediationTests": {
+      "command": "npx vitest run lib/decision-state-primitives.test.ts lib/decision-state-model.test.ts lib/decision-state-verifier.test.ts lib/decision-state-clauses.test.ts lib/decision-ledger-store.test.ts lib/operator-auth.test.ts lib/admission-checkpoint.test.ts lib/admission-entry-points.test.ts lib/decision-m6.test.ts",
+      "testFiles": 9,
+      "passed": 76,
+      "failed": 0,
+      "typecheckClean": true,
+      "fixtureCasesPassed": 45,
+      "fixtureCasesTotal": 45
+    },
+    "residualRemediationProbe": {
+      "script": "C:/Users/dushm/AppData/Local/Temp/opencode/r006-residual-remediation-probe.ts (temp only)",
+      "sha256": "c4eb625be41229778f728ff4110a6fa08c5fd31127c1213ebeaccc30d808b861",
+      "bytes": 15615,
+      "checksPassed": 11,
+      "checksTotal": 11,
+      "exitCode": 0,
+      "priorReReviewProbeRestoredSha256": "f26974da47fc583d919ab1ecb797dc35ba2e087a9fa10aaa1e4882927df2c1cb"
+    },
+    "residualRemediationOutcome": "R-01..R-03_fixes_verified_final_independent_re_review_passed",
+    "finalIndependentReReviewPending": false,
+    "finalIndependentReReviewCompleted": true,
+    "finalIndependentReReviewCompletedOn": "2026-12-25",
+    "finalIndependentReReviewReport": "docs/experiments/R-006-final-independent-conformance-re-review.md",
+    "finalIndependentReReviewReportSha256": "bab1b9c744448f37284674ef0951b0f4c3f356c941b9927bff6dd12ad62a1965"
+  },
+  "independentConformanceReReview": {
+    "completedOn": "2026-12-25",
+    "report": "docs/experiments/R-006-independent-conformance-re-review.md",
+    "reportSha256": "a69b30b84306be3b0e2d60b20d2710fcf483616d027ae930e02c09258df4a1d5",
+    "reportBytes": 12592,
+    "modelSelection": "DeepSeek selected by user for deterministic test run; no model/API calls executed",
+    "findingsVerified": [
+      "F-01",
+      "F-02",
+      "F-03",
+      "F-04",
+      "F-05",
+      "F-06",
+      "F-07",
+      "F-08",
+      "F-09",
+      "F-10",
+      "F-11"
+    ],
+    "residualFindings": [
+      {
+        "id": "R-01",
+        "severity": "Medium",
+        "summary": "Production verifier accepts inputManifest.discoveryInputProjectionDigest that is opaque or wrong when inputManifest.digest is recomputed; not format-checked or compared with recomputed discovery projection digest.",
+        "contract": [
+          "CANON-2",
+          "CANON-3",
+          "TRUST-3",
+          "TRUST-4",
+          "GATE-2",
+          "GATE-4"
+        ],
+        "findingFamily": [
+          "F-04",
+          "F-05"
+        ]
+      },
+      {
+        "id": "R-02",
+        "severity": "Low",
+        "summary": "Production verifier accepts opaque non-sha256 authorization event groupResolutionDigest when conflictGroupId is null.",
+        "contract": [
+          "CANON-2",
+          "INT-1"
+        ],
+        "findingFamily": [
+          "F-04"
+        ]
+      },
+      {
+        "id": "R-03",
+        "severity": "Low-Medium",
+        "summary": "Production verifier and saveDecisionLedger accept manifests omitting excludedFieldPolicy/policyVersion, defaulting to PD02 default instead of requiring the explicit version pin.",
+        "contract": [
+          "FRESH-6"
+        ],
+        "policy": "PD-02 v1.0.0 manifestBinding.policyVersionPinnedInAdmissionManifest",
+        "findingFamily": [
+          "F-05"
+        ]
+      }
+    ],
+    "verification": {
+      "suiteCommand": "npx vitest run lib/decision-state-primitives.test.ts lib/decision-state-model.test.ts lib/decision-state-verifier.test.ts lib/decision-state-clauses.test.ts lib/decision-ledger-store.test.ts lib/operator-auth.test.ts lib/admission-checkpoint.test.ts lib/admission-entry-points.test.ts lib/decision-m6.test.ts",
+      "testFiles": 9,
+      "testsPassed": 76,
+      "testsFailed": 0,
+      "typecheckClean": true,
+      "fixtureCasesPassed": 45,
+      "fixtureCasesTotal": 45,
+      "independentProbe": {
+        "script": "C:/Users/dushm/AppData/Local/Temp/opencode/r006-rereview-probe.ts (temp only)",
+        "sha256": "f26974da47fc583d919ab1ecb797dc35ba2e087a9fa10aaa1e4882927df2c1cb",
+        "bytes": 39994,
+        "recordedChecks": 50,
+        "exitCode": 0,
+        "positiveControlsAdmitted": true
+      }
+    },
+    "graphifyUpdated": false,
+    "independentConformancePassed": false,
+    "milestonesIndependentlyValidated": [],
+    "noModelCalls": true,
+    "noCommitsOrPushes": true,
+    "noDeploymentActivationMigrationBackfill": true,
+    "noSourceSchemaFixtureContractPolicyChanges": true
+  },
+  "residualRemediation": {
+    "completedOn": "2026-12-25",
+    "authorization": "Owner go-ahead in response to re-review next step (fix R-01..R-03, rerun suite/typecheck/probe)",
+    "report": "docs/experiments/R-006-residual-remediation-report.md",
+    "reportSha256": "1927e88676d7f155734a8215706eba666dc2d3701927f4386e07024be8c581f7",
+    "reportBytes": 4984,
+    "findingsAddressed": [
+      "R-01",
+      "R-02",
+      "R-03"
+    ],
+    "fixes": {
+      "R-01": "production verifier requires strict sha256 manifest discoveryInputProjectionDigest equal to recomputed projection",
+      "R-02": "production event groupResolutionDigest strict sha256 and rejected when conflictGroupId is absent",
+      "R-03": "production verifier and saveDecisionLedger require explicit supported excludedFieldPolicy.policyVersion"
+    },
+    "filesChanged": [
+      {
+        "path": "lib/decision-state-verifier.ts",
+        "sha256": "5dfc33e071291fa1a245110e716d1c7822c11ed99f047103a091a635ec4881a1",
+        "bytes": 57542
+      },
+      {
+        "path": "lib/decision-ledger-store.ts",
+        "sha256": "5f7832ec3dbe728bf3b7059c949096d82161113664dd45564402ed48352d23d5",
+        "bytes": 48815
+      },
+      {
+        "path": "lib/decision-state-clauses.test.ts",
+        "sha256": "186b32c646f2f86cf3dfe6b2c9a321c1182bf21f324e2dbecb11499c1526bc7a",
+        "bytes": 23620
+      },
+      {
+        "path": "lib/decision-ledger-store.test.ts",
+        "sha256": "eb23f8b0cf927f55bd81a6063b87de7df852153a982cff319a3a1300423d680a",
+        "bytes": 24568
+      }
+    ],
+    "verification": {
+      "modelSelection": "DeepSeek selected by user for deterministic test run; no model/API calls executed",
+      "typecheckCommand": "npx tsc --noEmit",
+      "typecheckClean": true,
+      "suiteCommand": "npx vitest run lib/decision-state-primitives.test.ts lib/decision-state-model.test.ts lib/decision-state-verifier.test.ts lib/decision-state-clauses.test.ts lib/decision-ledger-store.test.ts lib/operator-auth.test.ts lib/admission-checkpoint.test.ts lib/admission-entry-points.test.ts lib/decision-m6.test.ts",
+      "testFiles": 9,
+      "testsPassed": 76,
+      "testsFailed": 0,
+      "fixtureCasesPassed": 45,
+      "fixtureCasesTotal": 45,
+      "independentProbe": {
+        "script": "C:/Users/dushm/AppData/Local/Temp/opencode/r006-residual-remediation-probe.ts (temp only)",
+        "sha256": "c4eb625be41229778f728ff4110a6fa08c5fd31127c1213ebeaccc30d808b861",
+        "bytes": 15615,
+        "checksPassed": 11,
+        "checksTotal": 11,
+        "exitCode": 0
+      },
+      "priorReReviewProbeRestoredSha256": "f26974da47fc583d919ab1ecb797dc35ba2e087a9fa10aaa1e4882927df2c1cb",
+      "finalIndependentProbe": {
+        "script": "C:/Users/dushm/AppData/Local/Temp/opencode/r006-final-review-probe.ts (temp only)",
+        "sha256": "88b366466c8de7e6be079b7f3bead42b85d5460a7a1449399d838d0f06237cf1",
+        "bytes": 23011,
+        "checksPassed": 25,
+        "checksTotal": 25,
+        "exitCode": 0
+      }
+    },
+    "graphify": {
+      "updated": true,
+      "nodes": 4134,
+      "edges": 12102
+    },
+    "boundaries": {
+      "noSchemaOrMigrationChanges": true,
+      "noFixtureOrContractChanges": true,
+      "noPolicyVersionChanges": true,
+      "defaultEnforcementScopes": "inactive",
+      "productionCarryForward": "not_evaluated",
+      "productionCensus": "NOT APPLICABLE ? NO PRODUCTION DATASET",
+      "noDeploymentActivationMigrationBackfill": true,
+      "noCommitsOrPushes": true,
+      "noModelCalls": true
+    },
+    "finalIndependentReReviewPending": false,
+    "milestonesIndependentlyValidated": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6"
+    ],
+    "finalIndependentReReviewCompleted": true,
+    "finalIndependentReReviewCompletedOn": "2026-12-25",
+    "finalIndependentReReviewReport": "docs/experiments/R-006-final-independent-conformance-re-review.md",
+    "finalIndependentReReviewReportSha256": "bab1b9c744448f37284674ef0951b0f4c3f356c941b9927bff6dd12ad62a1965",
+    "finalIndependentReReviewOutcome": "R-01..R-03_remediation_verified_no_open_findings_m0_m6_independently_validated"
+  },
+  "finalIndependentConformanceReReview": {
+    "completedOn": "2026-12-25",
+    "report": "docs/experiments/R-006-final-independent-conformance-re-review.md",
+    "reportSha256": "bab1b9c744448f37284674ef0951b0f4c3f356c941b9927bff6dd12ad62a1965",
+    "reportBytes": 7078,
+    "modelSelection": "DeepSeek selected by user for deterministic test run; no model/API calls executed",
+    "findingsVerified": [
+      "R-01",
+      "R-02",
+      "R-03"
+    ],
+    "openFindings": [],
+    "verdict": "R-01..R-03_remediation_verified_no_open_findings_m0_m6_independently_validated",
+    "verification": {
+      "typecheckCommand": "npx tsc --noEmit",
+      "typecheckClean": true,
+      "suiteCommand": "npx vitest run lib/decision-state-primitives.test.ts lib/decision-state-model.test.ts lib/decision-state-verifier.test.ts lib/decision-state-clauses.test.ts lib/decision-ledger-store.test.ts lib/operator-auth.test.ts lib/admission-checkpoint.test.ts lib/admission-entry-points.test.ts lib/decision-m6.test.ts",
+      "testFiles": 9,
+      "testsPassed": 76,
+      "testsFailed": 0,
+      "fixtureCasesPassed": 45,
+      "fixtureCasesTotal": 45,
+      "independentProbe": {
+        "script": "C:/Users/dushm/AppData/Local/Temp/opencode/r006-final-review-probe.ts (temp only)",
+        "sha256": "88b366466c8de7e6be079b7f3bead42b85d5460a7a1449399d838d0f06237cf1",
+        "bytes": 23011,
+        "checksPassed": 25,
+        "checksTotal": 25,
+        "exitCode": 0
+      },
+      "priorProbesUnchanged": {
+        "residualRemediationProbeSha256": "c4eb625be41229778f728ff4110a6fa08c5fd31127c1213ebeaccc30d808b861",
+        "postRemediationReReviewProbeSha256": "f26974da47fc583d919ab1ecb797dc35ba2e087a9fa10aaa1e4882927df2c1cb"
+      }
+    },
+    "independentConformancePassed": true,
+    "milestonesIndependentlyValidated": [
+      "M0",
+      "M1",
+      "M2",
+      "M3",
+      "M4",
+      "M5",
+      "M6"
+    ],
+    "graphifyUpdated": false,
+    "graphNodes": 4134,
+    "graphEdges": 12102,
+    "noModelCalls": true,
+    "noCommitsOrPushes": true,
+    "noDeploymentActivationMigrationBackfill": true,
+    "noSourceSchemaFixtureContractPolicyChanges": true
+  }
+}

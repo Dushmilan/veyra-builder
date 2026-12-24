@@ -1,0 +1,50 @@
+{
+  "artifactType": "r006_frozen_policy_version",
+  "policyId": "PD-04",
+  "policyVersion": "1.0.0",
+  "frozenArtifactId": "R006-POL-PD04-v1",
+  "title": "Rename and move equivalence policy",
+  "status": "frozen_policy_not_implementation_authorization",
+  "owner": "Dushmilan",
+  "approvedOn": "2026-12-25",
+  "frozenOn": "2026-12-25",
+  "normativeOracle": "docs/experiments/R-005-verification-contract.md",
+  "authorityBoundary": "Frozen policy semantics for implementation planning only; M0-M6 and any production code, schema, migration, gate, executable validator, fixture, or test change remain unauthorized.",
+  "selectedOption": {
+    "optionId": "no_equivalence_initially",
+    "name": "No semantic rename/move equivalence initially",
+    "description": "No semantic rename/move equivalence mappings exist in version 1.0.0; non-canonical rename/move cases fail closed, recompute expected set E, and require fresh resolution and authorization with no prior authorization transfer."
+  },
+  "equivalencePolicy": {
+    "equivalencePolicyVersion": "1.0.0",
+    "semanticEquivalenceMappingsProvided": false,
+    "mappingsInVersion1": [],
+    "rules": [
+      "No semantic rename/move equivalence mappings exist in version 1.0.0.",
+      "All non-canonical rename/move cases fail closed: recompute expected set E from current normalized inputs and versioned rules.",
+      "Old resolution and authorization must not bind to the new target and must not clear a new expected decision.",
+      "Fresh resolution and authorization are required for each new blocking expected decision at the new path.",
+      "No prior authorization transfers across a rename or move.",
+      "The compiler's within-call path map is input-only and is not persisted, content-addressed, or accepted as an equivalence proof.",
+      "Discovery staleness is governed separately by PD-02; a rename or move alone creates no equivalence exception.",
+      "Any future semantic equivalence mapping requires a new policy version, versioned content-addressed proof in the input manifest, and proof of semantic and value equivalence under R-005 COMP-6."
+    ]
+  },
+  "manifestBinding": {
+    "equivalencePolicyVersionPinnedInAdmissionManifest": true,
+    "version": "1.0.0"
+  },
+  "blockingMilestones": [
+    "M1",
+    "M4"
+  ],
+  "affectedComponents": [
+    "C1",
+    "C2",
+    "C5"
+  ],
+  "explicitNonClaims": [
+    "This policy version does not implement equivalence-mapping storage, projection, or verification.",
+    "This policy version does not validate any fixture or claim migration readiness."
+  ]
+}

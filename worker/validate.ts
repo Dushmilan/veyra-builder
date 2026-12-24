@@ -12,6 +12,7 @@ import {
 } from "../lib/diffguard";
 import { dataDir, ensureMirror } from "../lib/git";
 import { validateAppSpec } from "../lib/app-spec";
+import { classifyToolchainFailure } from "../lib/toolchain-preflight";
 
 /**
  * Task 5 validation gates: every agent commit passes these in a
@@ -41,6 +42,8 @@ export interface CheckResult {
   skipped?: boolean;
   /** Machine-readable outcome; optional for legacy rows. */
   status?: "passed" | "failed" | "skipped";
+  /** Structured classification for deterministic environment failures. */
+  category?: "infra_unavailable";
   /**
    * Set by the migration-safety gate when it passed via an explicit
    * `-- veyra-allow-destructive: <reason>` override. Machine-readable
@@ -55,6 +58,12 @@ export interface ValidationResult {
   ok: boolean;
   checks: CheckResult[];
   buildLog: string;
+  /**
+   * Machine-readable failure class when `ok` is false. `infra_unavailable`
+   * means the Builder toolchain could not run the checks (missing binary or
+   * dependency tree) and must pause rather than trigger a model correction.
+   */
+  failureKind?: "infra_unavailable" | "validation_failed";
 }
 
 export interface RunCheckResult {
@@ -661,7 +670,12 @@ function failFastGate(
 ): ValidationResult | null {
   checks.push(gate);
   if (gate.ok) return null;
-  const result: ValidationResult = { ok: false, checks, buildLog: toBuildLog(checks, cmds) };
+  const result: ValidationResult = {
+    ok: false,
+    checks,
+    buildLog: toBuildLog(checks, cmds),
+    failureKind: "validation_failed",
+  };
   if (recordRun) persistValidationRun(sha, result);
   return result;
 }
@@ -714,12 +728,14 @@ function buildCheckResult(
 ): CheckResult {
   const output = tool.pass && res.ok ? failWhenPassRuleMisses(tool, res.output) : res.output;
   const ok = res.ok && (!tool.pass || tool.pass(res.output));
+  const infraUnavailable = !ok && classifyToolchainFailure(output);
   return {
     name: tool.name,
     ok,
     output,
     durationMs: Math.max(0, Math.round(durationMs)),
     status: ok ? "passed" : "failed",
+    ...(infraUnavailable ? { category: "infra_unavailable" as const } : {}),
   };
 }
 
@@ -963,7 +979,31 @@ export function validateCommit(
   const runCheck = opts.runCheck;
   const recordRun = opts.recordRun !== false;
   const cmds = new Map<string, string>();
-  const cwd = opts.repoDir ?? ensureValidateWorktree(sha);
+  let cwd: string;
+  try {
+    cwd = opts.repoDir ?? ensureValidateWorktree(sha);
+  } catch (err) {
+    const output = `validation checkout unavailable: ${
+      err instanceof Error ? err.message : String(err)
+    }`;
+    const failed: ValidationResult = {
+      ok: false,
+      checks: [
+        {
+          name: "validate-checkout",
+          ok: false,
+          output,
+          durationMs: 0,
+          status: "failed",
+          category: "infra_unavailable",
+        },
+      ],
+      buildLog: output,
+      failureKind: "infra_unavailable",
+    };
+    if (recordRun) persistValidationRun(sha, failed);
+    return failed;
+  }
   const checks: CheckResult[] = [];
 
   // Gate 1: protected paths + destructive-SQL scan. Fail fast.
@@ -1135,10 +1175,19 @@ export function validateCommit(
         status: "failed",
       });
     }
+    const failedChecks = checks.filter((c) => !c.ok);
+    const infraUnavailable =
+      failedChecks.length > 0 &&
+      failedChecks.some(
+        (c) => c.category === "infra_unavailable" || classifyToolchainFailure(c.output)
+      );
     const result: ValidationResult = {
       ok: checks.every((c) => c.ok),
       checks,
       buildLog: toBuildLog(checks, cmds),
+      ...(failedChecks.length > 0
+        ? { failureKind: infraUnavailable ? "infra_unavailable" : "validation_failed" }
+        : {}),
     };
     if (recordRun) persistValidationRun(sha, result);
     return result;
@@ -1157,6 +1206,7 @@ export function validateCommit(
           output: `validation toolchain runner failed: ${message}`,
           durationMs: 0,
           status: "failed" as const,
+          category: "infra_unavailable" as const,
         }))
       );
     }
@@ -1212,6 +1262,11 @@ export function recordVersion(input: RecordVersionInput): number {
       )
       .get(org.id, previewHostFor(input.slug)) as { id: number };
   }
+  const validationPayload: Record<string, unknown> = {
+    ok: input.result.ok,
+    checks: input.result.checks,
+    ...(input.result.failureKind ? { failureKind: input.result.failureKind } : {}),
+  };
   const row = db
     .prepare(
       `INSERT INTO preview_versions (environment_id, commit_sha, artifact_digest, is_active, validation_result)
@@ -1221,7 +1276,7 @@ export function recordVersion(input: RecordVersionInput): number {
       env.id,
       input.commitSha,
       input.artifactDigest ?? null,
-      JSON.stringify({ ok: input.result.ok, checks: input.result.checks })
+      JSON.stringify(validationPayload)
     ) as { id: number };
   return row.id;
 }

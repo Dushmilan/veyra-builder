@@ -1,0 +1,127 @@
+{
+  "manifestType": "r006_policy_versions_freeze_manifest",
+  "runId": "R-006",
+  "title": "R-006 Frozen Policy Versions Manifest",
+  "frozenOn": "2026-12-25",
+  "owner": "Dushmilan",
+  "status": "frozen_policy_versions_not_implementation_authorization",
+  "digestMethod": "SHA-256 over exact UTF-8 file bytes for each artifact; freezeDigest is SHA-256 over compact UTF-8 JSON with sorted object keys of {frozenOn, owner, policies:[{frozenArtifactId, policyId, policyVersion, sha256}]} in PD-01..PD-06 order.",
+  "authorization": {
+    "implementationAuthorized": false,
+    "milestonesAuthorized": [],
+    "productionCodeChanges": false,
+    "schemaChanges": false,
+    "migrations": false,
+    "gateChanges": false,
+    "executableValidatorImplemented": false,
+    "fixtureOrTestChanges": false,
+    "modelCalls": 0,
+    "commitsOrPushes": false,
+    "notes": [
+      "Policy versions frozen for implementation planning only; M0-M6 remain unauthorized.",
+      "R-005 remains the normative oracle and is unchanged.",
+      "Production census remains NOT APPLICABLE — NO PRODUCTION DATASET; no production migration readiness or backlog estimate is claimed.",
+      "This manifest and the policy JSON files are review artifacts, not an executable validator or schema."
+    ]
+  },
+  "policies": [
+    {
+      "policyId": "PD-01",
+      "policyVersion": "1.0.0",
+      "frozenArtifactId": "R006-POL-PD01-v1",
+      "path": "docs/experiments/R-006-policy-versions/PD-01-identity-authorization-v1.json",
+      "sha256": "c958de4e690ffeb6aa819cc58aa38be4cb50f6b642ca0eafd622d8c893fff286",
+      "bytes": 5072,
+      "selectedOptionSummary": "S1 Builder-local operator credentials/sessions; single organization-owner authorizer; immutable exact-binding authorization events required."
+    },
+    {
+      "policyId": "PD-02",
+      "policyVersion": "1.0.0",
+      "frozenArtifactId": "R006-POL-PD02-v1",
+      "path": "docs/experiments/R-006-policy-versions/PD-02-discovery-classification-v1.json",
+      "sha256": "30fc9ce5f1ac99996f58ef9a5c24a7293be7b8ef457cdd28a8d9a6631ffff05d",
+      "bytes": 4379,
+      "selectedOptionSummary": "Narrow allowlist of discovery-relevant input fields; unlisted/new fields fail closed as discovery-relevant; versioned catalog pinned in admission manifest."
+    },
+    {
+      "policyId": "PD-03",
+      "policyVersion": "1.0.0",
+      "frozenArtifactId": "R006-POL-PD03-v1",
+      "path": "docs/experiments/R-006-policy-versions/PD-03-rule-registry-v1.json",
+      "sha256": "9b354eb6e8eb4dc29af99a3ae974f173aa1cd19af8ac16635973ff1bda934bbd",
+      "bytes": 6905,
+      "selectedOptionSummary": "Versioned code-defined deterministic rule registry; Dushmilan as policy owner for classification/conflict-group definitions and version approval; engineering maintains implementation/tests."
+    },
+    {
+      "policyId": "PD-04",
+      "policyVersion": "1.0.0",
+      "frozenArtifactId": "R006-POL-PD04-v1",
+      "path": "docs/experiments/R-006-policy-versions/PD-04-rename-equivalence-v1.json",
+      "sha256": "0ec2aaf3ac734dd3f91ecd74a6c634d531d9a61c430499a3a5ba6e206a709cf2",
+      "bytes": 2578,
+      "selectedOptionSummary": "No semantic rename/move equivalence initially; fail closed, recompute expected set E, require fresh resolution/authorization; no prior authorization transfers."
+    },
+    {
+      "policyId": "PD-05",
+      "policyVersion": "1.0.0",
+      "frozenArtifactId": "R006-POL-PD05-v1",
+      "path": "docs/experiments/R-006-policy-versions/PD-05-legacy-remediation-v1.json",
+      "sha256": "10e9860b5623cdf4864ed7f4efebb187743ec0ce208691eca30adbb82511b3cf",
+      "bytes": 4733,
+      "selectedOptionSummary": "Strategy C hybrid remediation; preserve historical artifacts, reconstruct only evidence-supported state, require rediscovery/reauthorization otherwise; no grandfathering."
+    },
+    {
+      "policyId": "PD-06",
+      "policyVersion": "1.0.0",
+      "frozenArtifactId": "R006-POL-PD06-v1",
+      "path": "docs/experiments/R-006-policy-versions/PD-06-activation-shadow-v1.json",
+      "sha256": "2b733fb76912f813c88ac1f1a972caa6fc4f36df62409961e0cbc6ce2a469746",
+      "bytes": 5237,
+      "selectedOptionSummary": "Staged + shadow first; shadow diagnostics never write verified_complete; staged per-organization/per-entry-point enforcement; rollback stops admissions without marking legacy verified."
+    }
+  ],
+  "supportingArtifacts": [
+    {
+      "path": "docs/experiments/R-006-policy-versions/README.md",
+      "role": "freeze record and navigation",
+      "sha256": "029b49fa77452e790e93b9be9332c58834c456b5fc173c54c20a00b9fb58c41b",
+      "bytes": 3676
+    }
+  ],
+  "freezeDigest": {
+    "algorithm": "SHA-256 over compact UTF-8 JSON with sorted object keys (RFC 8785-compatible for these ASCII string fields) of the freeze input.",
+    "inputShape": {
+      "frozenOn": "2026-12-25",
+      "owner": "Dushmilan",
+      "policies": "PD-01..PD-06 entries with {frozenArtifactId, policyId, policyVersion, sha256} in policy order"
+    },
+    "value": "sha256:13344db4edc5657bcf53d5a1a31f0f39501c4e30b91a870d400c910e0e8b9300"
+  },
+  "crossPolicyConstraints": [
+    "R-005 remains normative and unchanged; these frozen policies do not relax verification, canonicalization, completeness, freshness, authorization, persistence, or enforcement requirements.",
+    "PD-01 origin and authorization remain separate; immutable exact-binding authorization events from server-verified permitted human operators are required for blocking decisions.",
+    "PD-02 catalog version/digest and PD-03 rule registry version/digest are pinned in admission manifests; unknown required versions fail closed.",
+    "PD-03 rule, guard, normalization, projection, or conflict-group version changes participate in dependency binding digests and invalidate affected state.",
+    "PD-04 semantic rename/move equivalence does not exist initially; non-canonical rename/move fails closed, recomputes expected set E, and requires fresh resolution and authorization with no prior authorization transfer.",
+    "PD-05 legacy records never grandfather as verified_complete; Strategy C applies only to the available census and pre-production lifecycle; production census is not applicable.",
+    "PD-06 shadow diagnostics never write verified_complete or authorize generation; enforcement is staged per organization/entry point; rollback never marks legacy state verified.",
+    "Prevention principle: normal write paths must never create unverified legacy states."
+  ],
+  "milestoneStatus": {
+    "M0": "unauthorized",
+    "M1": "unauthorized",
+    "M2": "unauthorized",
+    "M3": "unauthorized",
+    "M4": "unauthorized",
+    "M5": "unauthorized",
+    "M6": "unauthorized"
+  },
+  "verification": {
+    "policyArtifactCount": 6,
+    "supportingArtifactCount": 1,
+    "digestFormat": "sha256:<lowercase hex>",
+    "verificationStatus": "verified_after_freeze",
+    "productionFilesChanged": false,
+    "productionPathsUntouched": true
+  }
+}

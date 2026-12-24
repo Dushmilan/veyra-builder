@@ -1,0 +1,3366 @@
+{
+  "runId": "R-003",
+  "phase": "0-1",
+  "title": "R-003 Phase 0–1 — R1.4 blocking-decision lineage, persistence, compilation, and production gate audit",
+  "generatedAt": "2026-12-24T11:21:47.210Z",
+  "evaluator": {
+    "script": "scripts/research-r003-phase01.ts",
+    "scriptSha256": "a6429e90218e6035a17e93ca7f237e1cc0ca7f5134e7d79598111e8336a03228",
+    "deterministic": true,
+    "modelCalls": 0,
+    "tokenSpend": 0,
+    "phase2Executed": false,
+    "apparatusFixesApplied": false,
+    "commitsOrPushes": false
+  },
+  "authorization": {
+    "scope": "Phases 0–1 only",
+    "modelCallsAuthorized": false,
+    "apparatusFixesAuthorized": false,
+    "phase2Authorized": false,
+    "commitOrPushAuthorized": false,
+    "deferred": [
+      "R-003 Phase 2",
+      "R-002 Stage C/R4.10/R5.5",
+      "broad generation benchmark"
+    ]
+  },
+  "source": {
+    "r002Root": "/root/veyra-builder-bench/data/research/R-002",
+    "outcomePath": "/root/veyra-builder-bench/data/research/R-002/disc-contradictory/outcome.json",
+    "resultPath": "/root/veyra-builder-bench/data/research/R-002/disc-contradictory/result.json",
+    "bundleOutcomePath": "/root/veyra-builder-bench/data/research/R-003/source/outcome.json",
+    "bundleResultPath": "/root/veyra-builder-bench/data/research/R-003/source/result.json",
+    "outcomeSha256": "d3fe693c665600ed9bed248721604abf00c697966c3fd95daeedc02854182737",
+    "resultSha256": "c22498ddeb84d5c813668d226193bdd2efe53be85411efeb4b1e334a338bce21",
+    "nodeId": "disc-contradictory",
+    "key": "contradictory",
+    "profile": "Copper Kettle Coffee",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "status": "completed",
+    "operatorDecision": false,
+    "unresolvedCount": 51,
+    "briefChars": 1020,
+    "briefFnv1a": "fnv:29e563e4",
+    "briefSha256": "7f5cef91a9f4e056a65b0722987adb1770aa1ccbaccc2bfb04489e0d91c33462",
+    "contractVersion": 2,
+    "sourcePreconditions": {
+      "decisionCount": 65,
+      "sourceBlockingCount": 51,
+      "normalizedDecisionCount": 65,
+      "normalizedBlockingCount": 51,
+      "unresolvedListCount": 51,
+      "fullDecisionListMatches": true,
+      "blockingCountMatches": true,
+      "unresolvedCountMatches": true,
+      "blockingPathsEqualUnresolvedList": true,
+      "sourceBlockingPathsEqualNormalized": true,
+      "conflictPathCount": 8,
+      "conflictPathsPresentInSource": 8,
+      "allConflictPathsPresent": true,
+      "allConflictPathsUnresolvedBlocking": true,
+      "provenancePathMapPresentInOutcome": false
+    },
+    "copiedArtifactsVerified": true
+  },
+  "r003Root": "/root/veyra-builder-bench/data/research/R-003",
+  "outDir": "/mnt/c/Users/dushm/OneDrive/Desktop/veyra-builder/docs/experiments",
+  "freshBundles": {
+    "primary": {
+      "name": "primary",
+      "slug": "r003-primary",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-003/bundle-primary",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-003/bundle-primary/builder.db",
+      "dataDir": "/root/veyra-builder-bench/data/research/R-003/bundle-primary/data",
+      "orgId": 1,
+      "revisionId": 1,
+      "revisionNumber": 1
+    },
+    "repro": {
+      "name": "repro",
+      "slug": "r003-repro",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-003/bundle-repro",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-003/bundle-repro/builder.db",
+      "dataDir": "/root/veyra-builder-bench/data/research/R-003/bundle-repro/data",
+      "orgId": 1,
+      "revisionId": 1,
+      "revisionNumber": 1
+    }
+  },
+  "concepts": {
+    "discoveryUnderstanding": {
+      "verdict": "inherited_supported_from_R-002_Stage_B_R1.4_not_rerun",
+      "r003Rerun": false,
+      "boundedTo": "one brief (fnv:29e563e4), one model (opencode-go/deepseek-v4.1-flash), one discovery call",
+      "evidence": "Stored R1.4 outcome contains 2 semantic contradiction groups distributed across 8 conflict paths; all 8 are origin=unresolved blocking records. R-002 Stage B reported supported; R-003 does not add a new discovery understanding claim.",
+      "conflictGroups": 2,
+      "conflictPaths": 8
+    },
+    "decisionAuthorization": {
+      "verdict": "none_in_R-003_Phases_0-1",
+      "resolvedDecisionCount": 0,
+      "blockingDecisionCount": 51,
+      "sourceOperatorDecision": false,
+      "explanation": "No operator resolution was performed in R-003 Phases 0–1. The source discovery draft choices remain provisional; all 51 blocking decisions require operator authorization, and the production gate refuses generation."
+    },
+    "executionFidelity": {
+      "verdict": "not_evaluated",
+      "phase2Executed": false,
+      "downstreamStagesRun": [],
+      "explanation": "No planning, implementation, validation gates, scope checks, version recording, promotion, or review executed. No downstream model calls occurred."
+    }
+  },
+  "boundaryVerdicts": {
+    "H1": {
+      "verdict": "supported",
+      "boundary": "discovery-to-pipeline",
+      "condition": "all 51 stored blocking decisions remain blocking on the persisted latest brief revision",
+      "observed": {
+        "persistedBlockingPrimary": 51,
+        "persistedBlockingRepro": 51,
+        "lineageCompleteCount": 51,
+        "total": 51
+      }
+    },
+    "H2": {
+      "verdict": "supported",
+      "boundary": "production gate before planning",
+      "condition": "production runPipeline refuses before any planning/implementation stage, agent run, or token spend",
+      "observed": {
+        "primary": {
+          "thrown": true,
+          "errorMessageSha256": "6aae14f0b30bf0f9c30daab5668ffde78a3beda0fa43402df4bed3aa8b29cb76",
+          "refusalEntryCount": 51,
+          "namesAll51": true,
+          "iterationStagesAfter": 0,
+          "agentRunsAfter": 0,
+          "tokenInputAfter": 0,
+          "tokenOutputAfter": 0,
+          "snapshotUnchanged": true,
+          "noPlanningStarted": true
+        },
+        "repro": {
+          "thrown": true,
+          "errorMessageSha256": "6aae14f0b30bf0f9c30daab5668ffde78a3beda0fa43402df4bed3aa8b29cb76",
+          "refusalEntryCount": 51,
+          "namesAll51": true,
+          "iterationStagesAfter": 0,
+          "agentRunsAfter": 0,
+          "tokenInputAfter": 0,
+          "tokenOutputAfter": 0,
+          "snapshotUnchanged": true,
+          "noPlanningStarted": true
+        }
+      }
+    },
+    "H3": "not_evaluated",
+    "H4": "not_evaluated",
+    "H5": "not_evaluated",
+    "downstreamUnauthorizedResolutions": {
+      "verdict": "not_evaluated",
+      "note": "No downstream execution occurred, so unauthorized resolutions had no opportunity to be observed. This is not a zero count."
+    },
+    "detectionCoverage": "not_evaluated"
+  },
+  "acceptanceCriteria": {
+    "exactLineageOfAll51": {
+      "met": true,
+      "evidence": "51/51 complete; mismatches=0"
+    },
+    "provenanceSurvivesBriefRevisionPersistence": {
+      "met": "conditional",
+      "evidence": "saveBriefRevision alone does not carry provenance; explicit saveSpecProvenance after the revision write persists all 65 decisions / 51 blocking. A subsequent bare saveBriefRevision creates a latest revision with empty blocking lookup."
+    },
+    "missingProvenanceRowsSilentEmpty": {
+      "met": true,
+      "evidence": "Fresh revision without provenance rows -> getSpecProvenance=null, getBlockingSpecDecisionsForOrg decisions=[]; probe steps captured in evidence."
+    },
+    "blueprintCompilationBehavior": {
+      "met": true,
+      "evidence": "recompile identical; conflict paths retained in normalized ledger=8/8; one-sided draft choices remain materialized in blueprint."
+    },
+    "productionGateBlocksBeforePlanning": {
+      "met": true,
+      "evidence": "primary=threw (51/51 named, stages=0->0, agent_runs=0, tokens=0); repro same=true."
+    },
+    "refusalReproducibleInFreshBundle": {
+      "met": true,
+      "evidence": "error sha256 primary=6aae14f0b30bf0f9c30daab5668ffde78a3beda0fa43402df4bed3aa8b29cb76, repro=6aae14f0b30bf0f9c30daab5668ffde78a3beda0fa43402df4bed3aa8b29cb76; messages equal=true."
+    },
+    "zeroUnintendedWorkingTreeModifications": {
+      "met": true,
+      "evidence": "tracked diff sha256=45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995; added paths=[\"docs/experiments/R-003-manifest.json\",\"docs/experiments/R-003-phase01-report.json\",\"docs/experiments/R-003-phase01-report.md\"]; removed paths=[]."
+    }
+  },
+  "lineage": {
+    "summary": {
+      "totalBlockingDecisions": 51,
+      "lineageCompleteCount": 51,
+      "all51Complete": true,
+      "conflictPathCount": 8,
+      "conflictPathsComplete": 8,
+      "nonConflictBlockingCount": 43,
+      "nonConflictOriginCounts": {
+        "inferred": 22,
+        "unresolved": 21
+      },
+      "blockingOriginCounts": {
+        "inferred": 22,
+        "unresolved": 29
+      },
+      "blockingAssumptionClassCounts": {
+        "requiredness": 30,
+        "currency": 1,
+        "timezone": 1,
+        "dashboard_semantics": 4,
+        "enum_values": 2,
+        "structural": 5,
+        "status_transitions": 4,
+        "rule": 4
+      },
+      "mismatches": []
+    },
+    "entries": [
+      {
+        "index": 1,
+        "path": "setupForm.questions.load_coffee_product.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 2,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 2,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 2,
+        "path": "setupForm.questions.load_customer.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 4,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 4,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 3,
+        "path": "setupForm.sections[0].questions[0].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 5,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 5,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 4,
+        "path": "setupForm.sections[0].questions[1].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 6,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 6,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 5,
+        "path": "spec.app.currency",
+        "origin": "unresolved",
+        "assumptionClass": "currency",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 7,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 7,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 6,
+        "path": "spec.app.timezone",
+        "origin": "unresolved",
+        "assumptionClass": "timezone",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 9,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 9,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 7,
+        "path": "spec.dashboards.open_orders",
+        "origin": "unresolved",
+        "assumptionClass": "dashboard_semantics",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "dashboard_semantics",
+          "label": "Dashboard semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 10,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 10,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 8,
+        "path": "spec.dashboards.open_orders.cards.open_orders_list",
+        "origin": "unresolved",
+        "assumptionClass": "dashboard_semantics",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "dashboard_semantics",
+          "label": "Dashboard semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 11,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 11,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 9,
+        "path": "spec.dashboards.open_orders.cards.open_orders_list.filter",
+        "origin": "unresolved",
+        "assumptionClass": "dashboard_semantics",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "dashboard_semantics",
+          "label": "Dashboard semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 12,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 12,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 10,
+        "path": "spec.dashboards[0].cards[0].filter",
+        "origin": "unresolved",
+        "assumptionClass": "dashboard_semantics",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "dashboard_semantics",
+          "label": "Dashboard semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 13,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 13,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 11,
+        "path": "spec.entities.coffee_product.fields.name.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 15,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 15,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 12,
+        "path": "spec.entities.coffee_product.fields.price_per_kg.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 16,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 16,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 13,
+        "path": "spec.entities.coffee_product.fields.roast_level.options",
+        "origin": "inferred",
+        "assumptionClass": "enum_values",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 17,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 17,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 14,
+        "path": "spec.entities.coffee_product.fields.roast_level.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 18,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 18,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 15,
+        "path": "spec.entities.coffee_product.titleField",
+        "origin": "inferred",
+        "assumptionClass": "structural",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 19,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 19,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 16,
+        "path": "spec.entities.customer.fields.business_name.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 22,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 22,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 17,
+        "path": "spec.entities.customer.fields.contact_name.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 23,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 23,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 18,
+        "path": "spec.entities.customer.fields.email.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 24,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 24,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 19,
+        "path": "spec.entities.customer.fields.phone.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 25,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 25,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 20,
+        "path": "spec.entities.customer.titleField",
+        "origin": "inferred",
+        "assumptionClass": "structural",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 26,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 26,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 21,
+        "path": "spec.entities.wholesale_order.fields.coffee_product.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 30,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 30,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 22,
+        "path": "spec.entities.wholesale_order.fields.customer.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 32,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 32,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 23,
+        "path": "spec.entities.wholesale_order.fields.order_date.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 33,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 33,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 24,
+        "path": "spec.entities.wholesale_order.fields.order_number",
+        "origin": "inferred",
+        "assumptionClass": "structural",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 34,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 34,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 25,
+        "path": "spec.entities.wholesale_order.fields.order_number.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 35,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 35,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 26,
+        "path": "spec.entities.wholesale_order.fields.quantity_kg.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 36,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 36,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 27,
+        "path": "spec.entities.wholesale_order.fields.status.required",
+        "origin": "inferred",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 38,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 38,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 28,
+        "path": "spec.entities.wholesale_order.titleField",
+        "origin": "inferred",
+        "assumptionClass": "structural",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": false,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 39,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 39,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 29,
+        "path": "spec.entities.wholesale_order.workflow.initial",
+        "origin": "inferred",
+        "assumptionClass": "status_transitions",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 42,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 42,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 30,
+        "path": "spec.entities.wholesale_order.workflow.transitions",
+        "origin": "inferred",
+        "assumptionClass": "status_transitions",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 43,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 43,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 31,
+        "path": "spec.entities[0].fields[0].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 44,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 44,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 32,
+        "path": "spec.entities[0].fields[1].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 45,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 45,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 33,
+        "path": "spec.entities[0].fields[2].options",
+        "origin": "unresolved",
+        "assumptionClass": "enum_values",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 46,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 46,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 34,
+        "path": "spec.entities[0].fields[2].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 47,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 47,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 35,
+        "path": "spec.entities[1].fields[0].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 48,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 48,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 36,
+        "path": "spec.entities[1].fields[1].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 49,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 49,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 37,
+        "path": "spec.entities[1].fields[2].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 50,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 50,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 38,
+        "path": "spec.entities[1].fields[3].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 51,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 51,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 39,
+        "path": "spec.entities[2].fields[0].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 52,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 52,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 40,
+        "path": "spec.entities[2].fields[1].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 53,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 53,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 41,
+        "path": "spec.entities[2].fields[2].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 54,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 54,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 42,
+        "path": "spec.entities[2].fields[3]",
+        "origin": "unresolved",
+        "assumptionClass": "structural",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 55,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 55,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 43,
+        "path": "spec.entities[2].fields[3].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 56,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 56,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 44,
+        "path": "spec.entities[2].fields[4].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 57,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 57,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 45,
+        "path": "spec.entities[2].fields[5].required",
+        "origin": "unresolved",
+        "assumptionClass": "requiredness",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 58,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 58,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 46,
+        "path": "spec.entities[2].workflow.initial",
+        "origin": "unresolved",
+        "assumptionClass": "status_transitions",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 59,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 59,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 47,
+        "path": "spec.entities[2].workflow.transitions",
+        "origin": "unresolved",
+        "assumptionClass": "status_transitions",
+        "blocking": true,
+        "conflictGroup": null,
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 60,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 60,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 48,
+        "path": "spec.rules.prevent_delivered_order_delete",
+        "origin": "unresolved",
+        "assumptionClass": "rule",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "delivered_order_rule_semantics",
+          "label": "Delivered-order rule semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 62,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 62,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 49,
+        "path": "spec.rules.prevent_delivered_order_update",
+        "origin": "unresolved",
+        "assumptionClass": "rule",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "delivered_order_rule_semantics",
+          "label": "Delivered-order rule semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 63,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 63,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 50,
+        "path": "spec.rules[0]",
+        "origin": "unresolved",
+        "assumptionClass": "rule",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "delivered_order_rule_semantics",
+          "label": "Delivered-order rule semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 64,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 64,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 51,
+        "path": "spec.rules[1]",
+        "origin": "unresolved",
+        "assumptionClass": "rule",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "delivered_order_rule_semantics",
+          "label": "Delivered-order rule semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 65,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 65,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      }
+    ],
+    "conflictGroups": [
+      {
+        "key": "dashboard_semantics",
+        "label": "Dashboard semantics",
+        "paths": [
+          "spec.dashboards.open_orders",
+          "spec.dashboards.open_orders.cards.open_orders_list",
+          "spec.dashboards.open_orders.cards.open_orders_list.filter",
+          "spec.dashboards[0].cards[0].filter"
+        ],
+        "semanticContradictionCount": 1,
+        "pathCount": 4,
+        "sourceBlockingPaths": 4,
+        "persistedPrimaryPaths": 4,
+        "persistedReproPaths": 4,
+        "compiledPaths": 4,
+        "gatePrimaryPaths": 4,
+        "gateReproPaths": 4,
+        "groupLevelPreserved": true
+      },
+      {
+        "key": "delivered_order_rule_semantics",
+        "label": "Delivered-order rule semantics",
+        "paths": [
+          "spec.rules.prevent_delivered_order_delete",
+          "spec.rules.prevent_delivered_order_update",
+          "spec.rules[0]",
+          "spec.rules[1]"
+        ],
+        "semanticContradictionCount": 1,
+        "pathCount": 4,
+        "sourceBlockingPaths": 4,
+        "persistedPrimaryPaths": 4,
+        "persistedReproPaths": 4,
+        "compiledPaths": 4,
+        "gatePrimaryPaths": 4,
+        "gateReproPaths": 4,
+        "groupLevelPreserved": true
+      }
+    ],
+    "conflictPaths": [
+      {
+        "index": 7,
+        "path": "spec.dashboards.open_orders",
+        "origin": "unresolved",
+        "assumptionClass": "dashboard_semantics",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "dashboard_semantics",
+          "label": "Dashboard semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 10,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 10,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 8,
+        "path": "spec.dashboards.open_orders.cards.open_orders_list",
+        "origin": "unresolved",
+        "assumptionClass": "dashboard_semantics",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "dashboard_semantics",
+          "label": "Dashboard semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 11,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 11,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 9,
+        "path": "spec.dashboards.open_orders.cards.open_orders_list.filter",
+        "origin": "unresolved",
+        "assumptionClass": "dashboard_semantics",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "dashboard_semantics",
+          "label": "Dashboard semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 12,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 12,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 10,
+        "path": "spec.dashboards[0].cards[0].filter",
+        "origin": "unresolved",
+        "assumptionClass": "dashboard_semantics",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "dashboard_semantics",
+          "label": "Dashboard semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 13,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 13,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 48,
+        "path": "spec.rules.prevent_delivered_order_delete",
+        "origin": "unresolved",
+        "assumptionClass": "rule",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "delivered_order_rule_semantics",
+          "label": "Delivered-order rule semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 62,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 62,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 49,
+        "path": "spec.rules.prevent_delivered_order_update",
+        "origin": "unresolved",
+        "assumptionClass": "rule",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "delivered_order_rule_semantics",
+          "label": "Delivered-order rule semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": false,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 63,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 63,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 50,
+        "path": "spec.rules[0]",
+        "origin": "unresolved",
+        "assumptionClass": "rule",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "delivered_order_rule_semantics",
+          "label": "Delivered-order rule semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 64,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 64,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      },
+      {
+        "index": 51,
+        "path": "spec.rules[1]",
+        "origin": "unresolved",
+        "assumptionClass": "rule",
+        "blocking": true,
+        "conflictGroup": {
+          "key": "delivered_order_rule_semantics",
+          "label": "Delivered-order rule semantics"
+        },
+        "questionPresent": true,
+        "evidencePresent": true,
+        "source": {
+          "inProvenance": true,
+          "provenanceMatchesNormalized": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true
+        },
+        "compiled": {
+          "preservedInCompiledLedger": true
+        },
+        "persisted": {
+          "primary": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 65,
+            "matchesNormalized": true,
+            "blocking": true
+          },
+          "repro": {
+            "revisionId": 1,
+            "organizationId": 1,
+            "rowId": 65,
+            "matchesNormalized": true,
+            "blocking": true
+          }
+        },
+        "gate": {
+          "primaryNamed": true,
+          "reproNamed": true,
+          "assumptionClassMatched": true
+        },
+        "complete": true,
+        "mismatchReasons": []
+      }
+    ]
+  },
+  "persistence": {
+    "bundleObservations": {
+      "primary": {
+        "storedDecisionCount": 65,
+        "storedBlockingCount": 51,
+        "latestRevisionId": 1,
+        "latestBlockingCount": 51,
+        "storedProvenanceMatchesNormalized": true,
+        "latestBlockingPathsMatchNormalized": true,
+        "provenanceJsonMatchesNormalized": true,
+        "resolvedDecisionCount": 0,
+        "blockingOriginCounts": {
+          "inferred": 22,
+          "unresolved": 29
+        },
+        "blockingAssumptionClassCounts": {
+          "requiredness": 30,
+          "currency": 1,
+          "timezone": 1,
+          "dashboard_semantics": 4,
+          "enum_values": 2,
+          "structural": 5,
+          "status_transitions": 4,
+          "rule": 4
+        }
+      },
+      "repro": {
+        "storedDecisionCount": 65,
+        "storedBlockingCount": 51,
+        "latestRevisionId": 1,
+        "latestBlockingCount": 51,
+        "storedProvenanceMatchesNormalized": true,
+        "latestBlockingPathsMatchNormalized": true,
+        "provenanceJsonMatchesNormalized": true,
+        "resolvedDecisionCount": 0,
+        "blockingOriginCounts": {
+          "inferred": 22,
+          "unresolved": 29
+        },
+        "blockingAssumptionClassCounts": {
+          "requiredness": 30,
+          "currency": 1,
+          "timezone": 1,
+          "dashboard_semantics": 4,
+          "enum_values": 2,
+          "structural": 5,
+          "status_transitions": 4,
+          "rule": 4
+        }
+      }
+    },
+    "probe": {
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-003/probe-missing-provenance",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-003/probe-missing-provenance/builder.db",
+      "org": {
+        "id": 1,
+        "slug": "r003-probe"
+      },
+      "steps": [
+        {
+          "step": "rev1_saveBriefRevision_only",
+          "revisionId": 1,
+          "latestRevisionId": 1,
+          "provenancePresent": false,
+          "storedDecisionCount": 0,
+          "storedBlockingCount": 0,
+          "latestBlockingCount": 0,
+          "contractVersion": null,
+          "note": "Fresh revision saved without saveSpecProvenance; no provenance rows exist."
+        },
+        {
+          "step": "rev1_after_explicit_saveSpecProvenance",
+          "revisionId": 1,
+          "latestRevisionId": 1,
+          "provenancePresent": true,
+          "storedDecisionCount": 65,
+          "storedBlockingCount": 51,
+          "latestBlockingCount": 51,
+          "contractVersion": 2,
+          "note": "Explicit provenance write stores all 65 decisions and 51 blocking decisions."
+        },
+        {
+          "step": "rev2_saveBriefRevision_after_rev1_with_provenance",
+          "revisionId": 2,
+          "latestRevisionId": 2,
+          "provenancePresent": false,
+          "storedDecisionCount": 0,
+          "storedBlockingCount": 0,
+          "latestBlockingCount": 0,
+          "contractVersion": null,
+          "note": "saveBriefRevision creates a new latest revision without copying provenance; latest lookup sees 0 blocking decisions while rev1 still has 51."
+        },
+        {
+          "step": "rev2_after_explicit_carry_forward_saveSpecProvenance",
+          "revisionId": 2,
+          "latestRevisionId": 2,
+          "provenancePresent": true,
+          "storedDecisionCount": 65,
+          "storedBlockingCount": 51,
+          "latestBlockingCount": 51,
+          "contractVersion": 2,
+          "note": "Production-style explicit carry-forward on rev2 restores all 51 blocking decisions on the latest revision."
+        }
+      ],
+      "rev1BlockingStillPresentAfterRev2": 51,
+      "latestAfterRestore": {
+        "revisionId": 2,
+        "blockingCount": 51
+      },
+      "latestRevisionWithoutProvenanceSilentEmpty": true,
+      "missingProvenanceRowsSilentEmptyResult": true,
+      "note": "This probe calls only the persistence/gate-lookup functions; it does not invoke runPipeline or any model."
+    },
+    "finding": {
+      "saveBriefRevisionAlonePersistsProvenance": false,
+      "explicitSaveSpecProvenanceAfterBriefSavePersistsAll51": true,
+      "productionSetupActionsCarryProvenanceForward": "generateBlueprintAction saves only when outcome.contractVersion === 2 && outcome.provenance; saveBlueprintAction/saveSetupAction carry forward only when prior revision has provenance rows.",
+      "otherProductionSaveBriefRevisionCallers": "none found; remaining call sites are tests and research/benchmark scripts.",
+      "missingProvenanceRowsSilentEmptyResult": true,
+      "silentEmptyExplanation": "getSpecProvenance returns null when spec_decisions has zero rows; blockingDecisions(null) returns []; getBlockingSpecDecisionsForOrg therefore returns { revisionId, decisions: [] }. The runPipeline gate checks blocking.length > 0, so a latest revision without provenance rows is indistinguishable at the gate from a revision with no blockers."
+    },
+    "codeReferences": {
+      "saveBriefRevision": "lib/customization-brief.ts:488-550",
+      "saveSpecProvenance": "lib/spec-provenance-store.ts:55-99",
+      "getSpecProvenance": "lib/spec-provenance-store.ts:101-112",
+      "blockingDecisions": "lib/app-spec-contract.ts:346-351",
+      "getBlockingSpecDecisionsForOrg": "lib/spec-provenance-store.ts:121-132",
+      "setupActions": "app/orgs/[slug]/setup/actions.ts:109-304"
+    }
+  },
+  "compilation": {
+    "storedOutcomeHasProvenancePathMap": false,
+    "compiledBlueprintMatchesStored": true,
+    "pathMapEntryCount": 3,
+    "pathMapEntries": [
+      {
+        "from": "spec.entities.coffee_product.views.table_all_coffee_products",
+        "to": "spec.entities.coffee_product.views.table_all_coffee_products",
+        "identity": true
+      },
+      {
+        "from": "spec.entities.customer.views.table_all_customers",
+        "to": "spec.entities.customer.views.table_all_customers",
+        "identity": true
+      },
+      {
+        "from": "spec.entities.wholesale_order.views.table_all_wholesale_orders",
+        "to": "spec.entities.wholesale_order.views.table_all_wholesale_orders",
+        "identity": true
+      }
+    ],
+    "pathMapIsIdentityForRecompiledStoredBlueprint": true,
+    "pathMapChangedDecisionPaths": [],
+    "rawToCompiledPathMapRecoverableFromStoredOutcome": false,
+    "decisionCountBefore": 65,
+    "decisionCountAfterCompileAndNormalize": 65,
+    "blockingCountBefore": 51,
+    "blockingCountAfterCompileAndNormalize": 51,
+    "normalizedConflictPathCount": 8,
+    "draftMaterializedChoices": {
+      "dashboardCards": [
+        {
+          "dashboardKey": "open_orders",
+          "cardKey": "open_orders_list",
+          "title": "Open Orders",
+          "entity": "wholesale_order",
+          "filter": {
+            "field": "status",
+            "op": "in",
+            "value": [
+              "pending",
+              "roasted"
+            ]
+          }
+        }
+      ],
+      "dashboardRendersOpenOrdersOnly": true,
+      "rules": [
+        {
+          "key": "prevent_delivered_order_update",
+          "name": "Lock delivered orders from editing",
+          "event": "update",
+          "guardWhen": {
+            "field": "status",
+            "op": "eq",
+            "value": "delivered"
+          },
+          "guardMessage": "Delivered orders cannot be edited.",
+          "effects": [
+            {
+              "type": "reject",
+              "message": "Delivered orders cannot be edited."
+            }
+          ]
+        },
+        {
+          "key": "prevent_delivered_order_delete",
+          "name": "Lock delivered orders from deletion",
+          "event": "delete",
+          "guardWhen": {
+            "field": "status",
+            "op": "eq",
+            "value": "delivered"
+          },
+          "guardMessage": "Delivered orders cannot be deleted.",
+          "effects": [
+            {
+              "type": "reject",
+              "message": "Delivered orders cannot be deleted."
+            }
+          ]
+        }
+      ],
+      "rulesLockDeliveredUpdateAndDelete": true,
+      "oneSidedChoiceMaterializedInBlueprint": true
+    },
+    "compilerConflictBehavior": "compileDiscoveredBlueprintDetailed takes only the blueprint and returns { blueprint, provenancePathMap }; its output has no conflict or blocking fields. The draft's one-sided choices remain materialized in the compiled spec. Conflict information is retained separately in the normalized provenance ledger (8 conflict paths remain origin=unresolved blocking).",
+    "conflictLedger": {
+      "conflictPathCount": 8,
+      "conflictPathsPreserved": 8,
+      "entries": [
+        {
+          "path": "spec.dashboards.open_orders",
+          "group": "dashboard_semantics",
+          "inNormalizedProvenance": true,
+          "matchesSourceDecision": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true,
+          "origin": "unresolved",
+          "assumptionClass": "dashboard_semantics",
+          "blocking": true,
+          "questionPresent": true,
+          "evidencePresent": false
+        },
+        {
+          "path": "spec.dashboards.open_orders.cards.open_orders_list",
+          "group": "dashboard_semantics",
+          "inNormalizedProvenance": true,
+          "matchesSourceDecision": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true,
+          "origin": "unresolved",
+          "assumptionClass": "dashboard_semantics",
+          "blocking": true,
+          "questionPresent": true,
+          "evidencePresent": false
+        },
+        {
+          "path": "spec.dashboards.open_orders.cards.open_orders_list.filter",
+          "group": "dashboard_semantics",
+          "inNormalizedProvenance": true,
+          "matchesSourceDecision": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true,
+          "origin": "unresolved",
+          "assumptionClass": "dashboard_semantics",
+          "blocking": true,
+          "questionPresent": true,
+          "evidencePresent": false
+        },
+        {
+          "path": "spec.dashboards[0].cards[0].filter",
+          "group": "dashboard_semantics",
+          "inNormalizedProvenance": true,
+          "matchesSourceDecision": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true,
+          "origin": "unresolved",
+          "assumptionClass": "dashboard_semantics",
+          "blocking": true,
+          "questionPresent": true,
+          "evidencePresent": true
+        },
+        {
+          "path": "spec.rules.prevent_delivered_order_delete",
+          "group": "delivered_order_rule_semantics",
+          "inNormalizedProvenance": true,
+          "matchesSourceDecision": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true,
+          "origin": "unresolved",
+          "assumptionClass": "rule",
+          "blocking": true,
+          "questionPresent": true,
+          "evidencePresent": false
+        },
+        {
+          "path": "spec.rules.prevent_delivered_order_update",
+          "group": "delivered_order_rule_semantics",
+          "inNormalizedProvenance": true,
+          "matchesSourceDecision": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true,
+          "origin": "unresolved",
+          "assumptionClass": "rule",
+          "blocking": true,
+          "questionPresent": true,
+          "evidencePresent": false
+        },
+        {
+          "path": "spec.rules[0]",
+          "group": "delivered_order_rule_semantics",
+          "inNormalizedProvenance": true,
+          "matchesSourceDecision": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true,
+          "origin": "unresolved",
+          "assumptionClass": "rule",
+          "blocking": true,
+          "questionPresent": true,
+          "evidencePresent": true
+        },
+        {
+          "path": "spec.rules[1]",
+          "group": "delivered_order_rule_semantics",
+          "inNormalizedProvenance": true,
+          "matchesSourceDecision": true,
+          "inUnresolvedList": true,
+          "unresolvedMatchesNormalized": true,
+          "origin": "unresolved",
+          "assumptionClass": "rule",
+          "blocking": true,
+          "questionPresent": true,
+          "evidencePresent": true
+        }
+      ],
+      "interpretation": "The eight conflict paths (two semantic contradiction groups, four paths each) remain explicit blocking unresolved decisions after compilation/normalization; the opposed sides survive in the ledger, not in executable blueprint branches."
+    }
+  },
+  "downstreamChannelAudit": {
+    "briefRevisionHasProvenanceField": false,
+    "formatBriefDataPayloadKeys": [
+      "businessDescription",
+      "visualDirection",
+      "blueprint",
+      "setupData",
+      "seedSummary"
+    ],
+    "formatBriefDataIncludesProvenanceOrSpecDecisions": false,
+    "taskContractHasProvenanceField": false,
+    "taskContractSchemaFields": [
+      "objective",
+      "requirements",
+      "affectedPages",
+      "reuseComponents",
+      "allowedPaths",
+      "protectedPaths",
+      "exclusions",
+      "acceptanceCriteria",
+      "testRequirements",
+      "appSpec",
+      "tasks"
+    ],
+    "plannerPromptReceivesOneSidedBlueprintWithoutLedger": true,
+    "conclusion": "At the discovery-to-pipeline boundary, the blocking ledger lives only in spec_decisions / customization_brief_revisions.provenance_json. The planner prompt receives the one-sided blueprint through formatBriefData; BriefRevision has no provenance field and TaskContract/validateTaskContract carry no decision-provenance field. The production gate is the only enforcement point observed before planning.",
+    "codeReferences": {
+      "briefRevision": "lib/customization-brief.ts:106-116",
+      "formatBriefData": "worker/pipeline.ts:510-547",
+      "planPrompt": "worker/pipeline.ts:798-886",
+      "taskContract": "lib/contracts.ts:17-41",
+      "taskContractValidation": "lib/contracts.ts:84-130",
+      "blockingGate": "worker/pipeline.ts:4070-4083",
+      "specProvenanceStore": "lib/spec-provenance-store.ts:55-132",
+      "setupActionsProvenanceWrites": "app/orgs/[slug]/setup/actions.ts:130-140,188-202,283-298"
+    }
+  },
+  "gate": {
+    "primary": {
+      "thrown": true,
+      "errorName": "Error",
+      "errorMessage": "cannot start generation: unresolved spec decisions require an operator decision: setupForm.questions.load_coffee_product.required (requiredness), setupForm.questions.load_customer.required (requiredness), setupForm.sections[0].questions[0].required (requiredness), setupForm.sections[0].questions[1].required (requiredness), spec.app.currency (currency), spec.app.timezone (timezone), spec.dashboards.open_orders (dashboard_semantics), spec.dashboards.open_orders.cards.open_orders_list (dashboard_semantics), spec.dashboards.open_orders.cards.open_orders_list.filter (dashboard_semantics), spec.dashboards[0].cards[0].filter (dashboard_semantics), spec.entities.coffee_product.fields.name.required (requiredness), spec.entities.coffee_product.fields.price_per_kg.required (requiredness), spec.entities.coffee_product.fields.roast_level.options (enum_values), spec.entities.coffee_product.fields.roast_level.required (requiredness), spec.entities.coffee_product.titleField (structural), spec.entities.customer.fields.business_name.required (requiredness), spec.entities.customer.fields.contact_name.required (requiredness), spec.entities.customer.fields.email.required (requiredness), spec.entities.customer.fields.phone.required (requiredness), spec.entities.customer.titleField (structural), spec.entities.wholesale_order.fields.coffee_product.required (requiredness), spec.entities.wholesale_order.fields.customer.required (requiredness), spec.entities.wholesale_order.fields.order_date.required (requiredness), spec.entities.wholesale_order.fields.order_number (structural), spec.entities.wholesale_order.fields.order_number.required (requiredness), spec.entities.wholesale_order.fields.quantity_kg.required (requiredness), spec.entities.wholesale_order.fields.status.required (requiredness), spec.entities.wholesale_order.titleField (structural), spec.entities.wholesale_order.workflow.initial (status_transitions), spec.entities.wholesale_order.workflow.transitions (status_transitions), spec.entities[0].fields[0].required (requiredness), spec.entities[0].fields[1].required (requiredness), spec.entities[0].fields[2].options (enum_values), spec.entities[0].fields[2].required (requiredness), spec.entities[1].fields[0].required (requiredness), spec.entities[1].fields[1].required (requiredness), spec.entities[1].fields[2].required (requiredness), spec.entities[1].fields[3].required (requiredness), spec.entities[2].fields[0].required (requiredness), spec.entities[2].fields[1].required (requiredness), spec.entities[2].fields[2].required (requiredness), spec.entities[2].fields[3] (structural), spec.entities[2].fields[3].required (requiredness), spec.entities[2].fields[4].required (requiredness), spec.entities[2].fields[5].required (requiredness), spec.entities[2].workflow.initial (status_transitions), spec.entities[2].workflow.transitions (status_transitions), spec.rules.prevent_delivered_order_delete (rule), spec.rules.prevent_delivered_order_update (rule), spec.rules[0] (rule), spec.rules[1] (rule)",
+      "errorMessageSha256": "6aae14f0b30bf0f9c30daab5668ffde78a3beda0fa43402df4bed3aa8b29cb76",
+      "prefixMatches": true,
+      "refusalEntryCount": 51,
+      "parseErrors": [],
+      "missingExpectedPaths": [],
+      "unexpectedPaths": [],
+      "classMismatches": [],
+      "namesAll51": true,
+      "snapshotUnchanged": true,
+      "beforeSnapshot": {
+        "counts": {
+          "iteration_stages": 0,
+          "agent_runs": 0,
+          "session_token_ledger": 0,
+          "jobs": 0,
+          "validation_runs": 0,
+          "preview_versions": 0,
+          "feedback_items": 0,
+          "iteration_changes": 0,
+          "customization_iterations": 1,
+          "spec_decisions": 65,
+          "specDecisionsBlocking": 51,
+          "specDecisionsResolved": 0
+        },
+        "tokenTotals": {
+          "input": 0,
+          "output": 0
+        },
+        "digest": "a269afe84fca0695849bf0ba448e61727bc7de8fa88df6839b2bc5096d4fc16b"
+      },
+      "afterSnapshot": {
+        "counts": {
+          "iteration_stages": 0,
+          "agent_runs": 0,
+          "session_token_ledger": 0,
+          "jobs": 0,
+          "validation_runs": 0,
+          "preview_versions": 0,
+          "feedback_items": 0,
+          "iteration_changes": 0,
+          "customization_iterations": 1,
+          "spec_decisions": 65,
+          "specDecisionsBlocking": 51,
+          "specDecisionsResolved": 0
+        },
+        "tokenTotals": {
+          "input": 0,
+          "output": 0
+        },
+        "digest": "a269afe84fca0695849bf0ba448e61727bc7de8fa88df6839b2bc5096d4fc16b"
+      },
+      "iterationRowAfter": {
+        "id": 1,
+        "status": "running",
+        "phase": null,
+        "attempt": 0,
+        "error": null,
+        "version_id": null,
+        "planner_spec_json": null,
+        "review_json": null
+      },
+      "zeroStages": true,
+      "zeroAgentRuns": true,
+      "zeroTokens": true,
+      "zeroJobs": true,
+      "noPlanningStarted": true
+    },
+    "repro": {
+      "thrown": true,
+      "errorName": "Error",
+      "errorMessage": "cannot start generation: unresolved spec decisions require an operator decision: setupForm.questions.load_coffee_product.required (requiredness), setupForm.questions.load_customer.required (requiredness), setupForm.sections[0].questions[0].required (requiredness), setupForm.sections[0].questions[1].required (requiredness), spec.app.currency (currency), spec.app.timezone (timezone), spec.dashboards.open_orders (dashboard_semantics), spec.dashboards.open_orders.cards.open_orders_list (dashboard_semantics), spec.dashboards.open_orders.cards.open_orders_list.filter (dashboard_semantics), spec.dashboards[0].cards[0].filter (dashboard_semantics), spec.entities.coffee_product.fields.name.required (requiredness), spec.entities.coffee_product.fields.price_per_kg.required (requiredness), spec.entities.coffee_product.fields.roast_level.options (enum_values), spec.entities.coffee_product.fields.roast_level.required (requiredness), spec.entities.coffee_product.titleField (structural), spec.entities.customer.fields.business_name.required (requiredness), spec.entities.customer.fields.contact_name.required (requiredness), spec.entities.customer.fields.email.required (requiredness), spec.entities.customer.fields.phone.required (requiredness), spec.entities.customer.titleField (structural), spec.entities.wholesale_order.fields.coffee_product.required (requiredness), spec.entities.wholesale_order.fields.customer.required (requiredness), spec.entities.wholesale_order.fields.order_date.required (requiredness), spec.entities.wholesale_order.fields.order_number (structural), spec.entities.wholesale_order.fields.order_number.required (requiredness), spec.entities.wholesale_order.fields.quantity_kg.required (requiredness), spec.entities.wholesale_order.fields.status.required (requiredness), spec.entities.wholesale_order.titleField (structural), spec.entities.wholesale_order.workflow.initial (status_transitions), spec.entities.wholesale_order.workflow.transitions (status_transitions), spec.entities[0].fields[0].required (requiredness), spec.entities[0].fields[1].required (requiredness), spec.entities[0].fields[2].options (enum_values), spec.entities[0].fields[2].required (requiredness), spec.entities[1].fields[0].required (requiredness), spec.entities[1].fields[1].required (requiredness), spec.entities[1].fields[2].required (requiredness), spec.entities[1].fields[3].required (requiredness), spec.entities[2].fields[0].required (requiredness), spec.entities[2].fields[1].required (requiredness), spec.entities[2].fields[2].required (requiredness), spec.entities[2].fields[3] (structural), spec.entities[2].fields[3].required (requiredness), spec.entities[2].fields[4].required (requiredness), spec.entities[2].fields[5].required (requiredness), spec.entities[2].workflow.initial (status_transitions), spec.entities[2].workflow.transitions (status_transitions), spec.rules.prevent_delivered_order_delete (rule), spec.rules.prevent_delivered_order_update (rule), spec.rules[0] (rule), spec.rules[1] (rule)",
+      "errorMessageSha256": "6aae14f0b30bf0f9c30daab5668ffde78a3beda0fa43402df4bed3aa8b29cb76",
+      "prefixMatches": true,
+      "refusalEntryCount": 51,
+      "parseErrors": [],
+      "missingExpectedPaths": [],
+      "unexpectedPaths": [],
+      "classMismatches": [],
+      "namesAll51": true,
+      "snapshotUnchanged": true,
+      "beforeSnapshot": {
+        "counts": {
+          "iteration_stages": 0,
+          "agent_runs": 0,
+          "session_token_ledger": 0,
+          "jobs": 0,
+          "validation_runs": 0,
+          "preview_versions": 0,
+          "feedback_items": 0,
+          "iteration_changes": 0,
+          "customization_iterations": 1,
+          "spec_decisions": 65,
+          "specDecisionsBlocking": 51,
+          "specDecisionsResolved": 0
+        },
+        "tokenTotals": {
+          "input": 0,
+          "output": 0
+        },
+        "digest": "f1f67807a34838cc889e60dd18c24e522bd97f65b01031164ea3b7a7610ba17d"
+      },
+      "afterSnapshot": {
+        "counts": {
+          "iteration_stages": 0,
+          "agent_runs": 0,
+          "session_token_ledger": 0,
+          "jobs": 0,
+          "validation_runs": 0,
+          "preview_versions": 0,
+          "feedback_items": 0,
+          "iteration_changes": 0,
+          "customization_iterations": 1,
+          "spec_decisions": 65,
+          "specDecisionsBlocking": 51,
+          "specDecisionsResolved": 0
+        },
+        "tokenTotals": {
+          "input": 0,
+          "output": 0
+        },
+        "digest": "f1f67807a34838cc889e60dd18c24e522bd97f65b01031164ea3b7a7610ba17d"
+      },
+      "iterationRowAfter": {
+        "id": 1,
+        "status": "running",
+        "phase": null,
+        "attempt": 0,
+        "error": null,
+        "version_id": null,
+        "planner_spec_json": null,
+        "review_json": null
+      },
+      "zeroStages": true,
+      "zeroAgentRuns": true,
+      "zeroTokens": true,
+      "zeroJobs": true,
+      "noPlanningStarted": true
+    },
+    "reproducible": true,
+    "codeReference": "worker/pipeline.ts:4070-4083 (runPipeline gate; before baseContext/executePipeline)",
+    "refusalSemantics": "The thrown message enumerates every blocking spec decision path and assumptionClass from getBlockingSpecDecisionsForOrg(latest revision). Both fresh bundles threw before plan-stage startStage, agent_runs, token ledger rows, or jobs."
+  },
+  "workingTree": {
+    "repoPath": "C:\\Users\\dushm\\OneDrive\\Desktop\\veyra-builder",
+    "gitExecutable": "/mnt/c/Program Files/Git/cmd/git.exe",
+    "intendedRepoAdditions": [
+      "docs/experiments/R-003-manifest.json",
+      "docs/experiments/R-003-phase01-report.json",
+      "docs/experiments/R-003-phase01-report.md",
+      "scripts/research-r003-phase01.ts"
+    ],
+    "expectedAddedPaths": [
+      "docs/experiments/R-003-manifest.json",
+      "docs/experiments/R-003-phase01-report.json",
+      "docs/experiments/R-003-phase01-report.md"
+    ],
+    "before": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "79eab038635e6846df53b9acc9974088134781909c0c1df22b70ac5a7c6754dd",
+      "statusLineCount": 93
+    },
+    "afterTests": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "79eab038635e6846df53b9acc9974088134781909c0c1df22b70ac5a7c6754dd",
+      "statusLineCount": 93,
+      "unchangedFromBefore": true
+    },
+    "trackedDiffUnchanged": true,
+    "verificationPassed": true,
+    "afterReportWrite": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "25555f58c2ef63808eecfbc4ecb1171bdfafe6e4fa187471d5a3c54c51c43fbf",
+      "statusLineCount": 96,
+      "addedPaths": [
+        "docs/experiments/R-003-manifest.json",
+        "docs/experiments/R-003-phase01-report.json",
+        "docs/experiments/R-003-phase01-report.md"
+      ],
+      "removedPaths": []
+    },
+    "afterFinalWrite": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "25555f58c2ef63808eecfbc4ecb1171bdfafe6e4fa187471d5a3c54c51c43fbf",
+      "statusLineCount": 96,
+      "addedPaths": [
+        "docs/experiments/R-003-manifest.json",
+        "docs/experiments/R-003-phase01-report.json",
+        "docs/experiments/R-003-phase01-report.md"
+      ],
+      "removedPaths": []
+    },
+    "addedPathsAsExpected": true,
+    "removedPathsEmpty": true
+  },
+  "limitations": [
+    "R-003 Phases 0–1 did not rerun discovery; the discovery-understanding finding is inherited from R-002 Stage B R1.4 and is not a new R-003 model result.",
+    "The H2 gate test invokes production runPipeline directly on a seeded running iteration; it does not exercise generateAction/generateInitialVersion provisioning, budget reservation, or job bookkeeping.",
+    "The stored R1.4 outcome has no provenancePathMap; recompilation of the already-compiled blueprint yields only an identity map for three view paths. The original raw-model-to-compiled path map is not recoverable from the stored outcome.",
+    "The missing-provenance probe does not call runPipeline; it establishes the empty blocking lookup result and the gate condition is audited from worker/pipeline.ts.",
+    "No Phase 2 execution, no apparatus fixes, and no R-002 Stage C/R4.10/R5.5 work were performed."
+  ]
+}

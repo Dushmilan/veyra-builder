@@ -20,6 +20,10 @@ import {
   estimateTokens as defaultEstimateTokens,
   reserveTokens as defaultReserveTokens,
 } from "../lib/tokens";
+import {
+  assertEntryPointProceed,
+  enforceEntryPointAdmission,
+} from "../lib/admission-barrier";
 
 /**
  * Task 2 initial-generation pipeline: org business profile → first
@@ -218,6 +222,12 @@ export async function generateInitialVersion(
   if (!org || !org.project || !org.session) {
     throw new Error(`unknown org ${JSON.stringify(slug)}: create the organization first`);
   }
+  const admission = enforceEntryPointAdmission({
+    organizationId: org.id,
+    entryPoint: "generateInitialVersion",
+    operationKind: "generate",
+  });
+  assertEntryPointProceed("generateInitialVersion", admission);
   const sessionId = org.session.id;
   const profile: BusinessProfile = {
     businessName: org.project.profile.businessName,

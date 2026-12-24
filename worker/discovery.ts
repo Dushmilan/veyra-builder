@@ -1,8 +1,35 @@
 import { existsSync, readFileSync } from "node:fs";
 import { hostAuthPath } from "../lib/sandbox";
+import { getDb } from "../lib/db";
 import { agentTimeoutMs } from "../lib/models";
 import { assertValidBlueprint, type AppBlueprint } from "../lib/customization-brief";
 import { fallbackAppTheme } from "../lib/app-theme";
+import {
+  PROMPT_TEMPLATES,
+  finishExecution,
+  finishTrace,
+  hashJson,
+  recordExecutionHashes,
+  recordFidelityFindings,
+  recordRawResponse,
+  recordRepairApplication,
+  startExecution,
+  startTrace,
+} from "../lib/agent-trace";
+import { checkRepairAuthorization, diffBlueprints } from "../lib/blueprint-diff";
+import {
+  AppSpecContractError,
+  assumptionClassForPath,
+  blockingDecisions,
+  compileDiscoveredBlueprintDetailed,
+  legacyProvenance,
+  normalizeProvenance,
+  remapProvenancePath,
+  semanticFingerprint,
+  validateAppSpecContract,
+  type SpecDecision,
+  type SpecProvenance,
+} from "../lib/app-spec-contract";
 import { runAgent } from "./agent";
 import {
   DISCOVERY_FIDELITY_POLICY,
@@ -54,6 +81,8 @@ export interface DiscoverAppBlueprintInput {
   visualDirection?: string;
   /** Optional org slug used when the default sandboxed runner launches. */
   slug?: string;
+  /** Optional organization id recorded on the persisted agent trace. */
+  organizationId?: number;
 }
 
 export interface DiscoveryRunnerOutput {
@@ -70,6 +99,26 @@ export type DiscoveryRunnerResult =
 export type DiscoveryRunnerStage = "discovery" | "fidelity_audit" | "fidelity_repair";
 export interface DiscoveryRunnerContext {
   stage: DiscoveryRunnerStage;
+}
+
+export interface DiscoveryOutcome {
+  blueprint: AppBlueprint;
+  provenance: SpecProvenance | null;
+  contractVersion: 1 | 2;
+  unresolved: SpecDecision[];
+}
+
+export class DiscoveryOperatorDecisionError extends Error {
+  readonly blueprint: AppBlueprint;
+  readonly provenance: SpecProvenance | null;
+  readonly decisions: SpecDecision[];
+  constructor(message: string, outcome: DiscoveryOutcome) {
+    super(message);
+    this.name = "DiscoveryOperatorDecisionError";
+    this.blueprint = outcome.blueprint;
+    this.provenance = outcome.provenance;
+    this.decisions = outcome.unresolved;
+  }
 }
 
 export type DiscoveryRunner = (
@@ -103,12 +152,14 @@ export function buildDiscoveryPrompt(input: DiscoverAppBlueprintInput): string {
     "",
     DISCOVERY_OUTPUT_CONTRACT,
     "",
+    DISCOVERY_CONTRACT_V2_OUTPUT,
+    "",
     DISCOVERY_FIDELITY_POLICY,
     "",
     "Design rules:",
     "- If an entity has a workflow, its fields MUST include a field with key \"status\" of type \"select\" whose options list the workflow's state keys; views and rules reference \"status\" as a normal field.",
     "- Guards use array properties exactly as listed (\"fields\" for requiredWhen, \"resourceFields\" for noTimeOverlap). createRecord uses \"data\" and {\"fromField\": fieldKey} for dynamic values — never \"values\", \"resourceField\" or \"$field\" shorthand.",
-    "- Every entity key and field key must be snake_case and unique within its parent.",
+    "- Every entity key and field key must be snake_case and unique within its parent. Prefer singular entity keys (the compiler canonicalizes identifiers deterministically).",
     "- Setup form must let the customer configure the app before generation: include ONLY scalar configuration questions for configuration the brief explicitly requests (and bind them to entity fields when they configure a concrete field) plus table questions for seed/master data the brief explicitly mentions. Do not invent setup questions for unrequested features. Every table question must target an entity in the spec and every table column's field must exist on the question's entity.",
     "- Include at least one basic table view per entity unless the brief explicitly requests other view types. Add list/board/calendar views, filters, sort, dashboards, cards, navigation items, workflows, and rules ONLY when the brief explicitly requests them or they are structurally necessary.",
     "- Reference entities via relation fields should use the relation entity key and that entity's key field.",
@@ -120,6 +171,27 @@ export function buildDiscoveryPrompt(input: DiscoverAppBlueprintInput): string {
     "```",
   ].join("\n");
 }
+
+/**
+ * Output contract v2: deterministic compilation + provenance ledger. Kept
+ * separate from the legacy shape so the deterministic contract can reject
+ * missing assumptions instead of silently accepting model guesses.
+ */
+export const DISCOVERY_CONTRACT_V2_OUTPUT = [
+  "Return ONLY one JSON object with top-level keys: contractVersion: 2, spec, setupForm, and provenance.",
+  "`provenance` is REQUIRED and is an array of decisions, one for every consequential value:",
+  '  {"path": "<semantic path>", "origin": "customer_stated"|"inferred"|"baseline_derived"|"platform_default"|"operator_confirmed"|"unresolved", "assumptionClass": "currency"|"timezone"|"requiredness"|"enum_values"|"status_transitions"|"dashboard_semantics"|"missing_requested_behavior"|"setup_data"|"theme"|"rule"|"structural"|"other", "evidence"?: "<exact brief quote; required for customer_stated>", "question"?: "<operator question; required for unresolved>"}',
+  "Required provenance paths (use the keys from your emitted blueprint):",
+  "- spec.app.currency, spec.app.timezone, spec.app.theme (if emitted)",
+  "- spec.entities.<entityKey>.fields.<fieldKey>.required for EVERY field (field.required MUST be explicitly true or false)",
+  "- spec.entities.<entityKey>.fields.<fieldKey>.options for select/multi_select fields with options",
+  "- spec.entities.<entityKey>.fields.<fieldKey>.relation for relation fields",
+  "- spec.entities.<entityKey>.workflow, .workflow.initial, .workflow.transitions when a workflow is emitted",
+  "- spec.entities.<entityKey>.views.<viewKey>.filters when filters are emitted",
+  "- spec.rules.<ruleKey> for every rule; spec.dashboards.<dashboardKey> and spec.dashboards.<dashboardKey>.cards.<cardKey> for every dashboard/card",
+  "- setupForm.questions.<questionKey> for every table question",
+  "Origin policy: use customer_stated ONLY with an exact quote from the brief; use inferred for a reasonable-but-unstated choice; use unresolved when the brief does not settle a consequential value (include a question). inferred and unresolved decisions block generation until an operator resolves them. platform_default is only for non-semantic defaults and never for currency, timezone, requiredness, enum values, workflow semantics, or dashboard semantics. Never claim customer_stated without brief evidence.",
+].join("\n");
 
 /**
  * Extract a JSON value from agent text: accepts fenced blocks, leading prose
@@ -413,7 +485,8 @@ async function callDiscoveryModel(
   input: DiscoverAppBlueprintInput,
   prompt: string,
   stage: DiscoveryRunnerStage,
-  runner?: DiscoveryRunner
+  runner?: DiscoveryRunner,
+  executionId?: string | null
 ): Promise<unknown> {
   const wrapError = (e: unknown): Error => {
     const msg = e instanceof Error ? e.message : String(e);
@@ -438,6 +511,7 @@ async function callDiscoveryModel(
       timeoutMs: discoveryTimeoutMs(),
       role: "plan",
       stage,
+      ...(executionId ? { traceExecutionId: executionId } : {}),
     });
     return result.finalText;
   } catch (e) {
@@ -447,11 +521,95 @@ async function callDiscoveryModel(
   }
 }
 
-function parseBlueprintResult(rawOutput: unknown): AppBlueprint {
-  // Allow a runner to hand back an already-parsed blueprint object too.
+function parseBlueprintResult(
+  rawOutput: unknown,
+  executionId?: string | null,
+  opts: { requireV2?: boolean } = {}
+): DiscoveryOutcome {
+  const fromParsed = (parsed: unknown): DiscoveryOutcome => {
+    const isV2 =
+      isPlainRecord(parsed) &&
+      (parsed.contractVersion === 2 || Array.isArray(parsed.provenance));
+    if (!isV2) {
+      if (opts.requireV2) {
+        throw new Error(
+          "discovery agent returned a legacy blueprint without contractVersion 2 / provenance; " +
+            "the v2 contract requires explicit provenance decisions"
+        );
+      }
+      const normalized = normalizeDiscoveredBlueprint(parsed);
+      recordExecutionHashes(executionId, { normalized });
+      const blueprint = assertValidBlueprint(normalized);
+      recordExecutionHashes(executionId, { validated: blueprint });
+      return {
+        blueprint,
+        provenance: legacyProvenance(blueprint),
+        contractVersion: 1,
+        unresolved: [],
+      };
+    }
+    const record = parsed as Record<string, unknown>;
+    if (record.contractVersion !== 2) {
+      throw new Error("discovery blueprint contractVersion must equal 2");
+    }
+    if (!isPlainRecord(record.spec) || !isPlainRecord(record.setupForm)) {
+      throw new Error("discovery v2 blueprint must include object spec and setupForm");
+    }
+    if (record.provenance === undefined) {
+      throw new Error("discovery blueprint contractVersion 2 requires a provenance array");
+    }
+    let blueprint: AppBlueprint;
+    let provenancePathMap: Record<string, string>;
+    try {
+      const compiled = compileDiscoveredBlueprintDetailed({
+        spec: record.spec,
+        setupForm: record.setupForm,
+      });
+      blueprint = compiled.blueprint;
+      provenancePathMap = compiled.provenancePathMap;
+    } catch (error) {
+      if (error instanceof AppSpecContractError) {
+        throw new Error(`invalid blueprint contract: ${error.message}`);
+      }
+      throw error;
+    }
+    recordExecutionHashes(executionId, { normalized: blueprint });
+    const contractIssues = validateAppSpecContract(blueprint);
+    if (contractIssues.length > 0) {
+      throw new AppSpecContractError(
+        `invalid blueprint contract: ${contractIssues
+          .map((issue) => `${issue.path}: ${issue.message}`)
+          .join("; ")}`,
+        contractIssues
+      );
+    }
+    const rawProvenance = record.provenance;
+    const rawDecisions = Array.isArray(rawProvenance)
+      ? rawProvenance
+      : isPlainRecord(rawProvenance) && Array.isArray(rawProvenance.decisions)
+        ? rawProvenance.decisions
+        : null;
+    if (!rawDecisions) {
+      throw new Error("discovery v2 provenance must be an array or { decisions: [...] }");
+    }
+    const remappedDecisions = rawDecisions.map((decision) => {
+      if (!isPlainRecord(decision) || typeof decision.path !== "string") return decision;
+      return { ...decision, path: remapProvenancePath(decision.path, provenancePathMap) };
+    });
+    const provenance = normalizeProvenance(blueprint, remappedDecisions);
+    recordExecutionHashes(executionId, { validated: blueprint });
+    return {
+      blueprint,
+      provenance,
+      contractVersion: 2,
+      unresolved: blockingDecisions(provenance),
+    };
+  };
+
   if (isBareStructuredOutput(rawOutput)) {
     try {
-      return assertValidBlueprint(normalizeDiscoveredBlueprint(rawOutput));
+      recordExecutionHashes(executionId, { parsed: rawOutput });
+      return fromParsed(rawOutput);
     } catch (e) {
       throw new Error(
         `discovery agent returned an invalid blueprint: ${e instanceof Error ? e.message : String(e)}`
@@ -466,8 +624,9 @@ function parseBlueprintResult(rawOutput: unknown): AppBlueprint {
     throw new Error(e instanceof Error ? e.message : String(e));
   }
   const parsed = extractJsonObject(text);
+  recordExecutionHashes(executionId, { parsed });
   try {
-    return assertValidBlueprint(normalizeDiscoveredBlueprint(parsed));
+    return fromParsed(parsed);
   } catch (e) {
     throw new Error(
       `discovery agent returned an invalid blueprint: ${e instanceof Error ? e.message : String(e)}`
@@ -480,6 +639,69 @@ function parseReportResult(rawOutput: unknown): unknown {
   return extractJsonObject(runnerText(rawOutput));
 }
 
+function rawResponseText(output: unknown): string {
+  if (typeof output === "string") return output;
+  if (typeof output === "object" && output !== null) {
+    const record = output as Record<string, unknown>;
+    if (typeof record.finalText === "string") return record.finalText;
+    if (typeof record.text === "string") return record.text;
+    try {
+      return JSON.stringify(output) ?? String(output);
+    } catch {
+      return String(output);
+    }
+  }
+  return String(output);
+}
+
+interface DiscoveryTraceContext {
+  traceId: string | null;
+  /** Execution whose output is the current candidate blueprint. */
+  producerExecutionId: string | null;
+}
+
+interface TracedModelCallOptions {
+  input: DiscoverAppBlueprintInput;
+  prompt: string;
+  stage: DiscoveryRunnerStage;
+  runner?: DiscoveryRunner;
+  traceId: string | null;
+  turn: number;
+  parentExecutionId: string | null;
+  promptTemplate: string;
+  promptTemplateVersion: string;
+}
+
+async function runTracedModelCall(
+  opts: TracedModelCallOptions
+): Promise<{ rawOutput: unknown; executionId: string | null }> {
+  const executionId = opts.traceId
+    ? startExecution(opts.traceId, {
+        stage: opts.stage,
+        turn: opts.turn,
+        parentExecutionId: opts.parentExecutionId,
+        prompt: opts.prompt,
+        promptTemplate: opts.promptTemplate,
+        promptTemplateVersion: opts.promptTemplateVersion,
+      })
+    : null;
+  let rawOutput: unknown;
+  try {
+    rawOutput = await callDiscoveryModel(
+      opts.input,
+      opts.prompt,
+      opts.stage,
+      opts.runner,
+      executionId
+    );
+  } catch (error) {
+    finishExecution(executionId, { status: "failed", error });
+    throw error;
+  }
+  recordRawResponse(executionId, rawResponseText(rawOutput));
+  return { rawOutput, executionId };
+}
+
 /**
  * Needs-fidelity audit after normalization + blueprint validation. Runs one
  * audit turn, then at most two repair turns (each repaired blueprint is
@@ -489,35 +711,87 @@ function parseReportResult(rawOutput: unknown): unknown {
  */
 async function runFidelityAuditLoop(
   input: DiscoverAppBlueprintInput,
-  initial: AppBlueprint,
-  runner?: DiscoveryRunner
-): Promise<AppBlueprint> {
-  let current = initial;
+  initial: DiscoveryOutcome,
+  runner: DiscoveryRunner | undefined,
+  trace: DiscoveryTraceContext,
+  opts: { requireV2: boolean }
+): Promise<DiscoveryOutcome> {
+  let current = initial.blueprint;
+  let provenance = initial.provenance;
+  let contractVersion = initial.contractVersion;
+  let producerExecutionId = trace.producerExecutionId;
   let repairTurn = 0;
   for (;;) {
-    const auditPrompt = buildFidelityAuditPrompt(input, current);
-    const rawAudit = await callDiscoveryModel(
+    const auditPrompt = buildFidelityAuditPrompt(input, current, provenance ?? undefined);
+    const auditCall = await runTracedModelCall({
       input,
-      auditPrompt,
-      "fidelity_audit",
-      runner
-    );
+      prompt: auditPrompt,
+      stage: "fidelity_audit",
+      runner,
+      traceId: trace.traceId,
+      turn: repairTurn,
+      parentExecutionId: producerExecutionId,
+      promptTemplate: PROMPT_TEMPLATES.fidelityAudit.name,
+      promptTemplateVersion: PROMPT_TEMPLATES.fidelityAudit.version,
+    });
     let report: FidelityReport;
     try {
-      report = validateFidelityReport(parseReportResult(rawAudit));
+      const parsed = parseReportResult(auditCall.rawOutput);
+      recordExecutionHashes(auditCall.executionId, { parsed });
+      report = validateFidelityReport(parsed);
     } catch (e) {
+      finishExecution(auditCall.executionId, { status: "failed", error: e });
       throw new Error(
         `discovery fidelity audit returned an invalid report: ${e instanceof Error ? e.message : String(e)}`
       );
     }
+    finishExecution(auditCall.executionId, {
+      status: "success",
+      metadata: { verdict: report.verdict, issueCount: report.issues.length },
+    });
+    recordFidelityFindings({
+      traceId: trace.traceId,
+      executionId: auditCall.executionId,
+      auditTurn: repairTurn,
+      verdict: report.verdict,
+      issues: report.issues,
+    });
     if (report.verdict === "pass") {
-      return current;
+      return {
+        blueprint: current,
+        provenance,
+        contractVersion,
+        unresolved: blockingDecisions(provenance),
+      };
     }
     if (report.verdict === "operator_decision") {
-      throw new Error(
-        "discovery fidelity audit requires an explicit operator decision; no blueprint was returned:\n" +
-          formatFidelityIssues(report.issues)
-      );
+      // Convert audit findings into explicit blocking provenance decisions
+      // (never drop the compiled blueprint). The metadata API returns this
+      // outcome so an operator can resolve decisions; the blueprint-only API
+      // refuses to hand it to generation.
+      const baseDecisions = provenance?.decisions ?? [];
+      const byPath = new Map(baseDecisions.map((d) => [d.path, d]));
+      for (const issue of report.issues) {
+        if (issue.kind !== "operator_decision") continue;
+        const assumptionClass =
+          issue.assumptionClass ?? assumptionClassForPath(issue.path);
+        byPath.set(issue.path, {
+          path: issue.path,
+          origin: "unresolved",
+          blocking: true,
+          assumptionClass,
+          question: issue.recommendation || issue.description,
+          evidence: issue.briefEvidence,
+        });
+      }
+      const decisions = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+      const nextProvenance: SpecProvenance = { version: 1, decisions };
+      return {
+        blueprint: current,
+        provenance: nextProvenance,
+        contractVersion,
+        unresolved: blockingDecisions(nextProvenance),
+      };
     }
     if (repairTurn >= MAX_FIDELITY_REPAIR_TURNS) {
       throw new Error(
@@ -526,26 +800,78 @@ async function runFidelityAuditLoop(
       );
     }
     repairTurn += 1;
-    const repairPrompt = buildFidelityRepairPrompt(
+    const repairPromptBase = buildFidelityRepairPrompt(
       input,
       current,
       report.issues as FidelityIssue[],
       repairTurn
     );
-    const rawRepair = await callDiscoveryModel(
+    const repairPrompt =
+      contractVersion === 2
+        ? `${repairPromptBase}\n\n${DISCOVERY_CONTRACT_V2_OUTPUT}`
+        : repairPromptBase;
+    const repairCall = await runTracedModelCall({
       input,
-      repairPrompt,
-      "fidelity_repair",
-      runner
-    );
-    current = parseBlueprintResult(rawRepair);
+      prompt: repairPrompt,
+      stage: "fidelity_repair",
+      runner,
+      traceId: trace.traceId,
+      turn: repairTurn,
+      parentExecutionId: auditCall.executionId,
+      promptTemplate: PROMPT_TEMPLATES.fidelityRepair.name,
+      promptTemplateVersion: PROMPT_TEMPLATES.fidelityRepair.version,
+    });
+    let repaired: DiscoveryOutcome;
+    try {
+      repaired = parseBlueprintResult(repairCall.rawOutput, repairCall.executionId, {
+        requireV2: opts.requireV2 && contractVersion === 2,
+      });
+    } catch (e) {
+      finishExecution(repairCall.executionId, { status: "failed", error: e });
+      throw e;
+    }
+    finishExecution(repairCall.executionId, { status: "success" });
+    try {
+      const diff = diffBlueprints(current, repaired.blueprint);
+      const auth = checkRepairAuthorization(current, repaired.blueprint, diff, report.issues);
+      recordRepairApplication({
+        traceId: trace.traceId,
+        auditExecutionId: auditCall.executionId,
+        repairExecutionId: repairCall.executionId,
+        repairTurn,
+        findingIds: report.issues.map((issue) => issue.id),
+        beforeSha256: diff.beforeSha256,
+        afterSha256: diff.afterSha256,
+        diff,
+        authStatus: auth.status,
+        authDetails: {
+          authorizedPaths: auth.authorizedPaths,
+          dependentPaths: auth.dependentPaths,
+          unauthorizedPaths: auth.unauthorizedPaths,
+          notes: auth.notes,
+        },
+      });
+    } catch {
+      // Observability is best-effort; never fail the repair loop on diff/telemetry.
+    }
+    current = repaired.blueprint;
+    provenance = repaired.provenance;
+    contractVersion = repaired.contractVersion;
+    producerExecutionId = repairCall.executionId;
   }
 }
 
-export async function discoverAppBlueprint(
+/**
+ * Run discovery and return the compiled blueprint together with its
+ * provenance ledger and any blocking unresolved decisions. Callers that
+ * persist brief revisions use this to store provenance; `discoverAppBlueprint`
+ * preserves the original blueprint-only API and refuses to return a blueprint
+ * with blocking unresolved decisions.
+ */
+export async function discoverAppBlueprintWithMetadata(
   input: DiscoverAppBlueprintInput,
   runner?: DiscoveryRunner
-): Promise<AppBlueprint> {
+): Promise<DiscoveryOutcome> {
   const description = typeof input.description === "string" ? input.description.trim() : "";
   if (!description) {
     throw new Error("business description is required to discover an app blueprint");
@@ -564,15 +890,132 @@ export async function discoverAppBlueprint(
   const prompt = buildDiscoveryPrompt(normalizedInput);
 
   if (!runner && !isLlmConfigured()) {
-    return fallbackBlueprint(normalizedInput);
+    const fallback = fallbackBlueprint(normalizedInput);
+    return {
+      blueprint: fallback,
+      provenance: legacyProvenance(fallback),
+      contractVersion: 1,
+      unresolved: [],
+    };
   }
+  // Real LLM runs must emit the v2 contract with provenance. Injected
+  // deterministic runners may still return legacy blueprints for tests.
+  const requireV2 = !runner;
 
-  const rawOutput = await callDiscoveryModel(
-    normalizedInput,
-    prompt,
-    "discovery",
-    runner
-  );
-  const blueprint = parseBlueprintResult(rawOutput);
-  return runFidelityAuditLoop(normalizedInput, blueprint, runner);
+  const traceId = startTrace({
+    kind: "discovery",
+    organizationId: normalizedInput.organizationId ?? null,
+    promptVersion: PROMPT_TEMPLATES.discovery.version,
+    metadata: {
+      businessName: normalizedInput.profile.businessName,
+      businessType: normalizedInput.profile.businessType,
+      hasVisualDirection: Boolean(normalizedInput.visualDirection),
+    },
+  });
+
+  try {
+    const discoveryCall = await runTracedModelCall({
+      input: normalizedInput,
+      prompt,
+      stage: "discovery",
+      runner,
+      traceId,
+      turn: 0,
+      parentExecutionId: null,
+      promptTemplate: PROMPT_TEMPLATES.discovery.name,
+      promptTemplateVersion: PROMPT_TEMPLATES.discovery.version,
+    });
+    let outcome: DiscoveryOutcome;
+    try {
+      outcome = parseBlueprintResult(discoveryCall.rawOutput, discoveryCall.executionId, {
+        requireV2,
+      });
+    } catch (e) {
+      finishExecution(discoveryCall.executionId, { status: "failed", error: e });
+      throw e;
+    }
+    finishExecution(discoveryCall.executionId, { status: "success" });
+    const finalOutcome = await runFidelityAuditLoop(
+      normalizedInput,
+      outcome,
+      runner,
+      {
+        traceId,
+        producerExecutionId: discoveryCall.executionId,
+      },
+      { requireV2 }
+    );
+    let finalMetadata: Record<string, unknown> | undefined;
+    try {
+      finalMetadata = {
+        finalBlueprintSha256: hashJson(finalOutcome.blueprint),
+        semanticFingerprint: semanticFingerprint(finalOutcome.blueprint),
+        contractVersion: finalOutcome.contractVersion,
+        unresolvedDecisionCount: finalOutcome.unresolved.length,
+      };
+    } catch {
+      finalMetadata = undefined;
+    }
+    if (finalOutcome.unresolved.length > 0) {
+      const decisions = finalOutcome.unresolved;
+      const message =
+        "discovery requires an explicit operator decision before generation:\n" +
+        decisions
+          .map(
+            (decision) =>
+              `- [${decision.assumptionClass}] ${decision.path}: ${
+                decision.question ?? "confirm or remove this assumption"
+              }`
+          )
+          .join("\n");
+      finishTrace(traceId, { status: "failed", error: message, metadata: finalMetadata });
+      // Return the compiled blueprint + provenance so the caller can persist
+      // the revision and let an operator resolve decisions; the blueprint-only
+      // API below still refuses to hand it to generation.
+      return finalOutcome;
+    }
+    finishTrace(traceId, { status: "success", metadata: finalMetadata });
+    return finalOutcome;
+  } catch (error) {
+    // Avoid double-finishing a trace already closed above with metadata.
+    const alreadyFinished = (
+      getDbSafeTraceStatus(traceId) === "failed"
+    );
+    if (!alreadyFinished) finishTrace(traceId, { status: "failed", error });
+    throw error;
+  }
+}
+
+function getDbSafeTraceStatus(traceId: string | null): string | null {
+  if (!traceId) return null;
+  try {
+    const row = getDb()
+      .prepare("SELECT status FROM pipeline_traces WHERE id = ?")
+      .get(traceId) as { status?: string } | undefined;
+    return row?.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function discoverAppBlueprint(
+  input: DiscoverAppBlueprintInput,
+  runner?: DiscoveryRunner
+): Promise<AppBlueprint> {
+  const outcome = await discoverAppBlueprintWithMetadata(input, runner);
+  if (outcome.unresolved.length > 0) {
+    throw new DiscoveryOperatorDecisionError(
+      "discovery requires an explicit operator decision before generation:\n" +
+        outcome.unresolved
+          .map(
+            (decision) =>
+              `- [${decision.assumptionClass}] ${decision.path}: ${
+                decision.question ?? "confirm or remove this assumption"
+              }`
+          )
+          .join("\n"),
+      outcome
+    );
+  }
+  return outcome.blueprint;
 }

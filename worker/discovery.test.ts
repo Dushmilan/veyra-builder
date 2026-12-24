@@ -1,5 +1,10 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { AppBlueprint } from "../lib/customization-brief";
+import { closeDb, getDb, runMigrations } from "../lib/db";
+import { hashJson, sha256Hex } from "../lib/agent-trace";
 import {
   buildDiscoveryPrompt,
   buildFidelityAuditPrompt,
@@ -15,6 +20,27 @@ import {
   type DiscoveryRunnerResult,
   type FidelityIssue,
 } from "./discovery";
+
+const DISCOVERY_TEST_DB = join(tmpdir(), `veyra-builder-discovery-${process.pid}.db`);
+const DISCOVERY_TEST_DATA = join(
+  tmpdir(),
+  `veyra-builder-discovery-data-${process.pid}`
+);
+process.env.BUILDER_DB_PATH = DISCOVERY_TEST_DB;
+process.env.BUILDER_DATA_DIR = DISCOVERY_TEST_DATA;
+
+beforeAll(() => {
+  closeDb();
+  rmSync(DISCOVERY_TEST_DB, { force: true });
+  rmSync(DISCOVERY_TEST_DATA, { recursive: true, force: true });
+  runMigrations();
+});
+
+afterAll(() => {
+  closeDb();
+  rmSync(DISCOVERY_TEST_DB, { force: true });
+  rmSync(DISCOVERY_TEST_DATA, { recursive: true, force: true });
+});
 
 const input: DiscoverAppBlueprintInput = {
   description:
@@ -579,9 +605,15 @@ describe("validateFidelityReport", () => {
     expect(() =>
       validateFidelityReport({
         verdict: "operator_decision",
-        issues: [fidelityIssue({ kind: "operator_decision", path: "spec.entities[0]" })],
+        issues: [fidelityIssue({ kind: "operator_decision", path: "spec.app.currency" })],
       })
-    ).toThrow(/spec\.rules/);
+    ).not.toThrow();
+    expect(() =>
+      validateFidelityReport({
+        verdict: "operator_decision",
+        issues: [fidelityIssue({ kind: "operator_decision", path: "not a blueprint path" })],
+      })
+    ).toThrow(/path/i);
     expect(() =>
       validateFidelityReport({ verdict: "repair", issues: [fidelityIssue({ id: " " })] })
     ).toThrow(/id/i);
@@ -895,5 +927,422 @@ describe("needs-fidelity audit and bounded repair", () => {
       "in_progress",
       "done",
     ]);
+  });
+});
+
+interface TraceRow {
+  id: string;
+  kind: string;
+  organization_id: number | null;
+  status: string;
+  prompt_version: string | null;
+  started_at: string;
+  finished_at: string | null;
+  duration_ms: number | null;
+  error: string | null;
+  metadata_json: string;
+}
+
+interface ExecutionRow {
+  id: string;
+  trace_id: string;
+  parent_execution_id: string | null;
+  agent_run_id: number | null;
+  stage: string;
+  turn: number;
+  model: string | null;
+  status: string;
+  prompt_template: string | null;
+  prompt_template_version: string | null;
+  prompt_sha256: string | null;
+  prompt_bytes: number | null;
+  prompt_artifact: string | null;
+  prompt_truncated: number;
+  raw_response_sha256: string | null;
+  raw_response_bytes: number | null;
+  raw_response_artifact: string | null;
+  raw_response_truncated: number;
+  parsed_sha256: string | null;
+  normalized_sha256: string | null;
+  validated_sha256: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  tool_call_count: number;
+  edit_call_count: number;
+  started_at: string;
+  finished_at: string | null;
+  duration_ms: number | null;
+  error: string | null;
+  metadata_json: string;
+}
+
+function latestTrace(): TraceRow {
+  return getDb()
+    .prepare("SELECT * FROM pipeline_traces ORDER BY rowid DESC LIMIT 1")
+    .get() as TraceRow;
+}
+
+function executionsFor(traceId: string): ExecutionRow[] {
+  return getDb()
+    .prepare("SELECT * FROM agent_executions WHERE trace_id = ? ORDER BY rowid")
+    .all(traceId) as ExecutionRow[];
+}
+
+describe("discovery pipeline tracing", () => {
+  test("records a trace, execution hashes, and prompt/response artifacts for a passing discovery", async () => {
+    const blueprint = customBlueprint("telescope_jobs");
+    const raw = "```json\n" + JSON.stringify(blueprint) + "\n```";
+    let discoveryPrompt = "";
+    const runner: DiscoveryRunner = async (prompt, context) => {
+      if (context?.stage === "discovery") {
+        discoveryPrompt = prompt;
+        return raw;
+      }
+      return PASS_AUDIT_REPORT;
+    };
+
+    const result = await discoverAppBlueprint(input, runner);
+    const trace = latestTrace();
+    expect(trace.kind).toBe("discovery");
+    expect(trace.status).toBe("success");
+    expect(trace.prompt_version).toBe("discovery-v2");
+    expect(trace.error).toBeNull();
+    expect(trace.finished_at).not.toBeNull();
+    expect(trace.duration_ms).toBeGreaterThanOrEqual(0);
+    expect(JSON.parse(trace.metadata_json).finalBlueprintSha256).toBe(hashJson(result));
+
+    const executions = executionsFor(trace.id);
+    expect(executions.map((e) => e.stage)).toEqual(["discovery", "fidelity_audit"]);
+    const [discovery, audit] = executions;
+    expect(discovery.parent_execution_id).toBeNull();
+    expect(discovery.status).toBe("success");
+    expect(discovery.turn).toBe(0);
+    expect(discovery.prompt_template).toBe("discovery");
+    expect(discovery.prompt_template_version).toBe("discovery-v2");
+    expect(discovery.prompt_sha256).toBe(sha256Hex(discoveryPrompt));
+    expect(discovery.prompt_bytes).toBe(Buffer.byteLength(discoveryPrompt, "utf8"));
+    expect(discovery.raw_response_sha256).toBe(sha256Hex(raw));
+    expect(discovery.raw_response_bytes).toBe(Buffer.byteLength(raw, "utf8"));
+    expect(discovery.parsed_sha256).toBe(hashJson(blueprint));
+    expect(discovery.normalized_sha256).toBe(hashJson(blueprint));
+    expect(discovery.validated_sha256).toBe(hashJson(result));
+    expect(discovery.error).toBeNull();
+    expect(discovery.finished_at).not.toBeNull();
+    expect(discovery.duration_ms).toBeGreaterThanOrEqual(0);
+    expect(discovery.prompt_truncated).toBe(0);
+    expect(discovery.raw_response_truncated).toBe(0);
+
+    expect(audit.parent_execution_id).toBe(discovery.id);
+    expect(audit.prompt_template).toBe("fidelity-audit");
+    expect(audit.prompt_template_version).toBe("fidelity-audit-v2");
+    expect(audit.status).toBe("success");
+    expect(audit.parsed_sha256).toBe(hashJson({ verdict: "pass", issues: [] }));
+    expect(JSON.parse(audit.metadata_json)).toEqual({
+      verdict: "pass",
+      issueCount: 0,
+    });
+
+    const promptPath = join(DISCOVERY_TEST_DATA, discovery.prompt_artifact as string);
+    const responsePath = join(
+      DISCOVERY_TEST_DATA,
+      discovery.raw_response_artifact as string
+    );
+    expect(existsSync(promptPath)).toBe(true);
+    expect(existsSync(responsePath)).toBe(true);
+    expect(readFileSync(promptPath, "utf8")).toBe(discoveryPrompt);
+    expect(readFileSync(responsePath, "utf8")).toBe(raw);
+    expect(getDb().prepare("SELECT COUNT(*) AS n FROM fidelity_findings WHERE trace_id = ?").get(trace.id)).toEqual({
+      n: 0,
+    });
+  });
+
+  test("records findings, repair diff/authorization, and execution lineage for a repair turn", async () => {
+    const invented = customBlueprint("clients");
+    invented.spec.rules = [
+      {
+        key: "invented_rule",
+        trigger: { entity: "clients", event: "create" },
+        effects: [{ type: "reject", message: "nope" }],
+      },
+    ];
+    const repaired = customBlueprint("clients");
+    let audits = 0;
+    const runner: DiscoveryRunner = async (_prompt, context) => {
+      if (context?.stage === "discovery") return JSON.stringify(invented);
+      if (context?.stage === "fidelity_audit") {
+        audits += 1;
+        if (audits === 1) {
+          return JSON.stringify({
+            verdict: "repair",
+            issues: [
+              fidelityIssue({
+                id: "F1",
+                kind: "overreach",
+                path: "spec.rules[0]",
+                description: "Invented automation rule.",
+                briefEvidence: "No automation was requested.",
+                recommendation: "Remove the rule.",
+              }),
+            ],
+          });
+        }
+        return PASS_AUDIT_REPORT;
+      }
+      if (context?.stage === "fidelity_repair") return JSON.stringify(repaired);
+      throw new Error(`unexpected stage ${context?.stage}`);
+    };
+
+    await discoverAppBlueprint(
+      {
+        description: "A client directory with names and emails.",
+        profile: { businessName: "Clients Co", businessType: "services", tagline: "" },
+      },
+      runner
+    );
+
+    const trace = latestTrace();
+    expect(trace.status).toBe("success");
+    const executions = executionsFor(trace.id);
+    expect(executions.map((e) => e.stage)).toEqual([
+      "discovery",
+      "fidelity_audit",
+      "fidelity_repair",
+      "fidelity_audit",
+    ]);
+    expect(executions.map((e) => e.parent_execution_id)).toEqual([
+      null,
+      executions[0].id,
+      executions[1].id,
+      executions[2].id,
+    ]);
+    expect(executions.every((e) => e.status === "success")).toBe(true);
+    expect(executions[2].prompt_template).toBe("fidelity-repair");
+    expect(executions[2].prompt_template_version).toBe("fidelity-repair-v2");
+    expect(executions[2].validated_sha256).toBe(hashJson(repaired));
+
+    const findings = getDb()
+      .prepare("SELECT * FROM fidelity_findings WHERE trace_id = ? ORDER BY id")
+      .all(trace.id) as Array<{
+      execution_id: string;
+      audit_turn: number;
+      issue_id: string;
+      kind: string;
+      path: string;
+      description: string;
+      verdict: string;
+    }>;
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      execution_id: executions[1].id,
+      audit_turn: 0,
+      issue_id: "F1",
+      kind: "overreach",
+      path: "spec.rules[0]",
+      verdict: "repair",
+    });
+
+    const repairs = getDb()
+      .prepare("SELECT * FROM repair_applications WHERE trace_id = ?")
+      .all(trace.id) as Array<{
+      audit_execution_id: string;
+      repair_execution_id: string;
+      repair_turn: number;
+      finding_ids_json: string;
+      before_sha256: string;
+      after_sha256: string;
+      diff_json: string;
+      auth_status: string;
+      auth_details_json: string;
+    }>;
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0].audit_execution_id).toBe(executions[1].id);
+    expect(repairs[0].repair_execution_id).toBe(executions[2].id);
+    expect(repairs[0].repair_turn).toBe(1);
+    expect(JSON.parse(repairs[0].finding_ids_json)).toEqual(["F1"]);
+    expect(repairs[0].before_sha256).toBe(hashJson(invented));
+    expect(repairs[0].after_sha256).toBe(hashJson(repaired));
+    expect(repairs[0].auth_status).toBe("authorized");
+    const diff = JSON.parse(repairs[0].diff_json) as {
+      removed: string[];
+      added: string[];
+      modified: string[];
+    };
+    expect(diff.removed).toContain("spec.rules[key=invented_rule]");
+    expect(JSON.parse(repairs[0].auth_details_json).unauthorizedPaths).toEqual([]);
+  });
+
+  test("marks an unauthorized repair application when the repair changes outside the finding", async () => {
+    const audited = customBlueprint("clients");
+    audited.spec.rules = [
+      {
+        key: "invented_rule",
+        trigger: { entity: "clients", event: "create" },
+        effects: [{ type: "reject", message: "nope" }],
+      },
+    ];
+    const repaired = customBlueprint("clients");
+    repaired.spec.app.name = "Renamed Co";
+    let audits = 0;
+    const runner: DiscoveryRunner = async (_prompt, context) => {
+      if (context?.stage === "discovery") return JSON.stringify(audited);
+      if (context?.stage === "fidelity_audit") {
+        audits += 1;
+        if (audits === 1) {
+          return JSON.stringify({
+            verdict: "repair",
+            issues: [fidelityIssue({ id: "F1", path: "spec.rules[0]" })],
+          });
+        }
+        return PASS_AUDIT_REPORT;
+      }
+      if (context?.stage === "fidelity_repair") return JSON.stringify(repaired);
+      throw new Error(`unexpected stage ${context?.stage}`);
+    };
+
+    await discoverAppBlueprint(
+      {
+        description: "A client directory with names and emails.",
+        profile: { businessName: "Clients Co", businessType: "services", tagline: "" },
+      },
+      runner
+    );
+
+    const trace = latestTrace();
+    const repairs = getDb()
+      .prepare("SELECT * FROM repair_applications WHERE trace_id = ?")
+      .all(trace.id) as Array<{ auth_status: string; auth_details_json: string }>;
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0].auth_status).toBe("unauthorized");
+    expect(JSON.parse(repairs[0].auth_details_json).unauthorizedPaths).toEqual([
+      "spec.app.name",
+    ]);
+  });
+
+  test("records a failed trace and execution for malformed discovery output", async () => {
+    await expect(
+      discoverAppBlueprint(input, async () => "not json at all")
+    ).rejects.toThrow(/not valid JSON/);
+    const trace = latestTrace();
+    expect(trace.status).toBe("failed");
+    expect(trace.finished_at).not.toBeNull();
+    expect(trace.error).toMatch(/not valid JSON/);
+    const executions = executionsFor(trace.id);
+    expect(executions).toHaveLength(1);
+    expect(executions[0].stage).toBe("discovery");
+    expect(executions[0].status).toBe("failed");
+    expect(executions[0].error).toMatch(/not valid JSON/);
+    expect(executions[0].raw_response_sha256).toBe(sha256Hex("not json at all"));
+    expect(executions[0].parsed_sha256).toBeNull();
+    expect(executions[0].finished_at).not.toBeNull();
+  });
+
+  test("records operator_decision findings and fails the trace without running repair", async () => {
+    const blueprint = customBlueprint("clients");
+    blueprint.spec.rules = [
+      {
+        key: "unique_client_title",
+        trigger: { entity: "clients", event: "create" },
+        guards: [{ type: "unique", fields: ["title"] }],
+      },
+    ];
+    const runner: DiscoveryRunner = async (_prompt, context) => {
+      if (context?.stage === "discovery") return JSON.stringify(blueprint);
+      if (context?.stage === "fidelity_audit") {
+        return JSON.stringify({
+          verdict: "operator_decision",
+          issues: [
+            fidelityIssue({
+              id: "F1",
+              kind: "operator_decision",
+              path: "spec.rules[0]",
+              description: "The unique-title rule appears inferred.",
+              briefEvidence: "No uniqueness constraint is mentioned.",
+              recommendation: "Ask the operator to decide.",
+            }),
+          ],
+        });
+      }
+      throw new Error("repair must not run");
+    };
+
+    await expect(
+      discoverAppBlueprint(
+        {
+          description: "A simple client directory.",
+          profile: { businessName: "Clients Co", businessType: "services", tagline: "" },
+        },
+        runner
+      )
+    ).rejects.toThrow(/operator decision/i);
+
+    const trace = latestTrace();
+    expect(trace.status).toBe("failed");
+    expect(trace.error).toMatch(/operator decision/i);
+    const executions = executionsFor(trace.id);
+    expect(executions.map((e) => e.stage)).toEqual(["discovery", "fidelity_audit"]);
+    const findings = getDb()
+      .prepare("SELECT * FROM fidelity_findings WHERE trace_id = ?")
+      .all(trace.id) as Array<{ issue_id: string; kind: string; verdict: string }>;
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      issue_id: "F1",
+      kind: "operator_decision",
+      verdict: "operator_decision",
+    });
+    const repairs = getDb()
+      .prepare("SELECT COUNT(*) AS n FROM repair_applications WHERE trace_id = ?")
+      .get(trace.id) as { n: number };
+    expect(repairs.n).toBe(0);
+  });
+
+  test("records every audit/repair execution when the repair budget is exhausted", async () => {
+    const blueprint = customBlueprint("clients");
+    const issue = fidelityIssue({
+      id: "F1",
+      kind: "overreach",
+      path: "spec.dashboards[0].cards[0]",
+      description: "Unrequested dashboard card.",
+      recommendation: "Remove the dashboard card.",
+    });
+    const runner: DiscoveryRunner = async (_prompt, context) => {
+      if (context?.stage === "discovery") return JSON.stringify(blueprint);
+      if (context?.stage === "fidelity_audit") {
+        return JSON.stringify({ verdict: "repair", issues: [issue] });
+      }
+      if (context?.stage === "fidelity_repair") return JSON.stringify(blueprint);
+      throw new Error(`unexpected stage ${context?.stage}`);
+    };
+
+    await expect(
+      discoverAppBlueprint(
+        {
+          description: "A simple client directory.",
+          profile: { businessName: "Clients Co", businessType: "services", tagline: "" },
+        },
+        runner
+      )
+    ).rejects.toThrow(/2 repair turns/i);
+
+    const trace = latestTrace();
+    expect(trace.status).toBe("failed");
+    expect(trace.error).toMatch(/2 repair turns/i);
+    const executions = executionsFor(trace.id);
+    expect(executions.map((e) => e.stage)).toEqual([
+      "discovery",
+      "fidelity_audit",
+      "fidelity_repair",
+      "fidelity_audit",
+      "fidelity_repair",
+      "fidelity_audit",
+    ]);
+    const findings = getDb()
+      .prepare("SELECT * FROM fidelity_findings WHERE trace_id = ?")
+      .all(trace.id);
+    expect(findings).toHaveLength(3);
+    const repairs = getDb()
+      .prepare("SELECT * FROM repair_applications WHERE trace_id = ? ORDER BY repair_turn")
+      .all(trace.id) as Array<{ repair_turn: number }>;
+    expect(repairs.map((r) => r.repair_turn)).toEqual([1, 2]);
   });
 });

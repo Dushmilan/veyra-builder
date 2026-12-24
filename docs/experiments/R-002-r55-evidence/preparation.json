@@ -1,0 +1,29 @@
+{
+  "purpose": "R5.5 serving-layer preparation on copied B-001 legacy baseline (original untouched)",
+  "action": "flip copied baseline version 1 from candidate to active so feedback submission and iterationBaseSha resolve; B-001 legacy capture failure left it as candidate",
+  "before": [
+    {
+      "id": 1,
+      "environment_id": 1,
+      "commit_sha": "4a94171c15daf86789dd72924afd2a4273377561",
+      "state": "candidate",
+      "is_active": 0,
+      "review_token": "tok-1",
+      "api_port": 4911,
+      "web_port": 5911
+    }
+  ],
+  "after": [
+    {
+      "id": 1,
+      "environment_id": 1,
+      "commit_sha": "4a94171c15daf86789dd72924afd2a4273377561",
+      "state": "active",
+      "is_active": 1,
+      "review_token": null,
+      "api_port": 4921,
+      "web_port": 5921
+    }
+  ],
+  "at": "2026-12-24T10:19:46Z"
+}

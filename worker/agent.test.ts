@@ -382,6 +382,9 @@ interface RunTelemetryRow {
   tool_calls: number | null;
   edit_calls: number | null;
   first_edit_ms: number | null;
+  mutation_events: number | null;
+  first_mutation_ms: number | null;
+  mutation_paths_json: string | null;
   error: string | null;
   commit_sha: string | null;
   usage_json: string | null;
@@ -391,8 +394,9 @@ function readRunTelemetry(slug: string): RunTelemetryRow | undefined {
   return getDb()
     .prepare(
       `SELECT ar.status, ar.finished_at, ar.duration_ms, ar.tool_calls,
-              ar.edit_calls, ar.first_edit_ms, ar.error, ar.commit_sha,
-              ar.usage_json
+              ar.edit_calls, ar.first_edit_ms, ar.mutation_events,
+              ar.first_mutation_ms, ar.mutation_paths_json, ar.error,
+              ar.commit_sha, ar.usage_json
          FROM agent_runs ar
          JOIN customization_sessions cs ON cs.id = ar.session_id
          JOIN customization_projects cp ON cp.id = cs.project_id
@@ -1284,6 +1288,39 @@ describe("agent guardrails and telemetry", () => {
         expect(Date.parse(row?.finished_at as string)).toBeGreaterThanOrEqual(before);
         expect(row?.error).toBeNull();
         expect(row?.commit_sha).toBe(head);
+      }
+    );
+  }, 60_000);
+
+  test("counts shell-driven file mutations even when no edit tool was invoked", async () => {
+    const { repo } = makeFixtureRepo();
+    await withEnv(
+      {
+        VEYRA_PATH: repo,
+        BUILDER_MUTATION_POLL_MS: "60000",
+        OPENCODE_BIN: makeScriptedOpencode({
+          lines: [
+            scriptedInfo("ses_shell_mutation"),
+            scriptedTool("call_bash", "bash", "ses_shell_mutation"),
+            scriptedText("done", "ses_shell_mutation"),
+          ],
+          after: "echo shell-mutated > README.md",
+        }),
+      },
+      async () => {
+        await runAgent({
+          slug: "shell-mutation",
+          prompt: "edit via shell",
+          budget: 100_000,
+        });
+        const row = readRunTelemetry("shell-mutation");
+        expect(row?.status).toBe("success");
+        expect(row?.tool_calls).toBe(1);
+        expect(row?.mutation_events).toBe(1);
+        expect(row?.first_mutation_ms).not.toBeNull();
+        expect(row?.edit_calls).toBe(1);
+        expect(row?.first_edit_ms).not.toBeNull();
+        expect(JSON.parse(row?.mutation_paths_json ?? "[]")).toContain("README.md");
       }
     );
   }, 60_000);

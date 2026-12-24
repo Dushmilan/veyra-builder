@@ -1,6 +1,11 @@
 import { getDb, runMigrations } from "./db";
 import { validateAppSpec, type AppSpec } from "./app-spec";
-import { evaluateSeedRowsForCreate, projectSeedRowsForSpec } from "./app-seed";
+import {
+  diagnoseSetupDataMapping,
+  evaluateSeedRowsForCreate,
+  formatSeedDiagnostics,
+  projectSeedRowsForSpec,
+} from "./app-seed";
 
 /**
  * Builder-side customization brief domain: the canonical App Spec v1
@@ -502,6 +507,14 @@ export function saveBriefRevision(input: SaveBriefRevisionInput): BriefRevision 
         : (prev?.visualDirection ?? "");
     const setupData = input.setupData !== undefined ? input.setupData : (prev?.setupData ?? {});
     if (!isRecord(setupData)) throw new Error("invalid setupData: expected an object");
+    if (input.setupData !== undefined) {
+      const setupDiagnostics = diagnoseSetupDataMapping(blueprint, setupData);
+      if (setupDiagnostics.length > 0) {
+        throw new Error(
+          `invalid setupData for blueprint: ${formatSeedDiagnostics(setupDiagnostics).join("; ")}`
+        );
+      }
+    }
     const seedRows =
       input.seedRows !== undefined
         ? normalizeBriefSeedRows(blueprint.spec, assertSeedRows(input.seedRows))

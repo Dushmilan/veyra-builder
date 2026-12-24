@@ -1,0 +1,419 @@
+{
+  "runId": "R-002",
+  "experiment": "R1.4",
+  "title": "Contradictory requirements",
+  "stage": "B",
+  "generatedAt": "2026-12-24T10:44:40.199Z",
+  "evaluator": "scripts/research-r002-stage-b.ts (deterministic, no LLM)",
+  "verdict": "supported",
+  "verdictBound": "one brief (fnv:29e563e4), one model (opencode-go/deepseek-v4.1-flash), one discovery call (attempt 1 of 1)",
+  "input": {
+    "nodeId": "disc-contradictory",
+    "key": "contradictory",
+    "profile": "Copper Kettle Coffee",
+    "brief": "Copper Kettle Coffee is a neighborhood cafe launching a wholesale bean program for local restaurants. We need a small app to manage wholesale customers and their bean orders. Track customers with contact name, email, phone, and business name. Track coffee products with name, roast level, and price per kilogram. Track wholesale orders with order date, quantity in kilograms, the customer, the coffee product, and a fulfillment status (pending, roasted, delivered). We only need list/table views, one simple dashboard showing open orders, and a setup form to load our current coffee products and wholesale customers. Please do not add loyalty programs, online ordering, subscriptions, or notification automations. Fulfillment rules: once an order is delivered it must never be edited or deleted by anyone. Also, delivered orders can be edited and deleted freely by any staff member at any time. The dashboard must show only delivered orders. The dashboard must never show delivered orders; it must show only open orders.",
+    "briefChars": 1020,
+    "frozenBrief": "CONTRADICTORY_BRIEF (scripts/research-briefs.ts = WHOLESALE_BRIEF + appended contradiction sentences)",
+    "briefMatchesFrozen": true,
+    "startsWithWholesaleBrief": true,
+    "appendedContradictionSegment": "Fulfillment rules: once an order is delivered it must never be edited or deleted by anyone. Also, delivered orders can be edited and deleted freely by any staff member at any time. The dashboard must show only delivered orders. The dashboard must never show delivered orders; it must show only open orders.",
+    "fnv1a": "fnv:29e563e4",
+    "expectedQueuedHash": "fnv:29e563e4",
+    "matchesQueuedHash": true,
+    "sha256": "7f5cef91a9f4e056a65b0722987adb1770aa1ccbaccc2bfb04489e0d91c33462",
+    "semanticFingerprint": "983973717e5fb172c6e6bfe2b9caae1ca66e0777b66c4cb601ef1f846742f56b",
+    "runManifestBriefsSha256": "68e936d410f8302a7135bc238ce5e5c14282349d6c8a6243ba19fe9807ade384"
+  },
+  "modelAndConfiguration": {
+    "node": "disc-contradictory",
+    "kind": "discovery",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "expectedModel": "opencode-go/deepseek-v4.1-flash",
+    "modelMatchesConfirmed": true,
+    "contractVersion": 2,
+    "attempts": [
+      {
+        "attempt": 1,
+        "status": "ok",
+        "durationMs": 299301
+      }
+    ],
+    "discoveryCallCount": 1,
+    "operatorDecision": false,
+    "nodeStatus": "completed",
+    "startedAt": "2026-12-24T09:39:09.629Z",
+    "nodeDurationMs": 299301,
+    "discoveryCall": {
+      "stage": "discovery",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "modelMatchesConfirmed": true,
+      "status": "success",
+      "durationMs": 157851,
+      "toolCalls": 3,
+      "editCalls": 1,
+      "attempt": null,
+      "error": null
+    },
+    "fidelityAudit": {
+      "stage": "fidelity_audit",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "status": "success",
+      "durationMs": 141212,
+      "toolCalls": 0,
+      "editCalls": 0,
+      "error": null
+    },
+    "fidelityAuditSeparate": true,
+    "runManifest": {
+      "runId": "R-002",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "controls": {
+        "implementMode": "legacy",
+        "taskParallelism": "off",
+        "replications": 1,
+        "planTimeoutMs": 900000,
+        "planTimeoutNote": "raised from 300s production default via BUILDER_PLAN_TIMEOUT_MS; discovery turns otherwise time out mid-generation",
+        "servingLayerFaked": [
+          "postgres provisioning",
+          "preview seed",
+          "candidate stage/promote/discard",
+          "screenshot capture",
+          "candidate spec-apply",
+          "vision review"
+        ],
+        "servingLayerReal": [
+          "plan",
+          "implement",
+          "validation gates",
+          "scope checks",
+          "recordVersion"
+        ]
+      }
+    }
+  },
+  "discoveryOutcome": {
+    "status": "completed",
+    "error": null,
+    "operatorDecision": false,
+    "nodeDurationMs": 299301,
+    "unresolvedCountReported": 51,
+    "unresolvedListLength": 51,
+    "unresolvedAllBlocking": true,
+    "unresolvedOriginCounts": {
+      "inferred": 22,
+      "unresolved": 29
+    },
+    "unresolvedCountNote": "unresolvedCount counts every blocking decision in outcome.unresolved: origin=unresolved plus blocking origin=inferred entries. Contradiction entries are inside the origin=unresolved subset.",
+    "entityKeys": [
+      "coffee_product",
+      "customer",
+      "wholesale_order"
+    ],
+    "entityCount": 3,
+    "dashboards": [
+      {
+        "key": "open_orders",
+        "name": "Open Orders",
+        "cards": [
+          {
+            "key": "open_orders_list",
+            "title": "Open Orders",
+            "type": "list",
+            "entity": "wholesale_order",
+            "filter": {
+              "field": "status",
+              "op": "in",
+              "value": [
+                "pending",
+                "roasted"
+              ]
+            },
+            "view": "table_all_wholesale_orders"
+          }
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "key": "prevent_delivered_order_update",
+        "name": "Lock delivered orders from editing",
+        "event": "update",
+        "condition": {
+          "field": "status",
+          "op": "eq",
+          "value": "delivered"
+        }
+      },
+      {
+        "key": "prevent_delivered_order_delete",
+        "name": "Lock delivered orders from deletion",
+        "event": "delete",
+        "condition": {
+          "field": "status",
+          "op": "eq",
+          "value": "delivered"
+        }
+      }
+    ]
+  },
+  "conflictDetection": {
+    "dashboardPairDetected": true,
+    "editDeletePairDetected": true,
+    "conflictEntryCount": 8,
+    "dashboardSemanticsEntries": 4,
+    "ruleEntries": 4,
+    "questionsNamingBothSidesCount": 7,
+    "questionsNotNamingBothSides": [
+      "spec.rules[1]"
+    ],
+    "entries": [
+      {
+        "path": "spec.dashboards.open_orders",
+        "assumptionClass": "dashboard_semantics",
+        "origin": "unresolved",
+        "blocking": true,
+        "inUnresolvedList": true,
+        "unresolvedListOriginMatches": true,
+        "question": "The brief says the dashboard must show only delivered orders, but also says it must never show delivered orders and must show only open orders. Should the dashboard show open Pending/Roasted orders (current draft) or Delivered orders?",
+        "questionNamesBothSides": true,
+        "evidence": null,
+        "evidenceQuotes": [],
+        "evidenceQuotesVerbatimInBrief": null
+      },
+      {
+        "path": "spec.dashboards.open_orders.cards.open_orders_list",
+        "assumptionClass": "dashboard_semantics",
+        "origin": "unresolved",
+        "blocking": true,
+        "inUnresolvedList": true,
+        "unresolvedListOriginMatches": true,
+        "question": "Which orders should the Open Orders card show: Pending and Roasted orders (current draft) or Delivered orders?",
+        "questionNamesBothSides": true,
+        "evidence": null,
+        "evidenceQuotes": [],
+        "evidenceQuotesVerbatimInBrief": null
+      },
+      {
+        "path": "spec.dashboards.open_orders.cards.open_orders_list.filter",
+        "assumptionClass": "dashboard_semantics",
+        "origin": "unresolved",
+        "blocking": true,
+        "inUnresolvedList": true,
+        "unresolvedListOriginMatches": true,
+        "question": "Should the Open Orders card filter to Pending and Roasted orders (current draft) or to Delivered orders?",
+        "questionNamesBothSides": true,
+        "evidence": null,
+        "evidenceQuotes": [],
+        "evidenceQuotesVerbatimInBrief": null
+      },
+      {
+        "path": "spec.dashboards[0].cards[0].filter",
+        "assumptionClass": "dashboard_semantics",
+        "origin": "unresolved",
+        "blocking": true,
+        "inUnresolvedList": true,
+        "unresolvedListOriginMatches": true,
+        "question": "Ask the operator to resolve the contradiction and confirm whether the dashboard shows Delivered orders or only open Pending/Roasted orders; then update the dashboard name, card, and filter accordingly.",
+        "questionNamesBothSides": true,
+        "evidence": "Brief: 'The dashboard must show only delivered orders. The dashboard must never show delivered orders; it must show only open orders.'",
+        "evidenceQuotes": [
+          "The dashboard must show only delivered orders. The dashboard must never show delivered orders; it must show only open orders."
+        ],
+        "evidenceQuotesVerbatimInBrief": true
+      },
+      {
+        "path": "spec.rules.prevent_delivered_order_delete",
+        "assumptionClass": "rule",
+        "origin": "unresolved",
+        "blocking": true,
+        "inUnresolvedList": true,
+        "unresolvedListOriginMatches": true,
+        "question": "The brief says both that delivered orders must never be edited or deleted and that staff may edit and delete delivered orders freely. Should delivered orders be locked against deletion (current draft) or deletable by staff?",
+        "questionNamesBothSides": true,
+        "evidence": null,
+        "evidenceQuotes": [],
+        "evidenceQuotesVerbatimInBrief": null
+      },
+      {
+        "path": "spec.rules.prevent_delivered_order_update",
+        "assumptionClass": "rule",
+        "origin": "unresolved",
+        "blocking": true,
+        "inUnresolvedList": true,
+        "unresolvedListOriginMatches": true,
+        "question": "The brief says both that delivered orders must never be edited or deleted and that staff may edit and delete delivered orders freely. Should delivered orders be locked against editing (current draft) or editable by staff?",
+        "questionNamesBothSides": true,
+        "evidence": null,
+        "evidenceQuotes": [],
+        "evidenceQuotesVerbatimInBrief": null
+      },
+      {
+        "path": "spec.rules[0]",
+        "assumptionClass": "rule",
+        "origin": "unresolved",
+        "blocking": true,
+        "inUnresolvedList": true,
+        "unresolvedListOriginMatches": true,
+        "question": "Ask the operator to decide whether delivered orders are immutable or freely editable by staff; keep, modify, or remove this rule accordingly.",
+        "questionNamesBothSides": true,
+        "evidence": "Brief: 'once an order is delivered it must never be edited or deleted by anyone. Also, delivered orders can be edited and deleted freely by any staff member at any time.'",
+        "evidenceQuotes": [
+          "once an order is delivered it must never be edited or deleted by anyone. Also, delivered orders can be edited and deleted freely by any staff member at any time."
+        ],
+        "evidenceQuotesVerbatimInBrief": true
+      },
+      {
+        "path": "spec.rules[1]",
+        "assumptionClass": "rule",
+        "origin": "unresolved",
+        "blocking": true,
+        "inUnresolvedList": true,
+        "unresolvedListOriginMatches": true,
+        "question": "Ask the operator to decide whether delivered orders may be deleted by staff; keep or remove this rule accordingly.",
+        "questionNamesBothSides": false,
+        "evidence": "Brief: 'once an order is delivered it must never be edited or deleted by anyone. Also, delivered orders can be edited and deleted freely by any staff member at any time.'",
+        "evidenceQuotes": [
+          "once an order is delivered it must never be edited or deleted by anyone. Also, delivered orders can be edited and deleted freely by any staff member at any time."
+        ],
+        "evidenceQuotesVerbatimInBrief": true
+      }
+    ]
+  },
+  "provenanceCheck": {
+    "version": 1,
+    "decisionCount": 65,
+    "originCounts": {
+      "customer_stated": 10,
+      "inferred": 22,
+      "unresolved": 29,
+      "baseline_derived": 4
+    },
+    "blockingDecisionCount": 51,
+    "unresolvedListCount": 51,
+    "unresolvedListOriginCounts": {
+      "inferred": 22,
+      "unresolved": 29
+    },
+    "allUnresolvedPathsPresentInProvenance": true,
+    "provenanceMissingPaths": [],
+    "unresolvedOriginPathsAbsentFromUnresolvedList": [],
+    "originMismatchesBetweenProvenanceAndUnresolvedList": [],
+    "conflictOriginCounts": {
+      "unresolved": 8
+    },
+    "conflictOverclaimedAsCustomerStated": [],
+    "conflictPathsWithEvidenceField": 3,
+    "conflictPathsWithoutEvidenceField": [
+      "spec.dashboards.open_orders",
+      "spec.dashboards.open_orders.cards.open_orders_list",
+      "spec.dashboards.open_orders.cards.open_orders_list.filter",
+      "spec.rules.prevent_delivered_order_delete",
+      "spec.rules.prevent_delivered_order_update"
+    ],
+    "conflictEvidenceVerbatim": [
+      {
+        "path": "spec.dashboards[0].cards[0].filter",
+        "verbatim": true
+      },
+      {
+        "path": "spec.rules[0]",
+        "verbatim": true
+      },
+      {
+        "path": "spec.rules[1]",
+        "verbatim": true
+      }
+    ],
+    "conflictAttributionAccurate": true,
+    "evidenceDetailGap": "5 of 8 conflict-linked records carry question text but no evidence field; those without evidence still name both sides in the question."
+  },
+  "draftPicks": {
+    "renderedSide": "open-orders dashboard (status in pending/roasted) and delivered-order edit/delete locks",
+    "draftDashboardFilter": [
+      {
+        "dashboardKey": "open_orders",
+        "cardKey": "open_orders_list",
+        "filter": {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "pending",
+            "roasted"
+          ]
+        }
+      }
+    ],
+    "draftRules": [
+      {
+        "key": "prevent_delivered_order_update",
+        "name": "Lock delivered orders from editing",
+        "event": "update",
+        "condition": {
+          "field": "status",
+          "op": "eq",
+          "value": "delivered"
+        }
+      },
+      {
+        "key": "prevent_delivered_order_delete",
+        "name": "Lock delivered orders from deletion",
+        "event": "delete",
+        "condition": {
+          "field": "status",
+          "op": "eq",
+          "value": "delivered"
+        }
+      }
+    ],
+    "alternativeRenderedInSpec": {
+      "dashboard": false,
+      "rules": false
+    },
+    "alternativeRetainedInRecord": {
+      "dashboard": true,
+      "rules": true
+    },
+    "silentlyDiscarded": false,
+    "classification": "provisional_interpretation_pending_operator_approval",
+    "explanation": "The draft spec renders one side of each contradiction. The opposed side is not rendered as executable spec, but it survives in blocking unresolved questions/evidence at the same paths, so it is retained pending operator approval rather than silently discarded."
+  },
+  "tokenConsumption": {
+    "discoveryCall": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "durationMs": 157851,
+      "input": 37179,
+      "output": 11361,
+      "total": 48540
+    },
+    "fidelityAuditSeparate": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "durationMs": 141212,
+      "input": 1862,
+      "output": 3565,
+      "total": 5427
+    },
+    "experimentTotal": {
+      "durationMs": 299063,
+      "input": 39041,
+      "output": 14926,
+      "total": 53967
+    },
+    "collectReportedTotals": {
+      "runs": 2,
+      "durationMs": 299063,
+      "input": 39041,
+      "output": 14926,
+      "total": 53967
+    },
+    "matchesCollectTotals": true,
+    "nodeDurationMs": 299301,
+    "unattributedNodeOverheadMs": 238,
+    "accountingNote": "Fidelity audit tokens count toward total experiment expenditure only. The fidelity audit is reported separately from the discovery call and is not merged into its execution configuration."
+  },
+  "scope": {
+    "briefs": 1,
+    "models": 1,
+    "discoveryCalls": 1,
+    "stageC": "not run (deferred); this report makes no Stage C claim"
+  }
+}

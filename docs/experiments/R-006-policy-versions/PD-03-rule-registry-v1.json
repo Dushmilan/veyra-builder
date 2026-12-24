@@ -1,0 +1,152 @@
+{
+  "artifactType": "r006_frozen_policy_version",
+  "policyId": "PD-03",
+  "policyVersion": "1.0.0",
+  "frozenArtifactId": "R006-POL-PD03-v1",
+  "title": "Derivation, normalization, projection, and conflict-group rule registry",
+  "status": "frozen_policy_not_implementation_authorization",
+  "owner": "Dushmilan",
+  "approvedOn": "2026-12-25",
+  "frozenOn": "2026-12-25",
+  "normativeOracle": "docs/experiments/R-005-verification-contract.md",
+  "authorityBoundary": "Frozen policy semantics for implementation planning only; M0-M6 and any production code, schema, migration, gate, executable validator, fixture, or test change remain unauthorized.",
+  "registryId": "R006-PD03-RULE-REGISTRY",
+  "selectedOptions": {
+    "representation": {
+      "optionId": "versioned_code_defined_deterministic_registry",
+      "name": "Versioned code-defined deterministic rule registry",
+      "description": "Rules, projections, and conflict predicates are pure deterministic code-defined registry entries with explicit rule-set versions and content digests."
+    },
+    "policyOwner": {
+      "owner": "Dushmilan",
+      "scope": "Classification and conflict-group definitions and rule-set version approval.",
+      "engineeringResponsibility": "Engineering maintains implementation and tests."
+    }
+  },
+  "registry": {
+    "registryVersion": "1.0.0",
+    "representation": "code_defined_deterministic_pure_rules",
+    "contentAddressingRequired": true,
+    "versionPinnedInManifestRequired": true,
+    "unknownRequiredVersionBehavior": "fail_closed_with_R005_SCHEMA_UNSUPPORTED_or_R005_DEPENDENCY_STALE",
+    "genericDslInVersion1": false,
+    "requiredManifestPinComponents": [
+      "contract version",
+      "normalization version",
+      "derivation rule-set version and digest",
+      "projection versions",
+      "equivalence policy version",
+      "policy versions and digests"
+    ],
+    "rules": [
+      {
+        "ruleId": "RULE-CONSEQUENTIAL-PATHS",
+        "ruleVersion": "1.0.0",
+        "phase": "derivation",
+        "purpose": "Derive expected consequential paths; derivation runs on normalized inputs.",
+        "baselineSourceReference": "lib/app-spec-contract.ts:156-205",
+        "status": "policy_declared_not_implemented"
+      },
+      {
+        "ruleId": "RULE-ASSUMPTION-CLASS-BY-PATH",
+        "ruleVersion": "1.0.0",
+        "phase": "classification",
+        "purpose": "Map consequential paths to assumption classes.",
+        "baselineSourceReference": "lib/app-spec-contract.ts:134-149",
+        "status": "policy_declared_not_implemented"
+      },
+      {
+        "ruleId": "RULE-ORIGIN-BLOCKING",
+        "ruleVersion": "1.0.0",
+        "phase": "classification",
+        "purpose": "Define blocking-required origins and evidence validity conditions.",
+        "baselineSourceReference": "lib/app-spec-contract.ts:207-209",
+        "status": "policy_declared_not_implemented"
+      },
+      {
+        "ruleId": "RULE-PLATFORM-DEFAULT-ALLOWED-PATHS",
+        "ruleVersion": "1.0.0",
+        "phase": "classification",
+        "purpose": "Allow platform_default as non-blocking only for explicitly listed non-semantic defaults; baseline contains spec.app.theme only.",
+        "baselineSourceReference": "lib/app-spec-contract.ts:304",
+        "status": "policy_declared_not_implemented"
+      },
+      {
+        "ruleId": "RULE-NORMALIZE-PROVENANCE",
+        "ruleVersion": "1.0.0",
+        "phase": "normalization",
+        "purpose": "Normalize expected provenance and originate blocking decisions for missing or disallowed paths; carry-forward recomputes rather than copying by path alone.",
+        "baselineSourceReference": "lib/app-spec-contract.ts:306-344",
+        "status": "policy_declared_not_implemented"
+      },
+      {
+        "ruleId": "RULE-VALIDATE-PROVENANCE-INPUT",
+        "ruleVersion": "1.0.0",
+        "phase": "normalization",
+        "purpose": "Validate origin, evidence, and question shape for resolution inputs.",
+        "baselineSourceReference": "lib/app-spec-contract.ts:215-297",
+        "status": "policy_declared_not_implemented"
+      },
+      {
+        "ruleId": "RULE-DISCOVERY-OUTPUT-CONTRACT",
+        "ruleVersion": "1.0.0",
+        "phase": "derivation_contract",
+        "purpose": "Declare discovery output contract and required decision paths/rules for discovery output; must not own exclusion boundaries.",
+        "baselineSourceReference": "worker/discovery.ts:180-194",
+        "status": "policy_declared_not_implemented"
+      },
+      {
+        "ruleId": "RULE-SEMANTIC-FINGERPRINT",
+        "ruleVersion": "1.0.0",
+        "phase": "digest",
+        "purpose": "Stable deterministic semantic fingerprint; a future implementation must satisfy R-005 canonical representation and digest requirements rather than assuming the baseline helper is compliant.",
+        "baselineSourceReference": "lib/app-spec-contract.ts:969-971",
+        "status": "policy_declared_not_implemented"
+      },
+      {
+        "ruleId": "RULE-COMPILER-PATH-REMAP",
+        "ruleVersion": "1.0.0",
+        "phase": "projection_input_only",
+        "purpose": "Within-one-compile path map for canonicalized keys; input-only and not persisted or accepted as rename/move equivalence.",
+        "baselineSourceReference": "compileDiscoveredBlueprintDetailed",
+        "status": "policy_declared_not_implemented"
+      }
+    ],
+    "conflictGroups": {
+      "currentProductionDeclarations": [],
+      "owner": "Dushmilan",
+      "requiredDeclarationFields": [
+        "groupId",
+        "memberDecisionClassesOrPaths",
+        "predicateRuleId",
+        "predicateVersion",
+        "owner",
+        "approvalRecord"
+      ],
+      "coherenceRequirement": "Each declared conflict group has a deterministic consistency predicate over member resolutions; conflicting or one-sided member resolutions fail R005_SET_INCONSISTENT.",
+      "declarationsAreVersionedAndContentAddressed": true
+    }
+  },
+  "governance": {
+    "ruleAndConflictGroupDefinitionsAndVersionApprovalOwner": "Dushmilan",
+    "implementationAndTestsMaintainedByEngineering": true,
+    "versionChangeRules": [
+      "A change to any rule, guard, projection, normalization, or conflict-group declaration requires a new registry/rule version and content digest.",
+      "Rule/version changes participate in dependency binding digests and invalidate affected state.",
+      "No rule change becomes effective without policy-owner approval recorded with version and digest.",
+      "Unknown required rule or registry versions fail closed."
+    ]
+  },
+  "blockingMilestones": [
+    "M1",
+    "M4"
+  ],
+  "affectedComponents": [
+    "C2",
+    "C5"
+  ],
+  "explicitNonClaims": [
+    "This policy version does not implement any rule registry, rule change, canonical digest, or conflict predicate.",
+    "This policy version does not claim current code satisfies R-005 or validate any fixture."
+  ]
+}

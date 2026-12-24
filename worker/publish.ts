@@ -25,6 +25,15 @@ import {
 import { appDatabaseUrl, dbNameFor, envPrefixFor, redisUrl } from "../lib/provision";
 import { updateRoute } from "./proxy";
 import { assertVersionValidated, destructiveOverrideOf } from "./validate";
+import {
+  assertEntryPointProceed,
+  enforcePromotionOrReleaseAdmission,
+} from "../lib/admission-barrier";
+import {
+  latestAdmittedLineageCheckpoint,
+  versionManifestDigestFor,
+} from "../lib/admission-checkpoint";
+import { loadAdmissionStateDocumentForOrganization } from "../lib/admission-state-loader";
 
 /**
  * Task 6 atomic preview publish.
@@ -847,6 +856,29 @@ export async function stageCandidate(
 export async function promoteCandidate(versionId: number): Promise<void> {
   runMigrations();
   const ctx = getVersionContext(versionId);
+  const promoteOrg = getDb()
+    .prepare("SELECT id FROM organizations WHERE slug = ?")
+    .get(ctx.slug) as { id: number } | undefined;
+  if (promoteOrg) {
+    const promoteVersion = getDb()
+      .prepare("SELECT artifact_digest FROM preview_versions WHERE id = ?")
+      .get(versionId) as { artifact_digest: string | null } | undefined;
+    const lineage = latestAdmittedLineageCheckpoint(promoteOrg.id);
+    const admission = enforcePromotionOrReleaseAdmission({
+      organizationId: promoteOrg.id,
+      entryPoint: "promoteCandidate",
+      operationKind: "promotion",
+      attemptKey: `version-${versionId}`,
+      lineageCheckpointId: lineage?.checkpointId ?? "",
+      versionManifestDigest: versionManifestDigestFor({
+        versionId,
+        commitSha: ctx.commitSha,
+        artifactDigest: promoteVersion?.artifact_digest ?? null,
+      }),
+      loadStateDocument: () => loadAdmissionStateDocumentForOrganization(promoteOrg.id),
+    });
+    assertEntryPointProceed("promoteCandidate", admission);
+  }
   await withEnvPublishLock(ctx.envId, () => promoteLocked(ctx, versionId));
 }
 

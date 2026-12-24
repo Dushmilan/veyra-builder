@@ -1,15 +1,18 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import Database from "better-sqlite3";
 import { getDb, runMigrations } from "../lib/db";
+import { guardIterationModelTurn } from "../lib/admission-barrier";
 import {
   assertValidSlug,
   assertValidWorktreeGitState,
   dataDir,
   ensureWorktree,
+  worktreePathFor,
 } from "../lib/git";
+import { assertValidTaskWorktree } from "../lib/task-worktrees";
 import { agentTimeoutMs, assertModelId, modelForRole, type AgentRole } from "../lib/models";
 import { appDatabaseUrl, dbNameFor, envPrefixFor } from "../lib/provision";
 import {
@@ -31,6 +34,17 @@ import {
   type ChildUsage,
   type NormalizedUsage,
 } from "../lib/tokens";
+import {
+  linkExecutionAgentRun,
+  recordExecutionMutations,
+  recordExecutionUsage,
+  recordToolCall,
+  recordToolCallMutation,
+} from "../lib/agent-trace";
+import {
+  WorkspaceMutationWatcher,
+  type MutationEvent,
+} from "../lib/workspace-mutation";
 
 export interface RunAgentArgs {
   slug: string;
@@ -54,10 +68,30 @@ export interface RunAgentArgs {
   role?: AgentRole;
   /** Attachment paths passed as repeated `--file` (must exist on the host). */
   files?: string[];
+  /**
+   * Explicit linked worktree for an isolated task turn (P2). When omitted,
+   * the org worktree `data/worktrees/<slug>` is used. Must be a healthy
+   * linked worktree sharing the org repo's common dir.
+   */
+  worktree?: string;
+  /** Isolated sandbox HOME override (per-task parallel turns). */
+  homeDir?: string;
   iterationId?: number;
   attempt?: number;
   /** Recorded on the agent_runs row; defaults to the role. */
   stage?: string;
+  /** Optional agent_executions row to link this turn to (agent trace). */
+  traceExecutionId?: string;
+}
+
+export interface AgentRunTelemetry {
+  toolCalls: number;
+  /** Raw edit-tool event count (edit/write/patch tool names). */
+  editToolCalls: number;
+  /** Effective edit count: observed mutations win over edit-tool events. */
+  effectiveEditCalls: number;
+  mutationEvents: number;
+  mutationPaths: string[];
 }
 
 export interface AgentResult {
@@ -70,6 +104,8 @@ export interface AgentResult {
   finalText: string;
   /** Role the turn ran as (see RunAgentArgs.role). */
   role: AgentRole;
+  /** Stream/mutation telemetry for per-task accounting (optional for fakes). */
+  telemetry?: AgentRunTelemetry;
 }
 
 /** Default guardrail limits for implement-role turns. Env 0 disables a guard. */
@@ -246,8 +282,36 @@ export function parseToolCallEvent(event: unknown): ToolCallEvent | null {
 export interface AgentStreamStats {
   sessionId: string | null;
   toolCalls: number;
+  /** Edit-tool event count (fallback signal; observed mutations win when present). */
   editCalls: number;
   firstEditMs: number | null;
+  /** Filesystem mutation events observed independently of tool category. */
+  mutationEvents: number;
+  firstMutationMs: number | null;
+  mutationPaths: string[];
+}
+
+/**
+ * Effective edit telemetry: actual filesystem mutations observed by the
+ * workspace watcher take precedence over edit-tool event counts. The tool
+ * fallback keeps deterministic scripted tests and roles without a watcher
+ * working; shell/python/sed/patch mutations are now counted as edits.
+ */
+export function effectiveEditTelemetry(stats: AgentStreamStats): {
+  editCalls: number;
+  firstEditMs: number | null;
+  mutationEvents: number;
+  firstMutationMs: number | null;
+  mutationPaths: string[];
+} {
+  const hasMutations = stats.mutationEvents > 0;
+  return {
+    editCalls: hasMutations ? stats.mutationEvents : stats.editCalls,
+    firstEditMs: hasMutations ? stats.firstMutationMs : stats.firstEditMs,
+    mutationEvents: stats.mutationEvents,
+    firstMutationMs: stats.firstMutationMs,
+    mutationPaths: [...stats.mutationPaths],
+  };
 }
 
 function eventSessionId(event: Record<string, unknown>): string | null {
@@ -275,6 +339,26 @@ export function opencodeBin(): string {
 /** Isolated HOME for one org's agent: data/agent-home/<slug>. */
 export function agentHomeDir(slug: string): string {
   return join(dataDir(), "agent-home", slug);
+}
+
+/** Isolated HOME for one parallel task turn (P2). */
+export function taskAgentHomeDir(
+  slug: string,
+  iterationId: number,
+  attempt: number,
+  taskIndex: number,
+  taskId: string
+): string {
+  const safeId = taskId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80) || "task";
+  return join(
+    dataDir(),
+    "agent-home",
+    "tasks",
+    slug,
+    `iteration-${iterationId}`,
+    `attempt-${attempt}`,
+    `${taskIndex}-${safeId}`
+  );
 }
 
 /**
@@ -318,11 +402,10 @@ export function assertAgentCredential(source: string = authSourcePath()): string
  * rotating the host key takes effect on the next run. Config stays clean
  * regardless.
  */
-export function ensureAgentHome(
-  slug: string,
+export function ensureAgentHomeAt(
+  home: string,
   model: string = process.env.BUILDER_AGENT_MODEL ?? "opencode-go/deepseek-v4.1-flash"
 ): string {
-  const home = agentHomeDir(slug);
   mkdirSync(join(home, ".config", "opencode"), { recursive: true });
   mkdirSync(join(home, ".local", "share", "opencode"), { recursive: true });
   mkdirSync(join(home, ".cache"), { recursive: true });
@@ -337,6 +420,13 @@ export function ensureAgentHome(
   const cred = readHostCredential(model);
   writeScopedCredential(home, cred);
   return home;
+}
+
+export function ensureAgentHome(
+  slug: string,
+  model: string = process.env.BUILDER_AGENT_MODEL ?? "opencode-go/deepseek-v4.1-flash"
+): string {
+  return ensureAgentHomeAt(agentHomeDir(slug), model);
 }
 
 /** Env vars safe to pass into the sandbox (locale, paths, identity). */
@@ -733,11 +823,13 @@ function finishAgentRun(
       fields.error instanceof Error ? fields.error.message : String(fields.error);
   }
   const finishedAt = new Date().toISOString();
+  const telemetry = effectiveEditTelemetry(fields.stats);
   getDb()
     .prepare(
       `UPDATE agent_runs
        SET finished_at = ?, duration_ms = ?, status = ?, tool_calls = ?,
-           edit_calls = ?, first_edit_ms = ?, error = ?, last_activity_at = ?
+           edit_calls = ?, first_edit_ms = ?, error = ?, last_activity_at = ?,
+           mutation_events = ?, first_mutation_ms = ?, mutation_paths_json = ?
        WHERE id = ?`
     )
     .run(
@@ -745,16 +837,35 @@ function finishAgentRun(
       Math.max(0, Date.now() - fields.startedAt),
       fields.status,
       fields.stats.toolCalls,
-      fields.stats.editCalls,
-      fields.stats.firstEditMs,
+      telemetry.editCalls,
+      telemetry.firstEditMs,
       errorMessage,
       finishedAt,
+      telemetry.mutationEvents,
+      telemetry.firstMutationMs,
+      JSON.stringify(telemetry.mutationPaths),
       runId
     );
 }
 
 function gitHead(cwd: string, env: NodeJS.ProcessEnv): string {
   return execFileSync("git", ["rev-parse", "HEAD"], { cwd, env, encoding: "utf8" }).trim();
+}
+
+function orgWorktreeCommonDir(slug: string): string | undefined {
+  const org = worktreePathFor(slug);
+  if (!existsSync(join(org, ".git"))) return undefined;
+  try {
+    const raw = execFileSync("git", ["-C", org, "rev-parse", "--git-common-dir"], {
+      encoding: "utf8",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (!raw) return undefined;
+    return resolve(org, raw);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -948,14 +1059,45 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   // Explicit timeoutMs wins; otherwise per-role env/default (lib/models).
   const timeoutMs = args.timeoutMs ?? agentTimeoutMs(role);
 
-  const { path: worktree } = ensureWorktree(args.slug);
-  // Pre-run guard: refuse to spawn the agent in a corrupted/standalone
-  // worktree (e.g. `.git` replaced by a standalone repo) before touching the
-  // ledger or opening gates.
-  assertValidWorktreeGitState(args.slug);
+  // Per-turn admission guard: when enforcement is active, re-verify the exact
+  // frozen manifest/ledger/authorization before any model call or state change.
+  const orgRow = getDb()
+    .prepare("SELECT id FROM organizations WHERE slug = ?")
+    .get(args.slug) as { id: number } | undefined;
+  if (orgRow) {
+    const turnGuard = guardIterationModelTurn({
+      organizationId: orgRow.id,
+      iterationId: args.iterationId,
+    });
+    if (turnGuard.checked && !turnGuard.allowed) {
+      throw new Error(
+        `admission guard refused model turn: ${turnGuard.reasonClasses.join(", ")} (${
+          turnGuard.blockingCode ?? "REFUSED"
+        })`,
+      );
+    }
+  }
+
+  // Explicit task worktrees are validated against the org repo's common dir;
+  // the default org worktree keeps the existing linked-mirror guard.
+  const explicitWorktree = args.worktree !== undefined;
+  const worktree = explicitWorktree ? resolve(args.worktree as string) : ensureWorktree(args.slug).path;
+  const expectedCommonDir = explicitWorktree ? orgWorktreeCommonDir(args.slug) : undefined;
+  if (explicitWorktree) {
+    // Pre-run guard: refuse to spawn in a corrupted/standalone task worktree
+    // before touching the ledger.
+    assertValidTaskWorktree(worktree, expectedCommonDir ? { expectedCommonDir } : {});
+  } else {
+    // Pre-run guard: refuse to spawn the agent in a corrupted/standalone
+    // worktree (e.g. `.git` replaced by a standalone repo) before touching the
+    // ledger or opening gates.
+    assertValidWorktreeGitState(args.slug);
+  }
   const dbName = dbNameFor(args.slug);
-  const home = ensureAgentHome(args.slug, model);
-  const env = {
+  const home = args.homeDir
+    ? ensureAgentHomeAt(resolve(args.homeDir), model)
+    : ensureAgentHome(args.slug, model);
+  const env: NodeJS.ProcessEnv = {
     // Plan/review never see the app DB: no DATABASE_URL crosses.
     ...buildAgentEnv(args.slug, readOnly ? undefined : appDatabaseUrl(dbName), home),
     // /tmp inside the namespace is a fresh tmpfs — never the host TMPDIR.
@@ -964,6 +1106,12 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     TMP: "/tmp",
     ...credentialEnvAdditions(readHostCredential(model)),
   };
+  // Make the worktree's own toolchain resolvable to the agent (preflight
+  // ensures it exists) so `tsc`/`vitest` do not fail with "not found".
+  const frontendBin = join(worktree, "frontend", "node_modules", ".bin");
+  if (existsSync(frontendBin)) {
+    env.PATH = `${frontendBin}${delimiter}${env.PATH ?? ""}`;
+  }
 
   // Read-only roles: capture HEAD before spawn and assert it afterwards
   // (defense in depth behind the ro-bind — e.g. the direct sandbox-off
@@ -993,6 +1141,9 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     iterationId: args.iterationId,
     timeoutMs,
   });
+  if (args.traceExecutionId) {
+    linkExecutionAgentRun(args.traceExecutionId, { agentRunId: runId, model });
+  }
 
   const cli: string[] = ["run", "--auto", "--format", "json", "--standalone", "--model", model];
   for (const file of stageAgentAttachments(home, args.files ?? [])) cli.push("--file", file);
@@ -1009,6 +1160,21 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     toolCalls: 0,
     editCalls: 0,
     firstEditMs: null,
+    mutationEvents: 0,
+    firstMutationMs: null,
+    mutationPaths: [],
+  };
+  let mutationWatcher: WorkspaceMutationWatcher | null = null;
+  const hasObservedEdit = (): boolean =>
+    stats.firstEditMs !== null || stats.firstMutationMs !== null;
+  const stopMutationWatcher = (): void => {
+    if (!mutationWatcher) return;
+    try {
+      mutationWatcher.stop();
+    } catch {
+      // Telemetry best-effort.
+    }
+    mutationWatcher = null;
   };
   const seenToolIds = new Set<string>();
   const maxBeforeEdit = maxToolCallsBeforeEdit(process.env);
@@ -1048,13 +1214,28 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       });
       recordActual(runId, usage);
       usageRecorded = true;
+      if (args.traceExecutionId) {
+        const editTelemetry = effectiveEditTelemetry(stats);
+        recordExecutionUsage(args.traceExecutionId, {
+          input: usage.input,
+          output: usage.output,
+          total: usage.total,
+          toolCallCount: stats.toolCalls,
+          editCallCount: editTelemetry.editCalls,
+          model,
+        });
+        recordExecutionMutations(args.traceExecutionId, {
+          mutationEvents: editTelemetry.mutationEvents,
+          paths: editTelemetry.mutationPaths,
+        });
+      }
     } catch {
       // Best-effort telemetry: never mask the primary run error.
     }
   };
 
   const failStagnation = (message: string): void => {
-    if (stagnationError || stats.firstEditMs !== null) return;
+    if (stagnationError || hasObservedEdit()) return;
     const elapsed = Date.now() - startedAt;
     stagnationError = new Error(
       `${message} (tool_calls=${stats.toolCalls}, edit_calls=${stats.editCalls}, elapsed_ms=${elapsed})`
@@ -1135,14 +1316,14 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
 
   const armImplementStagnationTimer = (delayMs: number): void => {
     if (role !== "implement" || noEditBudgetMs <= 0) return;
-    if (stagnationError || stats.firstEditMs !== null || childClosed) return;
+    if (stagnationError || hasObservedEdit() || childClosed) return;
     if (stagnationTimer) {
       clearTimeout(stagnationTimer);
       stagnationTimer = null;
     }
     stagnationTimer = setTimeout(() => {
       stagnationTimer = null;
-      if (stats.firstEditMs !== null) return;
+      if (hasObservedEdit()) return;
       failStagnation(
         `agent stagnation: no edit within ${noEditBudgetMs}ms without new tool progress (BUILDER_STAGNATION_MS)`
       );
@@ -1151,6 +1332,32 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
   };
 
   try {
+    if (!readOnly && process.env.BUILDER_MUTATION_TELEMETRY !== "0") {
+      const pollRaw = Number(process.env.BUILDER_MUTATION_POLL_MS ?? "500");
+      const mutationPollMs = Number.isFinite(pollRaw) && pollRaw >= 50 ? pollRaw : 500;
+      mutationWatcher = new WorkspaceMutationWatcher(worktree, {
+        intervalMs: mutationPollMs,
+        onMutation: (event: MutationEvent) => {
+          stats.mutationEvents += 1;
+          if (stats.firstMutationMs === null) stats.firstMutationMs = event.atMs;
+          for (const path of event.paths) {
+            if (!stats.mutationPaths.includes(path)) stats.mutationPaths.push(path);
+          }
+          if (stagnationTimer) {
+            clearTimeout(stagnationTimer);
+            stagnationTimer = null;
+          }
+          if (args.traceExecutionId) {
+            recordToolCallMutation(
+              args.traceExecutionId,
+              stats.toolCalls > 0 ? stats.toolCalls : null,
+              event.paths
+            );
+          }
+        },
+      });
+      mutationWatcher.start();
+    }
     const spawnedRun = spawnRun(cli, {
       env,
       cwd: worktree,
@@ -1203,6 +1410,14 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
         seenToolIds.add(tool.id);
       }
       stats.toolCalls += 1;
+      if (args.traceExecutionId) {
+        recordToolCall(args.traceExecutionId, {
+          toolCallId: tool.id ?? null,
+          name: tool.name,
+          isEdit: tool.isEdit,
+          sequence: stats.toolCalls,
+        });
+      }
       if (
         role === "review" &&
         reviewToolBudget > 0 &&
@@ -1227,7 +1442,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       // above and never count as progress.
       if (
         role === "implement" &&
-        stats.firstEditMs === null &&
+        !hasObservedEdit() &&
         !stagnationError &&
         noEditBudgetMs > 0
       ) {
@@ -1235,7 +1450,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       }
       if (
         role === "implement" &&
-        stats.firstEditMs === null &&
+        !hasObservedEdit() &&
         maxBeforeEdit > 0 &&
         stats.toolCalls > maxBeforeEdit
       ) {
@@ -1316,6 +1531,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
       processLine(lineBuf);
       lineBuf = "";
     }
+    stopMutationWatcher();
     if (stagnationTimer) {
       clearTimeout(stagnationTimer);
       stagnationTimer = null;
@@ -1356,23 +1572,60 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     });
     recordActual(runId, usage);
     usageRecorded = true;
+    if (args.traceExecutionId) {
+      const editTelemetry = effectiveEditTelemetry(stats);
+      recordExecutionUsage(args.traceExecutionId, {
+        input: usage.input,
+        output: usage.output,
+        total: usage.total,
+        toolCallCount: stats.toolCalls,
+        editCallCount: editTelemetry.editCalls,
+        model,
+      });
+      recordExecutionMutations(args.traceExecutionId, {
+        mutationEvents: editTelemetry.mutationEvents,
+        paths: editTelemetry.mutationPaths,
+      });
+    }
     // Read-only roles never commit on behalf: their SHA is the unchanged
     // HEAD asserted above. Implement keeps the commit-on-behalf fallback:
     // never return a SHA that predates the agent's edits while the tree
     // carries them uncommitted.
     const commitSha = readOnly ? (headBefore as string) : ensureCommitted(worktree, env);
     // Post-run guard: an agent must not have turned the linked worktree into
-    // a standalone repository or committed a root commit that the mirror
-    // cannot resolve. Fail with diagnostics before gates record/apply it.
-    assertValidWorktreeGitState(args.slug, { commitSha });
+    // a standalone repository or committed a root commit that the org repo /
+    // mirror cannot resolve. Fail with diagnostics before gates record it.
+    if (explicitWorktree) {
+      assertValidTaskWorktree(worktree, {
+        ...(expectedCommonDir ? { expectedCommonDir } : {}),
+        commitSha,
+      });
+    } else {
+      assertValidWorktreeGitState(args.slug, { commitSha });
+    }
     getDb().prepare("UPDATE agent_runs SET commit_sha = ? WHERE id = ?").run(commitSha, runId);
     finishAgentRun(runId, { status: "success", startedAt, stats });
-    return { commitSha, sessionId, usage, finalText, role };
+    const finalTelemetry = effectiveEditTelemetry(stats);
+    return {
+      commitSha,
+      sessionId,
+      usage,
+      finalText,
+      role,
+      telemetry: {
+        toolCalls: stats.toolCalls,
+        editToolCalls: stats.editCalls,
+        effectiveEditCalls: finalTelemetry.editCalls,
+        mutationEvents: finalTelemetry.mutationEvents,
+        mutationPaths: finalTelemetry.mutationPaths,
+      },
+    };
   } catch (err) {
     if (spawned && !childClosed) {
       killProcessGroup(spawned.child.pid as number, "SIGKILL");
       await spawned.done.catch(() => {});
     }
+    stopMutationWatcher();
     const status = stagnationError || reviewToolError
       ? "stagnation"
       : reviewIdleError
@@ -1385,6 +1638,18 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     // observed. Keep this independent of finishAgentRun so a failing export
     // or ledger write can never drop status/duration/count/error telemetry.
     recordObservedUsageBestEffort();
+    if (args.traceExecutionId && !usageRecorded) {
+      const editTelemetry = effectiveEditTelemetry(stats);
+      recordExecutionUsage(args.traceExecutionId, {
+        toolCallCount: stats.toolCalls,
+        editCallCount: editTelemetry.editCalls,
+        model,
+      });
+      recordExecutionMutations(args.traceExecutionId, {
+        mutationEvents: editTelemetry.mutationEvents,
+        paths: editTelemetry.mutationPaths,
+      });
+    }
     try {
       finishAgentRun(runId, { status, startedAt, stats, error: reported });
     } catch {
@@ -1392,6 +1657,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     }
     throw reported;
   } finally {
+    stopMutationWatcher();
     if (wallTimer) clearTimeout(wallTimer);
     if (stagnationTimer) clearTimeout(stagnationTimer);
     if (reviewIdleTimer) clearTimeout(reviewIdleTimer);

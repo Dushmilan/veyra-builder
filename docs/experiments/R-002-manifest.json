@@ -1,0 +1,84 @@
+{
+  "runId": "R-002",
+  "predecessorDatasets": [
+    "R-001 partial discovery bundle",
+    "B-001 benchmark 2026-12-24T07-21-40"
+  ],
+  "correctedEvidencePolicy": "Missing evidence is not_evaluated. Original R-001 generate/feedback/fault verdicts are superseded and must not be cited as findings.",
+  "selectedExperiments": [
+    {
+      "id": "R1.1",
+      "title": "Repeated discovery",
+      "stage": "A",
+      "cap": "no new calls (n=3 retained)"
+    },
+    {
+      "id": "R1.4",
+      "title": "Contradictory requirements",
+      "stage": "B",
+      "cap": "at most 2 discovery calls"
+    },
+    {
+      "id": "R2.3",
+      "title": "Dependency comprehension",
+      "stage": "A now; offline re-evaluation after Stage C",
+      "cap": "plan-only call only if offline evidence proves insufficient"
+    },
+    {
+      "id": "R3.3",
+      "title": "Workflow integrity",
+      "stage": "A + offline after Stage C",
+      "cap": "deterministic spec checks only"
+    },
+    {
+      "id": "R4.10",
+      "title": "Structural customization",
+      "stage": "C",
+      "cap": "at most 2 fresh generations: pet grooming, retail inventory; plus existing wholesale baseline"
+    },
+    {
+      "id": "R5.5",
+      "title": "Structural UI change",
+      "stage": "C conditional",
+      "cap": "at most 1 structural feedback step against verified B-001 legacy baseline"
+    }
+  ],
+  "controls": {
+    "model": "to_be_confirmed_before_stage_b_or_c",
+    "implementMode": "legacy (fixed control arm)",
+    "taskParallelism": "off",
+    "servingLayerFaked": [
+      "postgres provisioning",
+      "preview seed",
+      "candidate stage/promote/discard",
+      "screenshot capture",
+      "candidate spec-apply",
+      "vision review"
+    ],
+    "servingLayerReal": [
+      "plan",
+      "implement",
+      "validation gates",
+      "scope checks",
+      "recordVersion",
+      "capture-target resolution"
+    ]
+  },
+  "effortAllocationPercent": {
+    "offlineArtifactAnalysis": 40,
+    "workspaceExperienceEvaluation": 25,
+    "targetedAgentExperiments": 20,
+    "humanUsabilityEvaluation": 15
+  },
+  "postponed": [
+    "R6.7 model sensitivity",
+    "R2.1 repository-context comparison arm",
+    "full R6 generalization suite",
+    "full R5 multi-turn suite",
+    "full 48-experiment rerun",
+    "parallel-agent performance experiments"
+  ],
+  "centralQuestion": "Can VEYRA Builder understand a business deeply enough to construct an application and workspace architecture genuinely different from its baseline?",
+  "stageAReport": "R-002-stage-a-report.md",
+  "stageAData": "R-002-stage-a.json"
+}

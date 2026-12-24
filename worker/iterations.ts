@@ -37,6 +37,10 @@ import {
 } from "../lib/feedback";
 import { ensureDbSession } from "./agent";
 import {
+  enforceEntryPointAdmission,
+  formatAdmissionRefusal,
+} from "../lib/admission-barrier";
+import {
   buildIterationPrompt,
   diffStatFor,
   parseDiffStat,
@@ -361,6 +365,22 @@ async function enrichIterationRequirements(
 }
 
 async function runIterationAsync(iterationId: number, slug: string, deps: IterationDeps): Promise<void> {
+  const iterationOrg = getDb()
+    .prepare("SELECT organization_id AS id FROM customization_iterations WHERE id = ?")
+    .get(iterationId) as { id: number } | undefined;
+  if (iterationOrg) {
+    const admission = enforceEntryPointAdmission({
+      organizationId: iterationOrg.id,
+      entryPoint: "runIterationAsync",
+      operationKind: "iteration_pipeline",
+      iterationId,
+    });
+    if (!admission.proceed) {
+      // Refusal leaves state untouched; the already-created iteration remains
+      // visible to the operator instead of being failed/marked verified.
+      return;
+    }
+  }
   try {
     await claimItemScreenshots(iterationId, deps);
     const items = getIterationItems(iterationId);
@@ -546,6 +566,15 @@ export async function startIteration(
       const row = db
         .prepare("INSERT INTO customization_iterations (organization_id, status) VALUES (?, 'running') RETURNING id")
         .get(orgId) as { id: number };
+      const admission = enforceEntryPointAdmission({
+        organizationId: orgId,
+        entryPoint: "startIteration",
+        operationKind: "iteration_start",
+        iterationId: row.id,
+      });
+      if (!admission.proceed) {
+        throw new Error(formatAdmissionRefusal("startIteration", admission));
+      }
       const link = db.prepare("INSERT INTO iteration_feedback (iteration_id, feedback_id) VALUES (?, ?)");
       for (const id of ids) link.run(row.id, id);
       if (bridgedSpecIds.length > 0) linkSpecsToIteration(row.id, bridgedSpecIds);

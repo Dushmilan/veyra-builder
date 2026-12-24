@@ -15,10 +15,12 @@ import {
 } from "../../../../lib/setup-form";
 import {
   generateBlueprintAction,
+  resolveSpecDecisionAction,
   saveBlueprintAction,
   saveSetupAction,
   type SetupActionResult,
 } from "./actions";
+import type { SpecDecision } from "../../../../lib/app-spec-contract";
 
 const fieldStyle: React.CSSProperties = {
   display: "flex",
@@ -49,6 +51,7 @@ interface Props {
   initialDescription: string;
   initialVisualDirection: string;
   initialRevision: BriefRevision | null;
+  initialBlocking?: SpecDecision[];
   revisionCount: number;
 }
 
@@ -58,6 +61,7 @@ export default function SetupClient({
   initialDescription,
   initialVisualDirection,
   initialRevision,
+  initialBlocking = [],
   revisionCount: initialCount,
 }: Props) {
   const [description, setDescription] = useState(initialDescription);
@@ -79,10 +83,13 @@ export default function SetupClient({
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [csvInputs, setCsvInputs] = useState<Record<string, string>>({});
+  const [decisions, setDecisions] = useState<SpecDecision[]>(initialBlocking);
+  const [decisionEvidence, setDecisionEvidence] = useState<Record<string, string>>({});
 
   function applyResult(result: SetupActionResult, successMessage: string): boolean {
     if ("error" in result) {
       setError(result.error);
+      if (result.unresolved) setDecisions(result.unresolved);
       setMessage(null);
       return false;
     }
@@ -95,6 +102,48 @@ export default function SetupClient({
     setRevisionCount((prev) => Math.max(prev, result.revision.revision));
     setMessage(`${successMessage} (revision #${result.revision.revision})`);
     return true;
+  }
+
+  async function onResolveDecision(
+    path: string,
+    origin: "operator_confirmed" | "customer_stated"
+  ): Promise<void> {
+    const evidence = (decisionEvidence[path] ?? "").trim();
+    if (origin === "customer_stated" && !evidence) {
+      setError("Customer-stated resolution requires evidence from the brief or the customer.");
+      return;
+    }
+    setBusy(`decision:${path}`);
+    setError(null);
+    setMessage(null);
+    try {
+      const fd = new FormData();
+      fd.set("path", path);
+      fd.set("origin", origin);
+      if (evidence) fd.set("evidence", evidence);
+      const result = await resolveSpecDecisionAction(slug, fd);
+      if ("error" in result) {
+        setError(result.error);
+        return;
+      }
+      setDecisions(result.blocking);
+      setDecisionEvidence((prev) => {
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
+      setMessage(
+        result.blocking.length === 0
+          ? "All operator decisions resolved. Generation can proceed."
+          : `${result.blocking.length} operator decision${
+              result.blocking.length === 1 ? "" : "s"
+            } still blocking generation.`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function onGenerate(): Promise<void> {
@@ -113,6 +162,7 @@ export default function SetupClient({
       const result = await generateBlueprintAction(slug, fd);
       if (applyResult(result, "Blueprint generated")) {
         setCsvInputs({});
+        setDecisions([]);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -290,6 +340,79 @@ export default function SetupClient({
           style={{ borderColor: "#15803d", color: "#15803d" }}
         >
           {message}
+        </section>
+      ) : null}
+
+      {decisions.length > 0 ? (
+        <section className="vb-card" data-testid="spec-decisions">
+          <h2>Operator decisions required</h2>
+          <p style={{ margin: "0 0 10px", fontSize: 13, color: "#5b6577" }}>
+            Generation is blocked until every inferred or unresolved assumption below is
+            confirmed. Confirm the current value or remove it from the blueprint.
+          </p>
+          {decisions.map((decision) => (
+            <div
+              key={decision.path}
+              data-testid={`spec-decision-${decision.path}`}
+              style={{
+                border: "1px solid #f0c36d",
+                borderRadius: 6,
+                padding: "8px 10px",
+                marginBottom: 8,
+                fontSize: 13,
+              }}
+            >
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                <code style={{ wordBreak: "break-all" }}>{decision.path}</code>
+                <span className="vb-pill bad">{decision.assumptionClass}</span>
+                <span style={{ color: "#5b6577" }}>{decision.origin}</span>
+              </div>
+              {decision.question ? (
+                <p style={{ margin: "4px 0" }}>{decision.question}</p>
+              ) : null}
+              {decision.evidence ? (
+                <p style={{ margin: "4px 0", color: "#5b6577" }}>
+                  Brief evidence: {decision.evidence}
+                </p>
+              ) : null}
+              <label style={{ ...fieldStyle, marginTop: 6 }}>
+                Evidence / note (required when marking customer stated)
+                <input
+                  style={inputStyle}
+                  value={decisionEvidence[decision.path] ?? ""}
+                  onChange={(e) =>
+                    setDecisionEvidence((prev) => ({
+                      ...prev,
+                      [decision.path]: e.target.value,
+                    }))
+                  }
+                  data-testid={`decision-evidence-${decision.path}`}
+                />
+              </label>
+              <div className="vb-btn-row" style={{ marginTop: 6 }}>
+                <button
+                  className="vb-btn"
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => onResolveDecision(decision.path, "operator_confirmed")}
+                  data-testid={`confirm-decision-${decision.path}`}
+                >
+                  {busy === `decision:${decision.path}`
+                    ? "Confirming…"
+                    : "Confirm as operator"}
+                </button>
+                <button
+                  className="vb-btn"
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => onResolveDecision(decision.path, "customer_stated")}
+                  data-testid={`customer-stated-decision-${decision.path}`}
+                >
+                  Mark customer stated
+                </button>
+              </div>
+            </div>
+          ))}
         </section>
       ) : null}
 

@@ -1,5 +1,6 @@
 import { isProtectedPath } from "./diffguard";
 import { validateAppSpec, type AppSpec } from "./app-spec";
+import { validatePlannedTasks, type PlannedTask } from "./task-plan";
 
 /**
  * Planner task contracts and the diff scope gate (spec §5: scope is a
@@ -31,6 +32,12 @@ export interface TaskContract {
    * `validateAppSpec` and preserved by `clampTaskContract`.
    */
   appSpec?: AppSpec;
+  /**
+   * Optional bounded task decomposition emitted by the planner (P1):
+   * at most 3 ordered tasks, each with task-scoped paths and structured
+   * test descriptors. Absent means one implicit task wrapping the contract.
+   */
+  tasks?: PlannedTask[];
 }
 
 /**
@@ -103,6 +110,10 @@ export function validateTaskContract(input: unknown): TaskContract {
     }
     appSpec = validated.spec;
   }
+  let tasks: PlannedTask[] | undefined;
+  if (body.tasks !== undefined) {
+    tasks = validatePlannedTasks(body.tasks);
+  }
   return {
     objective,
     requirements,
@@ -114,6 +125,7 @@ export function validateTaskContract(input: unknown): TaskContract {
     acceptanceCriteria,
     testRequirements,
     ...(appSpec !== undefined ? { appSpec } : {}),
+    ...(tasks !== undefined ? { tasks } : {}),
   };
 }
 
@@ -190,7 +202,7 @@ export function clampTaskContract(c: TaskContract): TaskContract {
     if (matchesAny(entry, c.exclusions)) return false;
     return true;
   });
-  return {
+  const clamped: TaskContract = {
     objective: c.objective,
     requirements: [...c.requirements],
     affectedPages: [...c.affectedPages],
@@ -202,6 +214,26 @@ export function clampTaskContract(c: TaskContract): TaskContract {
     testRequirements: [...c.testRequirements],
     ...(c.appSpec !== undefined ? { appSpec: c.appSpec } : {}),
   };
+  if (c.tasks !== undefined) {
+    clamped.tasks = c.tasks.map((task) => {
+      const taskAllowed = task.ownedPaths.filter((entry) => {
+        if (!isAllowedScopeRoot(entry)) return false;
+        if (isProtectedPath(entry)) return false;
+        if (matchesAny(entry, clamped.protectedPaths)) return false;
+        if (matchesAny(entry, clamped.exclusions)) return false;
+        return matchesAny(entry, allowedPaths);
+      });
+      return {
+        ...task,
+        ownedPaths: taskAllowed.length > 0 ? taskAllowed : [...allowedPaths],
+        affectedPages: [...task.affectedPages],
+        reuseComponents: [...task.reuseComponents],
+        acceptanceCriteria: [...task.acceptanceCriteria],
+        testDescriptors: task.testDescriptors.map((descriptor) => ({ ...descriptor })),
+      };
+    });
+  }
+  return clamped;
 }
 
 /**

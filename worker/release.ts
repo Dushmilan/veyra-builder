@@ -11,6 +11,16 @@ import { isPortFree, spawnPreviewProc, waitForReadyz, type Stoppable } from "../
 import { ledgerTotal } from "../lib/tokens";
 import { assertVersionValidated } from "./validate";
 import { getVersionContext, type VersionContext } from "./publish";
+import {
+  assertEntryPointProceed,
+  enforceEntryPointAdmission,
+  enforcePromotionOrReleaseAdmission,
+} from "../lib/admission-barrier";
+import {
+  latestAdmittedLineageCheckpoint,
+  versionManifestDigestFor,
+} from "../lib/admission-checkpoint";
+import { loadAdmissionStateDocumentForOrganization } from "../lib/admission-state-loader";
 
 /**
  * Task 10 approval → production release → rollback.
@@ -297,6 +307,21 @@ export async function approveVersion(versionId: number, deps: ReleaseDeps = {}):
     );
   }
   const org = resolveOrg(ctx.slug);
+  const lineage = latestAdmittedLineageCheckpoint(org.id);
+  const approvalAdmission = enforcePromotionOrReleaseAdmission({
+    organizationId: org.id,
+    entryPoint: "approveVersion",
+    operationKind: "promotion",
+    attemptKey: `version-${versionId}`,
+    lineageCheckpointId: lineage?.checkpointId ?? "",
+    versionManifestDigest: versionManifestDigestFor({
+      versionId,
+      commitSha: version.commit_sha,
+      artifactDigest: version.artifact_digest,
+    }),
+    loadStateDocument: () => loadAdmissionStateDocumentForOrganization(org.id),
+  });
+  assertEntryPointProceed("approveVersion", approvalAdmission);
   const row = getDb()
     .prepare(
       `INSERT INTO customer_approvals (organization_id, version_id, status, valid, frozen_commit_sha, frozen_artifact_digest)
@@ -946,6 +971,29 @@ async function checkReleaseGates(
 export async function releaseToProduction(versionId: number, deps: ReleaseDeps = {}): Promise<ReleaseResult> {
   runMigrations();
   const ctx: VersionContext = getVersionContext(versionId);
+  const releaseOrg = getDb()
+    .prepare("SELECT id FROM organizations WHERE slug = ?")
+    .get(ctx.slug) as { id: number } | undefined;
+  if (releaseOrg) {
+    const releaseVersion = getDb()
+      .prepare("SELECT artifact_digest FROM preview_versions WHERE id = ?")
+      .get(versionId) as { artifact_digest: string | null } | undefined;
+    const lineage = latestAdmittedLineageCheckpoint(releaseOrg.id);
+    const admission = enforcePromotionOrReleaseAdmission({
+      organizationId: releaseOrg.id,
+      entryPoint: "releaseToProduction",
+      operationKind: "release",
+      attemptKey: `version-${versionId}`,
+      lineageCheckpointId: lineage?.checkpointId ?? "",
+      versionManifestDigest: versionManifestDigestFor({
+        versionId,
+        commitSha: ctx.commitSha,
+        artifactDigest: releaseVersion?.artifact_digest ?? null,
+      }),
+      loadStateDocument: () => loadAdmissionStateDocumentForOrganization(releaseOrg.id),
+    });
+    assertEntryPointProceed("releaseToProduction", admission);
+  }
   // I-5: per-org lock shared with rollbackProduction — a concurrent second
   // release refuses here instead of racing ports/artifacts/flip.
   const releaseLock = acquireProdOpLock(ctx.slug);
@@ -1100,6 +1148,12 @@ async function releaseToProductionLocked(
 export async function rollbackProduction(orgRef: OrgRef, deps: ReleaseDeps = {}): Promise<ReleaseResult & { version: number }> {
   runMigrations();
   const { id: orgId, slug } = resolveOrg(orgRef);
+  const rollbackAdmission = enforceEntryPointAdmission({
+    organizationId: orgId,
+    entryPoint: "rollbackProduction",
+    operationKind: "rollback",
+  });
+  assertEntryPointProceed("rollbackProduction", rollbackAdmission);
   // I-5: same per-org lock as releaseToProduction — a rollback racing an
   // in-flight release (or vice versa) refuses instead of clobbering the
   // flip with unconditional status updates.

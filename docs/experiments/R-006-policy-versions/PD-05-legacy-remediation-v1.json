@@ -1,0 +1,89 @@
+{
+  "artifactType": "r006_frozen_policy_version",
+  "policyId": "PD-05",
+  "policyVersion": "1.0.0",
+  "frozenArtifactId": "R006-POL-PD05-v1",
+  "title": "Legacy decision-state remediation policy",
+  "status": "frozen_policy_not_implementation_authorization",
+  "owner": "Dushmilan",
+  "approvedOn": "2026-12-25",
+  "frozenOn": "2026-12-25",
+  "normativeOracle": "docs/experiments/R-005-verification-contract.md",
+  "authorityBoundary": "Frozen policy semantics for implementation planning only; M0-M6 and any production code, schema, migration, gate, executable validator, fixture, or test change remain unauthorized.",
+  "selectedStrategy": {
+    "optionId": "C",
+    "name": "Hybrid remediation",
+    "description": "Preserve historical artifacts for audit, reconstruct only evidence-supported state, and require rediscovery or reauthorization for everything else; never grandfather legacy state as verified_complete."
+  },
+  "evidenceBoundary": {
+    "productionCensus": "NOT APPLICABLE — NO PRODUCTION DATASET",
+    "availableEmpiricalEvidence": "Bounded read-only census of research, benchmark, and local-development artifacts (R-001 to R-004 DBs plus local data/builder.db) completed 2026-12-24.",
+    "productionMigrationReadinessClaimed": false,
+    "productionLegacyBacklogEstimated": false,
+    "scope": "Justified only by the available research/benchmark/local census and the pre-production lifecycle; no production population exists."
+  },
+  "remediationRules": {
+    "forbidGrandfathering": true,
+    "historicalArtifactsPreservedForAudit": true,
+    "reconstructOnlyEvidenceSupportedState": true,
+    "reconstructedIdentityOrProvenanceIsNotReconstructedAuthorization": true,
+    "rediscoveryOrReauthorizationRequiredOtherwise": true,
+    "legacyOperatorConfirmedIsHistoricalEvidenceOnly": true,
+    "neverImplicitlyUpgradeToVerifiedComplete": true,
+    "missingProvenanceIsNotClear": true,
+    "preventionPrinciple": "Normal write paths must atomically produce complete, identified, versioned decision state or an explicit blocking/unverified state; no normal write path may create a revision without provenance, a resolution without an authorization event, or a status label not recomputed from evidence. Legacy states arise only from historical persistence/import and are read-only audit evidence until remediated."
+  },
+  "observedLegacyCategories": [
+    {
+      "category": "unrecorded_latest_revision",
+      "handling": "Not admissible; remains unrecorded/invalid; requires fresh re-recording, rediscovery, or reauthorization as applicable."
+    },
+    {
+      "category": "json_present_zero_rows",
+      "handling": "Explicit empty ledger; admissible only when recomputed E is empty; otherwise R005_LEDGER_INCOMPLETE. Never collapse with missing or treat as clear without recomputation."
+    },
+    {
+      "category": "rows_missing_stable_decision_id",
+      "handling": "Not verifiable as complete; fail closed; remediation or re-recording required."
+    },
+    {
+      "category": "legacy_operator_confirmed",
+      "handling": "Historical evidence only; operator_confirmed is not a valid origin and is not authorization."
+    },
+    {
+      "category": "missing_actor_or_timestamp_or_evidence",
+      "handling": "Authorization invalid/required as applicable; fresh authorization required."
+    },
+    {
+      "category": "stored_vs_origin_blocking_disagreement",
+      "handling": "R005_LEDGER_INTEGRITY; recompute blocking from the expected rule set and never trust the stored flag."
+    }
+  ],
+  "dispositionOutcomes": [
+    "preserve_historical_read_only",
+    "reconstruct_only_evidence_supported_identity_or_provenance",
+    "require_fresh_resolution_and_authorization",
+    "require_rediscovery"
+  ],
+  "preProductionLifecycle": [
+    "When a pre-production or customer dataset is created, run a bounded read-only census before consequential use and append the evidence.",
+    "At deployment, new writes pass through the shared admission boundary so records are born identified, bound, resolved, and authorized.",
+    "Any imported legacy store is classified under Strategy C, never grandfathered as verified_complete, and either reconstructed only from evidence or required to rediscover/reauthorize.",
+    "Ongoing activation, shadow diagnostics, rollback, and backlog visibility/blocking follow PD-06."
+  ],
+  "blockingMilestones": [
+    "M2",
+    "M6"
+  ],
+  "affectedComponents": [
+    "C1",
+    "C3",
+    "C4",
+    "C5",
+    "C6"
+  ],
+  "explicitNonClaims": [
+    "This policy version does not implement remediation tooling, migration, backfill, or classification code.",
+    "This policy version does not claim production migration readiness or estimate a production legacy backlog."
+  ]
+}

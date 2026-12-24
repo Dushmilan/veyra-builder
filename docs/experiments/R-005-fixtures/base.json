@@ -1,0 +1,353 @@
+{
+  "fixtureVersion": "r005-fixture-1",
+  "synthetic": true,
+  "notes": [
+    "Synthetic decision-state document for R-005 conformance specification only.",
+    "Actors, organizations, decisions, resolutions, and digestRef tokens are invented; they are not production evidence or operator authorization.",
+    "digestRef values are opaque fixture bindings. A future implementation must separately prove RFC 8785/NFC/SHA-256 canonicalization and recomputation."
+  ],
+  "organizationId": "org-synthetic-1",
+  "evaluationTime": "2026-12-24T02:00:00.000Z",
+  "versions": {
+    "contract": "r005-contract-1",
+    "schema": 1,
+    "canonicalization": "rfc8785-nfc-sha256",
+    "normalization": "r005-norm-1",
+    "derivationRuleSet": "r005-rules-1",
+    "projection": "r005-projection-1"
+  },
+  "inputs": {
+    "normalized": {
+      "businessDescription": "Synthetic wholesale coffee roaster sells beans by kilogram. All dashboard times are UTC.",
+      "visualDirection": "",
+      "profile": {
+        "businessName": "Synthetic Roaster",
+        "businessType": "services",
+        "tagline": "Synthetic wholesale beans"
+      },
+      "blueprint": {
+        "spec.app.currency": "USD",
+        "spec.app.timezone": "UTC",
+        "spec.app.tagline": "Synthetic wholesale beans",
+        "spec.rules.prevent_delivered_order_update": "guard=delivered;action=lock_update",
+        "spec.rules.prevent_delivered_order_delete": "guard=delivered;action=lock_delete"
+      }
+    }
+  },
+  "inputManifest": {
+    "digest": "digestRef:manifest-base",
+    "discoveryInputProjectionDigest": "digestRef:discovery-input-v1",
+    "excludedFieldPolicy": {
+      "policyVersion": "r005-exclusions-1",
+      "excludedFields": [
+        "blueprint.spec.app.tagline"
+      ]
+    }
+  },
+  "admission": {
+    "checkpoint": null
+  },
+  "pinnedDiscovery": {
+    "artifactPresent": true,
+    "artifactDigest": "digestRef:discovery-artifact-v1",
+    "artifactSchemaVersion": 2,
+    "inputProjectionDigest": "digestRef:discovery-input-v1",
+    "decisionIds": [
+      "dec_currency",
+      "dec_rule_update",
+      "dec_rule_delete",
+      "dec_timezone"
+    ]
+  },
+  "ledger": {
+    "presence": "recorded",
+    "schemaVersion": 1,
+    "contractVersion": "r005-contract-1",
+    "normalizationVersion": "r005-norm-1",
+    "derivationRuleSetVersion": "r005-rules-1",
+    "expectedSetDigest": "digestRef:expected-set-base",
+    "storedVerificationProof": null,
+    "decisions": [
+      {
+        "decisionId": "dec_currency",
+        "path": "spec.app.currency",
+        "origin": "inferred",
+        "assumptionClass": "currency",
+        "conflictGroup": null,
+        "evidenceRef": null,
+        "storedBlockingFlag": false,
+        "resolution": {
+          "selected": "USD",
+          "resolutionContentDigest": "digestRef:content-currency",
+          "questionPresentationDigest": "digestRef:question-currency",
+          "evidencePresentedDigest": "digestRef:evidence-currency",
+          "dependencyBindingDigest": "digestRef:dep-currency"
+        }
+      },
+      {
+        "decisionId": "dec_rule_update",
+        "path": "spec.rules.prevent_delivered_order_update",
+        "origin": "unresolved",
+        "assumptionClass": "rule",
+        "conflictGroup": "delivered_order_rule_semantics",
+        "evidenceRef": null,
+        "storedBlockingFlag": false,
+        "resolution": {
+          "selected": "delivered_orders_locked",
+          "resolutionContentDigest": "digestRef:content-rule-update",
+          "questionPresentationDigest": "digestRef:question-rule-update",
+          "evidencePresentedDigest": "digestRef:evidence-rule-update",
+          "dependencyBindingDigest": "digestRef:dep-rule-update"
+        }
+      },
+      {
+        "decisionId": "dec_rule_delete",
+        "path": "spec.rules.prevent_delivered_order_delete",
+        "origin": "inferred",
+        "assumptionClass": "rule",
+        "conflictGroup": "delivered_order_rule_semantics",
+        "evidenceRef": null,
+        "storedBlockingFlag": false,
+        "resolution": {
+          "selected": "delivered_orders_locked",
+          "resolutionContentDigest": "digestRef:content-rule-delete",
+          "questionPresentationDigest": "digestRef:question-rule-delete",
+          "evidencePresentedDigest": "digestRef:evidence-rule-delete",
+          "dependencyBindingDigest": "digestRef:dep-rule-delete"
+        }
+      },
+      {
+        "decisionId": "dec_timezone",
+        "path": "spec.app.timezone",
+        "origin": "customer_stated",
+        "assumptionClass": "timezone",
+        "conflictGroup": null,
+        "evidenceRef": "quote:business-description:utc",
+        "storedBlockingFlag": false,
+        "resolution": null
+      }
+    ],
+    "conflictGroupResolutions": [
+      {
+        "groupId": "delivered_order_rule_semantics",
+        "memberContentDigests": [
+          "digestRef:content-rule-update",
+          "digestRef:content-rule-delete"
+        ],
+        "groupResolutionDigest": "digestRef:group-rules",
+        "selected": "delivered_orders_locked"
+      }
+    ],
+    "snapshot": {
+      "schemaVersion": 1,
+      "decisionCount": 4,
+      "blockingCount": 0,
+      "expectedSetDigest": "digestRef:expected-set-base",
+      "decisions": [
+        {
+          "decisionId": "dec_currency",
+          "path": "spec.app.currency",
+          "origin": "inferred",
+          "assumptionClass": "currency",
+          "conflictGroup": null,
+          "evidenceRef": null,
+          "storedBlockingFlag": false,
+          "resolution": {
+            "selected": "USD",
+            "resolutionContentDigest": "digestRef:content-currency",
+            "questionPresentationDigest": "digestRef:question-currency",
+            "evidencePresentedDigest": "digestRef:evidence-currency",
+            "dependencyBindingDigest": "digestRef:dep-currency"
+          }
+        },
+        {
+          "decisionId": "dec_rule_update",
+          "path": "spec.rules.prevent_delivered_order_update",
+          "origin": "unresolved",
+          "assumptionClass": "rule",
+          "conflictGroup": "delivered_order_rule_semantics",
+          "evidenceRef": null,
+          "storedBlockingFlag": false,
+          "resolution": {
+            "selected": "delivered_orders_locked",
+            "resolutionContentDigest": "digestRef:content-rule-update",
+            "questionPresentationDigest": "digestRef:question-rule-update",
+            "evidencePresentedDigest": "digestRef:evidence-rule-update",
+            "dependencyBindingDigest": "digestRef:dep-rule-update"
+          }
+        },
+        {
+          "decisionId": "dec_rule_delete",
+          "path": "spec.rules.prevent_delivered_order_delete",
+          "origin": "inferred",
+          "assumptionClass": "rule",
+          "conflictGroup": "delivered_order_rule_semantics",
+          "evidenceRef": null,
+          "storedBlockingFlag": false,
+          "resolution": {
+            "selected": "delivered_orders_locked",
+            "resolutionContentDigest": "digestRef:content-rule-delete",
+            "questionPresentationDigest": "digestRef:question-rule-delete",
+            "evidencePresentedDigest": "digestRef:evidence-rule-delete",
+            "dependencyBindingDigest": "digestRef:dep-rule-delete"
+          }
+        },
+        {
+          "decisionId": "dec_timezone",
+          "path": "spec.app.timezone",
+          "origin": "customer_stated",
+          "assumptionClass": "timezone",
+          "conflictGroup": null,
+          "evidenceRef": "quote:business-description:utc",
+          "storedBlockingFlag": false,
+          "resolution": null
+        }
+      ],
+      "conflictGroupResolutions": [
+        {
+          "groupId": "delivered_order_rule_semantics",
+          "memberContentDigests": [
+            "digestRef:content-rule-update",
+            "digestRef:content-rule-delete"
+          ],
+          "groupResolutionDigest": "digestRef:group-rules",
+          "selected": "delivered_orders_locked"
+        }
+      ]
+    }
+  },
+  "authorization": {
+    "scopeOrganizationId": "org-synthetic-1",
+    "principals": {
+      "human-synthetic-1": {
+        "kind": "human",
+        "organizationId": "org-synthetic-1",
+        "roles": [
+          "operator"
+        ],
+        "permissions": [
+          "decision:authorize"
+        ],
+        "revoked": false
+      },
+      "human-viewer-1": {
+        "kind": "human",
+        "organizationId": "org-synthetic-1",
+        "roles": [
+          "viewer"
+        ],
+        "permissions": [
+          "org:view"
+        ],
+        "revoked": false
+      },
+      "service-synthetic-1": {
+        "kind": "service",
+        "organizationId": "org-synthetic-1",
+        "roles": [
+          "automation"
+        ],
+        "permissions": [
+          "decision:authorize"
+        ],
+        "revoked": false
+      },
+      "human-other-org-1": {
+        "kind": "human",
+        "organizationId": "org-other-synthetic",
+        "roles": [
+          "operator"
+        ],
+        "permissions": [
+          "decision:authorize"
+        ],
+        "revoked": false
+      }
+    },
+    "events": [
+      {
+        "eventId": "evt_currency_grant",
+        "organizationId": "org-synthetic-1",
+        "action": "grant",
+        "coveredDecisionIds": [
+          "dec_currency"
+        ],
+        "actor": {
+          "principalId": "human-synthetic-1",
+          "kind": "human",
+          "organizationId": "org-synthetic-1",
+          "role": "operator",
+          "permissionRef": "decision:authorize",
+          "authenticated": true
+        },
+        "channelRef": "session-synthetic-1",
+        "timestamp": "2026-12-24T00:00:00.000Z",
+        "resolutionContentDigests": [
+          "digestRef:content-currency"
+        ],
+        "dependencyBindingDigests": [
+          "digestRef:dep-currency"
+        ],
+        "questionPresentationDigests": [
+          "digestRef:question-currency"
+        ],
+        "evidencePresentedDigests": [
+          "digestRef:evidence-currency"
+        ],
+        "conflictGroupId": null,
+        "groupResolutionDigest": null,
+        "priorEventId": null,
+        "targetEventId": null,
+        "expiresAt": null
+      },
+      {
+        "eventId": "evt_rule_group_grant",
+        "organizationId": "org-synthetic-1",
+        "action": "grant",
+        "coveredDecisionIds": [
+          "dec_rule_update",
+          "dec_rule_delete"
+        ],
+        "actor": {
+          "principalId": "human-synthetic-1",
+          "kind": "human",
+          "organizationId": "org-synthetic-1",
+          "role": "operator",
+          "permissionRef": "decision:authorize",
+          "authenticated": true
+        },
+        "channelRef": "session-synthetic-2",
+        "timestamp": "2026-12-24T00:00:01.000Z",
+        "resolutionContentDigests": [
+          "digestRef:content-rule-update",
+          "digestRef:content-rule-delete"
+        ],
+        "dependencyBindingDigests": [
+          "digestRef:dep-rule-update",
+          "digestRef:dep-rule-delete"
+        ],
+        "questionPresentationDigests": [
+          "digestRef:question-rule-update",
+          "digestRef:question-rule-delete"
+        ],
+        "evidencePresentedDigests": [
+          "digestRef:evidence-rule-update",
+          "digestRef:evidence-rule-delete"
+        ],
+        "conflictGroupId": "delivered_order_rule_semantics",
+        "groupResolutionDigest": "digestRef:group-rules",
+        "priorEventId": null,
+        "targetEventId": null,
+        "expiresAt": null
+      }
+    ]
+  },
+  "customerStatedEvidence": {
+    "quote:business-description:utc": {
+      "sourceArtifactDigest": "digestRef:discovery-artifact-v1",
+      "exactQuote": "All dashboard times are UTC.",
+      "quoteContentDigest": "digestRef:quote-utc",
+      "matchesPinnedArtifact": true
+    }
+  }
+}

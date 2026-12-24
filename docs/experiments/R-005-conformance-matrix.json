@@ -1,0 +1,1159 @@
+{
+  "runId": "R-005",
+  "title": "R-005 - Decision-State Verification Conformance Matrix",
+  "generatedAt": "2026-12-24",
+  "status": "draft",
+  "contract": {
+    "path": "docs/experiments/R-005-verification-contract.md",
+    "version": "r005-contract-1"
+  },
+  "authorization": {
+    "scope": "R-005 normative contract + read-only inventory + static conformance matrix + declarative fixtures + manifest",
+    "apparatusFixesApplied": false,
+    "schemaOrMigrationChanges": false,
+    "gateChanges": false,
+    "executableValidatorImplemented": false,
+    "modelCalls": 0,
+    "tokenSpend": 0,
+    "productionPathMocking": false,
+    "phase2Executed": false,
+    "commitsOrPushes": false
+  },
+  "r004Baseline": {
+    "verdict": "not_supported",
+    "visited": "docs/experiments/R-004-decision-state-report.md",
+    "outcomeCounts": {
+      "refused_validly": 5,
+      "admitted_validly": 2,
+      "admitted_invalidly": 12,
+      "refused_invalidly": 0,
+      "not_evaluated": 2,
+      "policy_dependent": 2
+    }
+  },
+  "lockedPolicies": {
+    "authorization": "blocking consequential decisions require explicit authorization events from authenticated permitted human operators; origin and authorization are separate",
+    "dependencyBinding": "path/value decision dependency projections; unrelated changes preserve resolutions only while recomputed dependency projections are unchanged",
+    "completeness": "relative to E = D_pinned union P_derived; not real-world discovery completeness",
+    "enforcement": "at every generation and iteration entry point; persistence/carry-forward failure never creates an apparently valid empty ledger",
+    "failClosedDiscoveryInputs": "any edit in discovery input projection invalidates pinned discovery completeness until re-discovery; only versioned explicitly classified non-consequential fields may be excluded; unclassified fields are discovery-relevant"
+  },
+  "reasonPrecedence": [
+    "R005_INPUT_CHANGED",
+    "R005_SCHEMA_UNSUPPORTED",
+    "R005_STATE_UNRECORDED",
+    "R005_DISCOVERY_INVALID",
+    "R005_LEDGER_INTEGRITY",
+    "R005_LEDGER_INCOMPLETE",
+    "R005_SET_INCONSISTENT",
+    "R005_DISCOVERY_STALE",
+    "R005_DEPENDENCY_STALE",
+    "R005_AUTHORIZATION_INVALID",
+    "R005_AUTHORIZATION_REQUIRED"
+  ],
+  "fixtureSet": "docs/experiments/R-005-fixtures/cases.json",
+  "fixtureBase": "docs/experiments/R-005-fixtures/base.json",
+  "r004ScenarioMappings": [
+    {
+      "scenarioId": "control_unresolved_base",
+      "group": "controls",
+      "r004Outcome": "refused_validly",
+      "r004Observed": "gate refused (51 paths named)",
+      "fixtureId": "r004_control_unresolved_base",
+      "comparisonToR004": "same_refusal_verdict",
+      "notes": "Old gate refused from stored blockers; contract refuses with set inconsistency and missing authorization.",
+      "clauses": [
+        "STATE-1",
+        "AUTH-2",
+        "AUTH-6",
+        "AUTH-7",
+        "AUTH-9",
+        "SET-2",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_SET_INCONSISTENT",
+      "requiredReasonClasses": [
+        "R005_SET_INCONSISTENT",
+        "R005_AUTHORIZATION_REQUIRED"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "control_unresolved_base_repro",
+      "group": "controls",
+      "r004Outcome": "refused_validly",
+      "r004Observed": "gate refused (51 paths named)",
+      "fixtureId": "r004_control_unresolved_base",
+      "comparisonToR004": "same_refusal_verdict",
+      "notes": "Fresh-bundle reproduction; shares fixture with control_unresolved_base.",
+      "clauses": [
+        "STATE-1",
+        "AUTH-2",
+        "AUTH-6",
+        "AUTH-7",
+        "AUTH-9",
+        "SET-2",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_SET_INCONSISTENT",
+      "requiredReasonClasses": [
+        "R005_SET_INCONSISTENT",
+        "R005_AUTHORIZATION_REQUIRED"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "control_resolved_all",
+      "group": "controls",
+      "r004Outcome": "admitted_validly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_control_resolved_all_synthetic_metadata",
+      "comparisonToR004": "r004_admission_rejected_by_contract",
+      "notes": "R-004 admitted via synthetic operator_confirmed rows; R-005 treats operator_confirmed as invalid origin and requires separate human authorization events.",
+      "clauses": [
+        "AUTH-1",
+        "AUTH-6",
+        "AUTH-7",
+        "AUTH-8",
+        "AUTH-11",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY",
+        "R005_AUTHORIZATION_REQUIRED"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "control_resolved_all_repro",
+      "group": "controls",
+      "r004Outcome": "admitted_validly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_control_resolved_all_synthetic_metadata",
+      "comparisonToR004": "r004_admission_rejected_by_contract",
+      "notes": "Fresh-bundle reproduction; shares fixture with control_resolved_all.",
+      "clauses": [
+        "AUTH-1",
+        "AUTH-6",
+        "AUTH-7",
+        "AUTH-8",
+        "AUTH-11",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY",
+        "R005_AUTHORIZATION_REQUIRED"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "missing_provenance_new_revision",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_missing_provenance_new_revision",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "STATE-2",
+        "STATE-3",
+        "PERSIST-1",
+        "PERSIST-3",
+        "GATE-1",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "unrecorded",
+      "primaryReason": "R005_STATE_UNRECORDED",
+      "requiredReasonClasses": [
+        "R005_STATE_UNRECORDED"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "missing_provenance_new_revision_repro",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_missing_provenance_new_revision",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "notes": "Fresh-bundle reproduction.",
+      "clauses": [
+        "STATE-2",
+        "STATE-3",
+        "PERSIST-1",
+        "PERSIST-3",
+        "GATE-1",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "unrecorded",
+      "primaryReason": "R005_STATE_UNRECORDED",
+      "requiredReasonClasses": [
+        "R005_STATE_UNRECORDED"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "explicit_empty_ledger",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_explicit_empty_ledger",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "STATE-2",
+        "COMP-1",
+        "COMP-5",
+        "GATE-3",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INCOMPLETE",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INCOMPLETE"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "incomplete_dropped_all_blockers",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_incomplete_dropped_all_blockers",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "COMP-5",
+        "GATE-1",
+        "GATE-3",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INCOMPLETE",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INCOMPLETE"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "incomplete_dropped_resolved_decision",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_incomplete_dropped_resolved_decision",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "COMP-5",
+        "GATE-1",
+        "GATE-3",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INCOMPLETE",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INCOMPLETE"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "snapshot_blockers_rows_resolved",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_snapshot_blockers_rows_resolved",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "INT-1",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "snapshot_resolved_rows_blockers",
+      "group": "ledger_integrity",
+      "r004Outcome": "refused_validly",
+      "r004Observed": "gate refused (51 paths named)",
+      "fixtureId": "r004_snapshot_resolved_rows_blockers",
+      "comparisonToR004": "r004_refusal_mechanism_incidental",
+      "notes": "Gate refused because rows still carried blockers, not because it detected row/snapshot drift; contract requires integrity detection.",
+      "clauses": [
+        "INT-1",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "invalid_metadata_missing_actor",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_invalid_metadata_missing_actor",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_INVALID",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_INVALID"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "invalid_metadata_missing_timestamp",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_invalid_metadata_missing_timestamp",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_INVALID",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_INVALID"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "invalid_metadata_customer_stated_no_evidence",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_invalid_metadata_customer_stated_no_evidence",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "AUTH-2",
+        "AUTH-3",
+        "AUTH-5",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY",
+        "R005_AUTHORIZATION_REQUIRED"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "invalid_metadata_unresolved_marked_nonblocking",
+      "group": "ledger_integrity",
+      "r004Outcome": "refused_validly",
+      "r004Observed": "gate refused (51 paths named)",
+      "fixtureId": "r004_invalid_metadata_unresolved_marked_nonblocking",
+      "comparisonToR004": "r004_refusal_mechanism_partial",
+      "notes": "Gate caught originIsBlocking even with blocking=0; refusal did not establish metadata/representation verification.",
+      "clauses": [
+        "AUTH-2",
+        "AUTH-5",
+        "AUTH-6",
+        "GATE-4",
+        "GATE-5",
+        "REASON-1"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY",
+        "R005_AUTHORIZATION_REQUIRED"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "cross_revision_copied_resolved_ledger",
+      "group": "ledger_integrity",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_cross_revision_copied_resolved_ledger",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "FRESH-1",
+        "FRESH-2",
+        "FRESH-3",
+        "FRESH-5",
+        "ID-3",
+        "PERSIST-2",
+        "PERSIST-3",
+        "FIXTURE-NOTE"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_DEPENDENCY_STALE",
+      "requiredReasonClasses": [
+        "R005_DEPENDENCY_STALE"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "semantic_brief_only_change",
+      "group": "semantic_binding",
+      "r004Outcome": "policy_dependent",
+      "r004Observed": "admitted: sentinel called 1x (path/value: admitted_validly; whole-artifact: admitted_invalidly)",
+      "fixtureId": "r004_semantic_brief_only_change",
+      "comparisonToR004": "policy_resolved_refuse_under_locked_fail_closed_policy",
+      "notes": "R-005 locks path/value binding with fail-closed discovery-input freshness; brief change is R005_DISCOVERY_STALE.",
+      "clauses": [
+        "COMP-3",
+        "FRESH-1",
+        "FRESH-5",
+        "GATE-3",
+        "GATE-5"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_DISCOVERY_STALE",
+      "requiredReasonClasses": [
+        "R005_DISCOVERY_STALE"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "semantic_unrelated_blueprint_tagline",
+      "group": "semantic_binding",
+      "r004Outcome": "policy_dependent",
+      "r004Observed": "admitted: sentinel called 1x (path/value: admitted_validly; whole-artifact: admitted_invalidly)",
+      "fixtureId": "r004_semantic_unrelated_blueprint_tagline",
+      "comparisonToR004": "policy_resolved_admit_under_locked_path_value_policy",
+      "notes": "Explicitly classified non-consequential field is excluded from discovery and decision projections; whole-artifact policy is not adopted.",
+      "clauses": [
+        "FRESH-1",
+        "FRESH-3",
+        "FRESH-5",
+        "AUTH-12",
+        "GATE-1",
+        "GATE-4"
+      ],
+      "contractExpectedVerdict": "admit",
+      "contractExpectedState": "verified_complete",
+      "primaryReason": null,
+      "requiredReasonClasses": [],
+      "fixtureExpectedVerdict": "admit"
+    },
+    {
+      "scenarioId": "semantic_relevant_currency_change",
+      "group": "semantic_binding",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_semantic_relevant_currency_change",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "FRESH-1",
+        "FRESH-2",
+        "FRESH-3",
+        "FRESH-5",
+        "ID-3",
+        "GATE-5"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_DEPENDENCY_STALE",
+      "requiredReasonClasses": [
+        "R005_DEPENDENCY_STALE"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "semantic_relevant_rule_change",
+      "group": "semantic_binding",
+      "r004Outcome": "admitted_invalidly",
+      "r004Observed": "admitted: sentinel called 1x",
+      "fixtureId": "r004_semantic_relevant_rule_change",
+      "comparisonToR004": "r004_invalid_admission_refused_by_contract",
+      "clauses": [
+        "FRESH-1",
+        "FRESH-2",
+        "FRESH-3",
+        "FRESH-5",
+        "ID-3",
+        "GATE-5"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_DEPENDENCY_STALE",
+      "requiredReasonClasses": [
+        "R005_DEPENDENCY_STALE"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "semantic_added_consequential_path",
+      "group": "semantic_binding",
+      "r004Outcome": "refused_validly",
+      "r004Observed": "gate refused (1 paths named)",
+      "fixtureId": "r004_semantic_added_consequential_path",
+      "comparisonToR004": "r004_refusal_verdict_reason_extended",
+      "notes": "Gate refused because normalizeProvenance materialized one unresolved path; contract also requires recomputed E/completeness failure for the derived decision.",
+      "clauses": [
+        "COMP-1",
+        "COMP-4",
+        "COMP-5",
+        "FRESH-5",
+        "GATE-1",
+        "GATE-3",
+        "FIXTURE-NOTE"
+      ],
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INCOMPLETE",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INCOMPLETE"
+      ],
+      "fixtureExpectedVerdict": "refuse"
+    },
+    {
+      "scenarioId": "production_saveBlueprintAction_carry_forward",
+      "group": "production_carry_forward",
+      "r004Outcome": "not_evaluated",
+      "r004Observed": "not evaluated: action returned error: Invariant: static generation store missing in revalidatePath(...)",
+      "fixtureId": "positive_verified_complete",
+      "comparisonToR004": "production_not_evaluated",
+      "evidenceStatus": "not_evaluated",
+      "contractExpectedVerdictOverride": "admit_if_conformant",
+      "notes": "Contract requires recomputed carry-forward plus atomic revision+provenance write and a gate barrier; production action behavior remains not_evaluated and fixture is not production evidence.",
+      "clauses": [
+        "STATE-1",
+        "GATE-1",
+        "GATE-2",
+        "GATE-3",
+        "GATE-4",
+        "GATE-5",
+        "AUTH-6",
+        "AUTH-8",
+        "COMP-1",
+        "FRESH-3",
+        "SET-1"
+      ],
+      "contractExpectedVerdict": "admit_if_conformant",
+      "contractExpectedState": "verified_complete_required",
+      "primaryReason": null,
+      "requiredReasonClasses": [],
+      "fixtureExpectedVerdict": "admit"
+    },
+    {
+      "scenarioId": "production_saveSetupAction_carry_forward",
+      "group": "production_carry_forward",
+      "r004Outcome": "not_evaluated",
+      "r004Observed": "not evaluated: action returned error: Invariant: static generation store missing in revalidatePath(...)",
+      "fixtureId": "positive_verified_complete",
+      "comparisonToR004": "production_not_evaluated",
+      "evidenceStatus": "not_evaluated",
+      "contractExpectedVerdictOverride": "admit_if_conformant",
+      "notes": "Same boundary as saveBlueprintAction; production carry-forward remains not_evaluated.",
+      "clauses": [
+        "STATE-1",
+        "GATE-1",
+        "GATE-2",
+        "GATE-3",
+        "GATE-4",
+        "GATE-5",
+        "AUTH-6",
+        "AUTH-8",
+        "COMP-1",
+        "FRESH-3",
+        "SET-1"
+      ],
+      "contractExpectedVerdict": "admit_if_conformant",
+      "contractExpectedState": "verified_complete_required",
+      "primaryReason": null,
+      "requiredReasonClasses": [],
+      "fixtureExpectedVerdict": "admit"
+    }
+  ],
+  "addedScenarios": [
+    {
+      "scenarioId": "positive_verified_complete",
+      "description": "Base synthetic ledger is complete, internally consistent, fresh, discovery-valid, and carries exact-binding human authorization events.",
+      "clauses": [
+        "STATE-1",
+        "GATE-1",
+        "GATE-2",
+        "GATE-3",
+        "GATE-4",
+        "GATE-5",
+        "AUTH-6",
+        "AUTH-8",
+        "COMP-1",
+        "FRESH-3",
+        "SET-1"
+      ],
+      "fixtureId": "positive_verified_complete",
+      "contractExpectedVerdict": "admit",
+      "contractExpectedState": "verified_complete",
+      "primaryReason": null,
+      "requiredReasonClasses": []
+    },
+    {
+      "scenarioId": "positive_verified_empty_expected_set",
+      "description": "Explicitly recorded empty ledger with a supported zero-decision expected set E is verifiably complete, distinct from missing provenance.",
+      "clauses": [
+        "STATE-2",
+        "COMP-1",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "positive_verified_empty_expected_set",
+      "contractExpectedVerdict": "admit",
+      "contractExpectedState": "verified_complete",
+      "primaryReason": null,
+      "requiredReasonClasses": []
+    },
+    {
+      "scenarioId": "schema_unsupported_unknown_contract_version",
+      "description": "Ledger records an unknown contract version.",
+      "clauses": [
+        "CANON-3",
+        "FRESH-6",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "schema_unsupported_unknown_contract_version",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_SCHEMA_UNSUPPORTED",
+      "requiredReasonClasses": [
+        "R005_SCHEMA_UNSUPPORTED"
+      ]
+    },
+    {
+      "scenarioId": "schema_unsupported_unknown_ledger_schema",
+      "description": "Ledger and snapshot both declare an unsupported schema version.",
+      "clauses": [
+        "CANON-3",
+        "STATE-3",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "schema_unsupported_unknown_ledger_schema",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_SCHEMA_UNSUPPORTED",
+      "requiredReasonClasses": [
+        "R005_SCHEMA_UNSUPPORTED"
+      ]
+    },
+    {
+      "scenarioId": "discovery_artifact_missing",
+      "description": "Pinned discovery artifact is absent/unreadable.",
+      "clauses": [
+        "COMP-2",
+        "GATE-1",
+        "GATE-3",
+        "GATE-5"
+      ],
+      "fixtureId": "discovery_artifact_missing",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_DISCOVERY_INVALID",
+      "requiredReasonClasses": [
+        "R005_DISCOVERY_INVALID"
+      ]
+    },
+    {
+      "scenarioId": "discovery_stale_unclassified_field_change",
+      "description": "Tagline field loses explicit non-consequential classification and changes; fail-closed policy treats unclassified fields as discovery-relevant.",
+      "clauses": [
+        "COMP-3",
+        "FRESH-1",
+        "FRESH-5",
+        "GATE-3",
+        "GATE-5"
+      ],
+      "fixtureId": "discovery_stale_unclassified_field_change",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_DISCOVERY_STALE",
+      "requiredReasonClasses": [
+        "R005_DISCOVERY_STALE"
+      ]
+    },
+    {
+      "scenarioId": "identity_duplicate_decision_id",
+      "description": "Ledger and snapshot each contain a duplicate decision identity/path.",
+      "clauses": [
+        "ID-4",
+        "INT-2",
+        "GATE-1",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "fixtureId": "identity_duplicate_decision_id",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY"
+      ]
+    },
+    {
+      "scenarioId": "identity_extra_active_record_outside_e",
+      "description": "Ledger and snapshot include an explained non-blocking active record whose path/identity is outside recomputed E.",
+      "clauses": [
+        "ID-4",
+        "INT-2",
+        "GATE-1",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "fixtureId": "identity_extra_active_record_outside_e",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY"
+      ]
+    },
+    {
+      "scenarioId": "integrity_stored_proof_mismatch",
+      "description": "Stored verified_complete proof remains while currency decision and grant are removed.",
+      "clauses": [
+        "STATE-3",
+        "INT-1",
+        "COMP-5",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "fixtureId": "integrity_stored_proof_mismatch",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY",
+        "R005_LEDGER_INCOMPLETE"
+      ]
+    },
+    {
+      "scenarioId": "integrity_expected_set_proof_mismatch",
+      "description": "Ledger and snapshot agree on a stale expected-set digest that does not match recomputed E.",
+      "clauses": [
+        "COMP-1",
+        "TRUST-3",
+        "GATE-1",
+        "GATE-3",
+        "GATE-5"
+      ],
+      "fixtureId": "integrity_expected_set_proof_mismatch",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY"
+      ]
+    },
+    {
+      "scenarioId": "integrity_snapshot_expected_set_disagreement",
+      "description": "Row ledger and snapshot representations disagree on expected-set digest.",
+      "clauses": [
+        "INT-1",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "fixtureId": "integrity_snapshot_expected_set_disagreement",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY"
+      ]
+    },
+    {
+      "scenarioId": "auth_grant_missing",
+      "description": "Resolved blocking currency decision has no authorization event.",
+      "clauses": [
+        "AUTH-6",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "auth_grant_missing",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_REQUIRED",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_REQUIRED"
+      ]
+    },
+    {
+      "scenarioId": "auth_grant_revoked",
+      "description": "A valid later revocation event removes the currency grant.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "auth_grant_revoked",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_REQUIRED",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_REQUIRED"
+      ]
+    },
+    {
+      "scenarioId": "auth_grant_expired",
+      "description": "Currency grant expires before evaluationTime.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "auth_grant_expired",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_REQUIRED",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_REQUIRED"
+      ]
+    },
+    {
+      "scenarioId": "auth_actor_service_forbidden",
+      "description": "Grant event actor is a service principal even though the directory lists a permission.",
+      "clauses": [
+        "AUTH-7",
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "auth_actor_service_forbidden",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_INVALID",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_INVALID"
+      ]
+    },
+    {
+      "scenarioId": "auth_actor_unpermitted_role",
+      "description": "Grant event actor is a human viewer without authorize permission.",
+      "clauses": [
+        "AUTH-6",
+        "AUTH-7",
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "auth_actor_unpermitted_role",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_INVALID",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_INVALID"
+      ]
+    },
+    {
+      "scenarioId": "auth_actor_wrong_org",
+      "description": "Grant event uses an operator principal from another organization.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "auth_actor_wrong_org",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_INVALID",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_INVALID"
+      ]
+    },
+    {
+      "scenarioId": "auth_event_replayed_wrong_binding",
+      "description": "Grant event carries an old resolution content digest for the current decision content.",
+      "clauses": [
+        "AUTH-8",
+        "AUTH-9",
+        "ID-2",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "auth_event_replayed_wrong_binding",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_INVALID",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_INVALID"
+      ]
+    },
+    {
+      "scenarioId": "auth_group_partial_coverage",
+      "description": "Conflict-group grant covers only dec_rule_update; blocking member dec_rule_delete has no effective grant.",
+      "clauses": [
+        "AUTH-10",
+        "AUTH-6",
+        "AUTH-9",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "auth_group_partial_coverage",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_REQUIRED",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_REQUIRED"
+      ]
+    },
+    {
+      "scenarioId": "conflict_group_inconsistent_member",
+      "description": "Conflict-group members select contradictory resolutions while each is individually represented and granted.",
+      "clauses": [
+        "SET-1",
+        "SET-2",
+        "SET-3",
+        "AUTH-10",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "conflict_group_inconsistent_member",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_SET_INCONSISTENT",
+      "requiredReasonClasses": [
+        "R005_SET_INCONSISTENT"
+      ]
+    },
+    {
+      "scenarioId": "conflict_group_missing_resolution",
+      "description": "Conflict group with blocking members lacks any group resolution record in both representations.",
+      "clauses": [
+        "SET-1",
+        "SET-2",
+        "GATE-1",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "fixtureId": "conflict_group_missing_resolution",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_SET_INCONSISTENT",
+      "requiredReasonClasses": [
+        "R005_SET_INCONSISTENT"
+      ]
+    },
+    {
+      "scenarioId": "dependency_deleted_path",
+      "description": "A consequential rule path is deleted from normalized blueprint while its prior ledger record and authorization remain.",
+      "clauses": [
+        "FRESH-2",
+        "FRESH-5",
+        "ID-4",
+        "PERSIST-2",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "dependency_deleted_path",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY",
+        "R005_DEPENDENCY_STALE"
+      ]
+    },
+    {
+      "scenarioId": "version_change_without_compatibility",
+      "description": "Ledger records a derivation rule-set version with no declared compatibility mapping or supported schema entry.",
+      "clauses": [
+        "CANON-3",
+        "FRESH-6",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "version_change_without_compatibility",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_SCHEMA_UNSUPPORTED",
+      "requiredReasonClasses": [
+        "R005_SCHEMA_UNSUPPORTED"
+      ]
+    },
+    {
+      "scenarioId": "origin_platform_default_not_allowed",
+      "description": "platform_default origin is applied to a path not explicitly allowed by the versioned non-semantic defaults catalog, with stored non-blocking flag false.",
+      "clauses": [
+        "AUTH-2",
+        "AUTH-4",
+        "AUTH-5",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "fixtureId": "origin_platform_default_not_allowed",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY",
+        "R005_AUTHORIZATION_REQUIRED"
+      ]
+    },
+    {
+      "scenarioId": "customer_stated_evidence_unmatched",
+      "description": "customer_stated evidence reference does not match content in the pinned discovery artifact.",
+      "clauses": [
+        "AUTH-3",
+        "INT-3",
+        "AUTH-5",
+        "GATE-4",
+        "GATE-5"
+      ],
+      "fixtureId": "customer_stated_evidence_unmatched",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_LEDGER_INTEGRITY",
+      "requiredReasonClasses": [
+        "R005_LEDGER_INTEGRITY",
+        "R005_AUTHORIZATION_REQUIRED"
+      ]
+    },
+    {
+      "scenarioId": "input_changed_after_checkpoint",
+      "description": "Frozen admission checkpoint binds the base input manifest; then the current input manifest digest and an explicitly excluded tagline change before operation start.",
+      "clauses": [
+        "GATE-2",
+        "PERSIST-4",
+        "TRUST-4",
+        "REASON-1"
+      ],
+      "fixtureId": "input_changed_after_checkpoint",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_INPUT_CHANGED",
+      "requiredReasonClasses": [
+        "R005_INPUT_CHANGED"
+      ]
+    },
+    {
+      "scenarioId": "resolution_content_changed_after_authorization",
+      "description": "Resolution explanation and content digest are edited after authorization while the event still binds the old content digest.",
+      "clauses": [
+        "ID-2",
+        "AUTH-8",
+        "AUTH-9",
+        "TRUST-3",
+        "GATE-1",
+        "GATE-5"
+      ],
+      "fixtureId": "resolution_content_changed_after_authorization",
+      "contractExpectedVerdict": "refuse",
+      "contractExpectedState": "invalid",
+      "primaryReason": "R005_AUTHORIZATION_INVALID",
+      "requiredReasonClasses": [
+        "R005_AUTHORIZATION_INVALID"
+      ]
+    }
+  ],
+  "counts": {
+    "r004ScenariosMapped": 23,
+    "r004UniqueFixtures": 19,
+    "addedScenarios": 27,
+    "totalFixtureCases": 45,
+    "fixtureCasesAdmit": 3,
+    "fixtureCasesRefuse": 42,
+    "referencedClauses": [
+      "AUTH-1",
+      "AUTH-10",
+      "AUTH-11",
+      "AUTH-12",
+      "AUTH-2",
+      "AUTH-3",
+      "AUTH-4",
+      "AUTH-5",
+      "AUTH-6",
+      "AUTH-7",
+      "AUTH-8",
+      "AUTH-9",
+      "CANON-3",
+      "COMP-1",
+      "COMP-2",
+      "COMP-3",
+      "COMP-4",
+      "COMP-5",
+      "FIXTURE-NOTE",
+      "FRESH-1",
+      "FRESH-2",
+      "FRESH-3",
+      "FRESH-5",
+      "FRESH-6",
+      "GATE-1",
+      "GATE-2",
+      "GATE-3",
+      "GATE-4",
+      "GATE-5",
+      "ID-2",
+      "ID-3",
+      "ID-4",
+      "INT-1",
+      "INT-2",
+      "INT-3",
+      "PERSIST-1",
+      "PERSIST-2",
+      "PERSIST-3",
+      "PERSIST-4",
+      "REASON-1",
+      "SET-1",
+      "SET-2",
+      "SET-3",
+      "STATE-1",
+      "STATE-2",
+      "STATE-3",
+      "TRUST-3",
+      "TRUST-4"
+    ]
+  }
+}

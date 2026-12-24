@@ -20,6 +20,7 @@ import {
   overrideEscalation,
   retryEscalated,
   resumeIteration,
+  resolveTaskParallelism,
   runPipeline,
   type PipelineAppApplyInput,
   type PipelineDeps,
@@ -31,6 +32,10 @@ import { appSeedId } from "../lib/app-apply";
 import { seedUuid } from "../lib/seed";
 import { cancelIteration, OPERATOR_CANCELLED_ERROR, OPERATOR_CANCELLED_PHASE } from "./cancel";
 import { readContextDedupRecords } from "./context-dedup";
+import type { ToolchainPreflightResult } from "../lib/toolchain-preflight";
+import { checkpointRefFor } from "../lib/checkpoints";
+import { listTaskRuns } from "../lib/task-runs";
+import type { PlannedTask } from "../lib/task-plan";
 
 // Isolated sqlite + data root (same pattern as worker/iterations.test.ts).
 process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-pipeline-${process.pid}.db`);
@@ -2590,6 +2595,20 @@ describe("App Spec v1 runtime integration", () => {
     expect(row.error).toMatch(/reorder_needed/);
     expect(row.error).toMatch(/flag_reorder_on_create|create rule/);
     expect(h.calls.implementPrompts[1]).toMatch(/seed-sync/);
+    expect(h.calls.implementPrompts[1]).toContain("Structured gate diagnostics");
+    expect(h.calls.implementPrompts[1]).toContain("SEED_FIELD_MISSING");
+    const gatesRow = getDb()
+      .prepare(
+        "SELECT artifact_json FROM iteration_stages WHERE iteration_id = ? AND stage = 'gates' ORDER BY id DESC LIMIT 1"
+      )
+      .get(iterationId) as { artifact_json: string };
+    const gatesArtifact = JSON.parse(gatesRow.artifact_json) as {
+      seedDiagnostics: Array<{ code: string; path: string; details?: { field?: string } }>;
+    };
+    expect(gatesArtifact.seedDiagnostics.some((d) => d.code === "SEED_FIELD_MISSING")).toBe(true);
+    expect(
+      gatesArtifact.seedDiagnostics.some((d) => d.details?.field === "reorder_needed")
+    ).toBe(true);
     expect(h.calls.stage).toEqual([]);
     expect(h.calls.capture).toEqual([]);
     expect(h.calls.promote).toEqual([]);
@@ -3528,5 +3547,858 @@ describe("generation job sync", () => {
       if (prevBackoff === undefined) delete process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS;
       else process.env.BUILDER_TRANSIENT_RETRY_BACKOFF_MS = prevBackoff;
     }
+  });
+});
+
+describe("P0 control-plane preflight, materialization, classification, checkpoints", () => {
+  const P0_SPEC: AppSpec = {
+    specVersion: 1,
+    app: { name: "P0 Clients", tagline: "Keep clients close", timezone: "UTC", currency: "USD" },
+    entities: [
+      {
+        key: "clients",
+        name: "Client",
+        pluralName: "Clients",
+        titleField: "name",
+        fields: [{ key: "name", label: "Name", type: "text" }],
+        views: [],
+      },
+    ],
+    rules: [],
+    dashboards: [],
+    navigation: [{ label: "Clients", entity: "clients" }],
+  };
+  const p0Brief = (): BriefRevision => ({
+    id: 1,
+    organizationId: 1,
+    revision: 1,
+    businessDescription: "P0 test brief",
+    visualDirection: "",
+    blueprint: { spec: P0_SPEC, setupForm: { sections: [] } },
+    setupData: { completed: true },
+    seedRows: [
+      { entity: "clients", key: "acme", data: { name: "Acme Corp" } },
+      { entity: "clients", key: "globex", data: { name: "Globex" } },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  test("toolchain preflight failure pauses before spawning implement with infra_unavailable artifact", async () => {
+    const slug = "p0-preflight-fail";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness();
+    const failed: ToolchainPreflightResult = {
+      ok: false,
+      status: "failed",
+      failureKind: "infra_unavailable",
+      summary: "missing required frontend toolchain bin(s): vitest",
+      worktree: worktreePathFor(slug),
+      missingBins: ["vitest"],
+      checks: [
+        {
+          name: "frontend-deps",
+          ok: false,
+          status: "failed",
+          output: "missing required frontend toolchain bin(s): vitest",
+          durationMs: 1,
+        },
+      ],
+    };
+    let preflightCalls = 0;
+    h.deps.preflightToolchain = () => {
+      preflightCalls += 1;
+      return failed;
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(preflightCalls).toBe(1);
+    expect(h.calls.implement).toHaveLength(0);
+    expect(h.calls.validate).toHaveLength(0);
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/infra_unavailable/);
+    expect(stageArtifact(iterationId, "implement")).toMatchObject({
+      status: "failed",
+      failureKind: "infra_unavailable",
+      preflight: failed,
+    });
+  });
+
+  test("generate materializes canonical app-spec files before the implementer and marks the prompt", async () => {
+    const slug = "p0-materialize-generate";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const { feedbackIds } = await seedOrg(slug, []);
+    const brief = p0Brief();
+    const h = harness();
+    h.deps.applyAppSpec = async () => ({
+      specVersion: 1,
+      specHash: "b".repeat(64),
+      specChanged: true,
+      seedCreated: 2,
+      seedUpdated: 0,
+      seedSkipped: 0,
+    });
+    let observedSpec: string | null = null;
+    let observedSeed: string | null = null;
+    const orig = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      if (args.role === "implement") {
+        const specPath = join(wt, "app-spec", "app.json");
+        const seedPath = join(wt, "app-spec", "seed.json");
+        observedSpec = existsSync(specPath) ? readFileSync(specPath, "utf8") : null;
+        observedSeed = existsSync(seedPath) ? readFileSync(seedPath, "utf8") : null;
+      }
+      return orig(args);
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "generate",
+      feedbackIds,
+      profile: { businessName: "Acme", businessType: "consulting" },
+      brief,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(observedSpec).not.toBeNull();
+    expect(observedSeed).not.toBeNull();
+    expect(JSON.parse(String(observedSpec)).app.name).toBe(brief.blueprint.spec.app.name);
+    expect(JSON.parse(String(observedSeed))).toHaveLength(2);
+    const prompt = h.calls.implementPrompts[0]!;
+    expect(prompt).toContain("pipeline already materialized the validated brief blueprint spec");
+    expect(prompt).toContain("pipeline already materialized canonical");
+    expect(prompt).toContain("pipeline-owned and deterministic");
+    expect(stageArtifact(iterationId, "implement")).toMatchObject({
+      appSpecMaterialization: {
+        ok: true,
+        status: "materialized",
+        specStatus: "written",
+        seedStatus: "written",
+      },
+    });
+  });
+
+  test("validation infra_unavailable pauses instead of requesting a model correction", async () => {
+    const slug = "p0-gates-infra";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B] });
+    h.deps.validateCommit = (sha) => {
+      h.calls.validate.push(sha);
+      return {
+        ok: false,
+        failureKind: "infra_unavailable",
+        checks: [
+          {
+            name: "vitest run",
+            ok: false,
+            output: "spawn vitest ENOENT",
+            durationMs: 1,
+            status: "failed",
+            category: "infra_unavailable",
+          },
+        ],
+        buildLog: "spawn vitest ENOENT",
+      };
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/infra_unavailable/);
+    expect(h.calls.implement).toHaveLength(1);
+    expect(h.calls.validate).toHaveLength(1);
+    expect(h.calls.stage).toEqual([]);
+    expect(h.calls.capture).toEqual([]);
+    expect(stageArtifact(iterationId, "gates")).toMatchObject({
+      status: "failed",
+      failureKind: "infra_unavailable",
+      validation: {
+        ok: false,
+        failureKind: "infra_unavailable",
+      },
+    });
+  });
+
+  test("gates links validation_runs and pins a durable checkpoint ref on pass", async () => {
+    const slug = "p0-checkpoint-gates";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness();
+    let implSha = "";
+    let validationRunId = 0;
+    const origRun = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      const res = await origRun(args);
+      if (args.role === "implement") {
+        implSha = commitWorktree(wt, "p0 checkpoint\n", "p0 checkpoint");
+        return { ...res, commitSha: implSha };
+      }
+      return res;
+    };
+    h.deps.validateCommit = (sha) => {
+      h.calls.validate.push(sha);
+      const result = okValidation();
+      const row = getDb()
+        .prepare(
+          "INSERT INTO validation_runs (commit_sha, ok, checks_json, build_log) VALUES (?, 1, ?, ?) RETURNING id"
+        )
+        .get(sha, JSON.stringify(result.checks), result.buildLog) as { id: number };
+      validationRunId = row.id;
+      return result;
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(implSha).not.toBe("");
+    const ref = checkpointRefFor(slug, iterationId, 0);
+    expect(getDb().prepare("SELECT validation_run_id FROM iteration_stages WHERE iteration_id = ? AND stage = 'gates' ORDER BY id DESC LIMIT 1").get(iterationId)).toMatchObject({
+      validation_run_id: validationRunId,
+    });
+    expect(stageArtifact(iterationId, "gates")).toMatchObject({
+      validationRunId,
+      checkpoint: { ref, commitSha: implSha },
+    });
+    expect(gitIn(wt, ["rev-parse", ref])).toBe(implSha);
+  });
+});
+
+describe("P1 task decomposition, task-scoped context, and task telemetry", () => {
+  const taskSpec = (overrides: Partial<PlannedTask> = {}): PlannedTask => ({
+    id: "core-theme",
+    title: "Core theme",
+    objective: "Apply the customer palette through shared tokens.",
+    ownedPaths: ["frontend/app/globals.css"],
+    affectedPages: ["dashboard"],
+    reuseComponents: ["Hero"],
+    acceptanceCriteria: ["Accent color matches the brief"],
+    testDescriptors: [
+      { kind: "typecheck", target: "frontend", expectation: "TypeScript compiles" },
+    ],
+    ...overrides,
+  });
+
+  const decomposedContract = (): TaskContract =>
+    contractFixture({
+      allowedPaths: ["frontend/**", "app-spec/**"],
+      tasks: [
+        taskSpec(),
+        taskSpec({
+          id: "setup-flow",
+          title: "Setup flow",
+          objective: "Wire the setup form and seed mapping.",
+          ownedPaths: ["frontend/app/setup/**"],
+          affectedPages: ["settings"],
+          reuseComponents: [],
+          testDescriptors: [
+            { kind: "component", target: "SetupForm", expectation: "Submits setup data" },
+          ],
+        }),
+        taskSpec({
+          id: "integration",
+          title: "Integration",
+          objective: "Wire the pricing page to the reconciled theme.",
+          ownedPaths: ["frontend/app/pricing/**"],
+          affectedPages: ["dashboard"],
+          reuseComponents: ["Hero"],
+          testDescriptors: [
+            { kind: "e2e", target: "/pricing", expectation: "Headline is visibly larger" },
+          ],
+        }),
+      ],
+    });
+
+  test("decomposed contract runs ordered task turns with scoped context and per-task telemetry artifacts", async () => {
+    const slug = "p1-decomposed-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ contract: decomposedContract(), implementShas: [SHA_B, SHA_C, SHA_D] });
+    const packetCalls: Array<{ taskId: string; maxChars?: number }> = [];
+    h.deps.taskContext = (input) => {
+      packetCalls.push({ taskId: input.task.id, maxChars: input.maxChars });
+      return `TASK CONTEXT PACKET FOR ${input.task.id} owned=${input.task.ownedPaths.join(",")}`;
+    };
+    const origRun = h.deps.runAgent!;
+    let implCall = 0;
+    h.deps.runAgent = async (args) => {
+      const res = await origRun(args);
+      if (args.role === "implement") {
+        implCall += 1;
+        return {
+          ...res,
+          telemetry:
+            implCall === 1
+              ? {
+                  toolCalls: 5,
+                  editToolCalls: 1,
+                  effectiveEditCalls: 2,
+                  mutationEvents: 2,
+                  mutationPaths: ["frontend/app/globals.css", "frontend/app/layout.tsx"],
+                }
+              : {
+                  toolCalls: 2,
+                  editToolCalls: 1,
+                  effectiveEditCalls: 1,
+                  mutationEvents: 0,
+                  mutationPaths: [],
+                },
+        };
+      }
+      return res;
+    };
+
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.implement).toHaveLength(3);
+    expect(packetCalls.map((c) => c.taskId)).toEqual(["core-theme", "setup-flow", "integration"]);
+    expect(h.calls.implementPrompts[0]).toContain("=== CURRENT TASK 1/3 (core-theme) ===");
+    expect(h.calls.implementPrompts[0]).toContain("TASK CONTEXT PACKET FOR core-theme");
+    expect(h.calls.implementPrompts[0]).toContain("frontend/app/globals.css");
+    expect(h.calls.implementPrompts[1]).toContain("=== CURRENT TASK 2/3 (setup-flow) ===");
+    expect(h.calls.implementPrompts[1]).toContain("TASK CONTEXT PACKET FOR setup-flow");
+    expect(h.calls.implementPrompts[2]).toContain("=== CURRENT TASK 3/3 (integration) ===");
+    expect(h.calls.implementPrompts[2]).toContain("Structured test descriptors");
+
+    const implementArtifact = stageArtifact(iterationId, "implement")!;
+    expect(implementArtifact).toMatchObject({
+      commitSha: SHA_D,
+      implementMode: "tasks",
+      taskCount: 3,
+      decomposed: true,
+    });
+    expect(implementArtifact.tasks).toHaveLength(3);
+    expect(implementArtifact.tasks.map((t: any) => t.commitSha)).toEqual([SHA_B, SHA_C, SHA_D]);
+    expect(implementArtifact.tasks.map((t: any) => t.taskId)).toEqual([
+      "core-theme",
+      "setup-flow",
+      "integration",
+    ]);
+    const runIds = implementArtifact.tasks.map((t: any) => t.runId);
+    expect(runIds.every((id: number) => Number.isInteger(id) && id > 0)).toBe(true);
+
+    const rows = listTaskRuns(iterationId, 0);
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => r.taskId)).toEqual(["core-theme", "setup-flow", "integration"]);
+    expect(rows[0]).toMatchObject({
+      status: "success",
+      toolCalls: 5,
+      editToolCalls: 1,
+      effectiveEditCalls: 2,
+      mutationEvents: 2,
+      mutationPaths: ["frontend/app/globals.css", "frontend/app/layout.tsx"],
+      commitSha: SHA_B,
+    });
+    expect(rows[0]!.contextChars).toBeGreaterThan(0);
+    expect(rows[0]!.promptChars).toBeGreaterThan(0);
+    expect(rows[0]!.artifactPath).toBeTruthy();
+    expect(existsSync(rows[0]!.artifactPath!)).toBe(true);
+    const artifactJson = JSON.parse(readFileSync(rows[0]!.artifactPath!, "utf8"));
+    expect(artifactJson).toMatchObject({
+      taskRunId: rows[0]!.id,
+      status: "success",
+      task: { id: "core-theme" },
+      telemetry: { editToolCalls: 1, mutationEvents: 2 },
+    });
+
+    const gatesArtifact = stageArtifact(iterationId, "gates")!;
+    expect(gatesArtifact.taskRunIds).toEqual(runIds);
+  });
+
+  test("legacy implement flag keeps the single-call control arm", async () => {
+    const slug = "p1-legacy-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ contract: decomposedContract(), implementShas: [SHA_B] });
+    h.deps.implementMode = "legacy";
+    let contextCalls = 0;
+    h.deps.taskContext = (input) => {
+      contextCalls += 1;
+      return `SHOULD NOT APPEAR ${input.task.id}`;
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.implement).toHaveLength(1);
+    expect(contextCalls).toBe(0);
+    const prompt = h.calls.implementPrompts[0]!;
+    expect(prompt).not.toContain("=== CURRENT TASK");
+    expect(prompt).not.toContain("SHOULD NOT APPEAR");
+    expect(prompt).not.toContain('"tasks":');
+    const artifact = stageArtifact(iterationId, "implement")!;
+    expect(artifact).toMatchObject({
+      commitSha: SHA_B,
+      implementMode: "legacy",
+      taskCount: 1,
+    });
+    expect(artifact.decomposed).toBeUndefined();
+    const rows = listTaskRuns(iterationId, 0);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.taskId).toBe("contract");
+  });
+
+  test("failed task attempt records partial task telemetry and pauses before gates", async () => {
+    const slug = "p1-task-fail-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ contract: decomposedContract(), implementShas: [SHA_B] });
+    h.deps.taskContext = (input) => `PACKET ${input.task.id}`;
+    const origRun = h.deps.runAgent!;
+    let implCalls = 0;
+    h.deps.runAgent = async (args) => {
+      if (args.role === "implement") {
+        implCalls += 1;
+        if (implCalls === 2) throw new Error("simulated task failure");
+      }
+      return origRun(args);
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/simulated task failure/);
+    expect(h.calls.validate).toHaveLength(0);
+    const artifact = stageArtifact(iterationId, "implement")!;
+    expect(artifact.status).toBe("failed");
+    expect(artifact.tasks).toHaveLength(2);
+    expect(artifact.tasks[0]).toMatchObject({ taskId: "core-theme", commitSha: SHA_B });
+    expect(artifact.tasks[1]).toMatchObject({ taskId: "setup-flow", commitSha: null });
+    const rows = listTaskRuns(iterationId, 0);
+    expect(rows.map((r) => r.status)).toEqual(["success", "failed"]);
+    expect(rows[1]!.error).toMatch(/simulated task failure/);
+  });
+});
+
+describe("P2 parallel task worktrees", () => {
+  const taskSpec = (overrides: Partial<PlannedTask> = {}): PlannedTask => ({
+    id: "core-theme",
+    title: "Core theme",
+    objective: "Apply the customer palette through shared tokens.",
+    ownedPaths: ["frontend/app/core/**"],
+    affectedPages: ["dashboard"],
+    reuseComponents: ["Hero"],
+    acceptanceCriteria: ["Accent color matches the brief"],
+    testDescriptors: [
+      { kind: "typecheck", target: "frontend", expectation: "TypeScript compiles" },
+    ],
+    ...overrides,
+  });
+
+  const parallelContract = (): TaskContract =>
+    contractFixture({
+      allowedPaths: ["frontend/**", "app-spec/**"],
+      tasks: [
+        taskSpec(),
+        taskSpec({
+          id: "setup-flow",
+          title: "Setup flow",
+          objective: "Wire the setup form and seed mapping.",
+          ownedPaths: ["frontend/app/setup/**"],
+          affectedPages: ["settings"],
+          reuseComponents: [],
+          testDescriptors: [
+            { kind: "component", target: "SetupForm", expectation: "Submits setup data" },
+          ],
+        }),
+        taskSpec({
+          id: "integration",
+          title: "Integration",
+          objective: "Wire the pricing page to the reconciled theme.",
+          ownedPaths: ["frontend/app/pricing/**"],
+          affectedPages: ["dashboard"],
+          reuseComponents: ["Hero"],
+          testDescriptors: [
+            { kind: "e2e", target: "/pricing", expectation: "Headline is visibly larger" },
+          ],
+        }),
+      ],
+    });
+
+  const P2_SPEC: AppSpec = {
+    specVersion: 1,
+    app: { name: "P2 Clients", tagline: "Parallel clients", timezone: "UTC", currency: "USD" },
+    entities: [
+      {
+        key: "clients",
+        name: "Client",
+        pluralName: "Clients",
+        titleField: "name",
+        fields: [{ key: "name", label: "Name", type: "text" }],
+        views: [],
+      },
+    ],
+    rules: [],
+    dashboards: [],
+    navigation: [{ label: "Clients", entity: "clients" }],
+  };
+
+  const p2Brief = (): BriefRevision => ({
+    id: 2,
+    organizationId: 1,
+    revision: 1,
+    businessDescription: "P2 parallel generate brief",
+    visualDirection: "",
+    blueprint: { spec: P2_SPEC, setupForm: { sections: [] } },
+    setupData: { completed: true },
+    seedRows: [{ entity: "clients", key: "acme", data: { name: "Acme Corp" } }],
+    createdAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  function taskIdFromPrompt(prompt: string): string {
+    const match = prompt.match(/=== CURRENT TASK \d+\/\d+ \(([^)]+)\) ===/);
+    if (!match) throw new Error("prompt did not contain a task block");
+    return match[1]!;
+  }
+
+  test("resolveTaskParallelism defaults off and honors env/override", () => {
+    expect(resolveTaskParallelism({})).toBe("off");
+    expect(resolveTaskParallelism({ BUILDER_TASK_PARALLEL: "on" })).toBe("on");
+    expect(resolveTaskParallelism({ BUILDER_TASK_PARALLEL: "1" })).toBe("on");
+    expect(resolveTaskParallelism({ BUILDER_TASK_PARALLEL: "off" })).toBe("off");
+    expect(resolveTaskParallelism({ BUILDER_TASK_PARALLEL: "on" }, "off")).toBe("off");
+  });
+
+  test("isolated worktrees run concurrently, merge in task order, and clean up", async () => {
+    const slug = "p2-parallel-org";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const h = harness({ contract: parallelContract(), implementShas: [SHA_B] });
+    h.deps.taskParallelism = "on";
+
+    const contextWorktrees: string[] = [];
+    h.deps.taskContext = (input) => {
+      contextWorktrees.push(input.worktree);
+      return `PACKET ${input.task.id} worktree=${input.worktree}`;
+    };
+    const prompts: string[] = [];
+    const worktreesSeen: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const origRun = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      if (args.role !== "implement") return origRun(args);
+      const taskWorktree = args.worktree!;
+      expect(taskWorktree).toBeTruthy();
+      expect(taskWorktree).not.toBe(wt);
+      const taskId = taskIdFromPrompt(args.prompt);
+      prompts.push(args.prompt);
+      worktreesSeen.push(taskWorktree);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      try {
+        const file = join(taskWorktree, "frontend", "app", `${taskId}.txt`);
+        mkdirSync(join(file, ".."), { recursive: true });
+        writeFileSync(file, `${taskId}\n`);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        gitIn(taskWorktree, ["add", "-A"]);
+        gitIn(taskWorktree, ["commit", "-qm", `task ${taskId}`]);
+        const commitSha = gitIn(taskWorktree, ["rev-parse", "HEAD"]);
+        return {
+          commitSha,
+          sessionId: `ses_${taskId}`,
+          usage: { input: 10, output: 5, total: 15 },
+          finalText: "done",
+          role: "implement",
+          telemetry: {
+            toolCalls: 2,
+            editToolCalls: 1,
+            effectiveEditCalls: 1,
+            mutationEvents: 1,
+            mutationPaths: [`frontend/app/${taskId}.txt`],
+          },
+        };
+      } finally {
+        active -= 1;
+      }
+    };
+
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(maxActive).toBe(3);
+    expect(prompts).toHaveLength(3);
+    expect(new Set(worktreesSeen).size).toBe(3);
+    expect(contextWorktrees).toHaveLength(3);
+    expect(contextWorktrees.sort()).toEqual([...worktreesSeen].sort());
+    expect(contextWorktrees.every((p) => p !== wt)).toBe(true);
+    for (const prompt of prompts) {
+      const taskId = taskIdFromPrompt(prompt);
+      const wtPath = worktreesSeen[prompts.indexOf(prompt)]!;
+      expect(prompt).toContain(`worktree=${wtPath}`);
+      expect(prompt).toContain(taskId);
+    }
+
+    const artifact = stageArtifact(iterationId, "implement")!;
+    expect(artifact).toMatchObject({
+      implementMode: "tasks",
+      taskCount: 3,
+      decomposed: true,
+    });
+    expect(artifact.taskParallelism).toMatchObject({
+      requested: true,
+      engaged: true,
+      baseSha,
+      appliedTaskIds: ["core-theme", "setup-flow", "integration"],
+      skippedTaskIds: [],
+    });
+    expect(artifact.taskParallelism.mergeCommitSha).toBe(artifact.commitSha);
+    expect(artifact.tasks).toHaveLength(3);
+    expect(artifact.tasks.map((t: any) => t.taskId)).toEqual([
+      "core-theme",
+      "setup-flow",
+      "integration",
+    ]);
+    expect(new Set(artifact.tasks.map((t: any) => t.commitSha)).size).toBe(3);
+    expect(artifact.tasks.some((t: any) => t.commitSha === artifact.commitSha)).toBe(false);
+    // One linear single-parent implement commit with all task changes.
+    expect(gitIn(wt, ["rev-parse", "HEAD"])).toBe(artifact.commitSha);
+    expect(gitIn(wt, ["rev-list", "--parents", "-n", "1", artifact.commitSha]).split(/\s+/)).toHaveLength(2);
+    const changed = gitIn(wt, [
+      "diff-tree",
+      "--no-commit-id",
+      "--name-only",
+      "-r",
+      artifact.commitSha,
+    ])
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .sort();
+    expect(changed).toEqual([
+      "frontend/app/core-theme.txt",
+      "frontend/app/integration.txt",
+      "frontend/app/setup-flow.txt",
+    ]);
+    expect(gitIn(wt, ["status", "--porcelain"])).toBe("");
+    for (const taskWt of worktreesSeen) expect(existsSync(taskWt)).toBe(false);
+    expect(gitIn(wt, ["for-each-ref", "--format=%(refname)", "refs/heads/veyra-task"])).toBe("");
+
+    const rows = listTaskRuns(iterationId, 0);
+    expect(rows.map((r) => r.taskId)).toEqual(["core-theme", "setup-flow", "integration"]);
+    expect(rows.every((r) => r.status === "success")).toBe(true);
+    expect(rows.map((r) => r.mutationEvents)).toEqual([1, 1, 1]);
+    expect(rows.every((r) => typeof r.artifactPath === "string" && existsSync(r.artifactPath))).toBe(
+      true
+    );
+    for (const t of artifact.tasks) {
+      const ref = artifact.taskParallelism.taskCommitRefs[t.taskId];
+      expect(gitIn(wt, ["rev-parse", ref])).toBe(t.commitSha);
+    }
+    expect(stageArtifact(iterationId, "gates")!.commitSha).toBe(artifact.commitSha);
+  });
+
+  test("generate commits materialized app-spec files before forking task worktrees", async () => {
+    const slug = "p2-parallel-generate";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const { feedbackIds } = await seedOrg(slug, []);
+    const brief = p2Brief();
+    const h = harness({ contract: parallelContract() });
+    h.deps.taskParallelism = "on";
+    h.deps.applyAppSpec = async () => ({
+      specVersion: 1,
+      specHash: "c".repeat(64),
+      specChanged: true,
+      seedCreated: 1,
+      seedUpdated: 0,
+      seedSkipped: 0,
+    });
+    const observed: Array<{ taskId: string; worktree: string; spec: string | null; seed: string | null }> = [];
+    const origRun = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      if (args.role !== "implement") return origRun(args);
+      const taskId = taskIdFromPrompt(args.prompt);
+      const taskWt = args.worktree!;
+      observed.push({
+        taskId,
+        worktree: taskWt,
+        spec: existsSync(join(taskWt, "app-spec", "app.json"))
+          ? readFileSync(join(taskWt, "app-spec", "app.json"), "utf8")
+          : null,
+        seed: existsSync(join(taskWt, "app-spec", "seed.json"))
+          ? readFileSync(join(taskWt, "app-spec", "seed.json"), "utf8")
+          : null,
+      });
+      mkdirSync(join(taskWt, "frontend", "app"), { recursive: true });
+      writeFileSync(join(taskWt, "frontend", "app", `${taskId}.txt`), `${taskId}\n`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      gitIn(taskWt, ["add", "-A"]);
+      gitIn(taskWt, ["commit", "-qm", `task ${taskId}`]);
+      return {
+        commitSha: gitIn(taskWt, ["rev-parse", "HEAD"]),
+        sessionId: `ses_${taskId}`,
+        usage: { input: 10, output: 5, total: 15 },
+        finalText: "done",
+        role: "implement",
+      };
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "generate",
+      feedbackIds,
+      profile: { businessName: "Acme", businessType: "consulting" },
+      brief,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(observed).toHaveLength(3);
+    for (const o of observed) {
+      expect(o.spec).not.toBeNull();
+      expect(o.seed).not.toBeNull();
+      expect(JSON.parse(o.spec!).app.name).toBe("P2 Clients");
+      expect(JSON.parse(o.seed!)).toHaveLength(1);
+    }
+    const artifact = stageArtifact(iterationId, "implement")!;
+    expect(artifact.taskParallelism).toMatchObject({
+      requested: true,
+      engaged: true,
+      appliedTaskIds: ["core-theme", "setup-flow", "integration"],
+    });
+    expect(artifact.taskParallelism.setupCommitSha).toBeTruthy();
+    expect(artifact.taskParallelism.setupCommitSha).not.toBe(baseSha);
+    expect(artifact.taskParallelism.baseSha).toBe(artifact.taskParallelism.setupCommitSha);
+    const parents = gitIn(wt, ["rev-list", "--parents", "-n", "1", artifact.commitSha]).split(/\s+/);
+    expect(parents[1]).toBe(artifact.taskParallelism.setupCommitSha);
+    expect(
+      JSON.parse(gitIn(wt, ["show", `${artifact.commitSha}:app-spec/app.json`])).app.name
+    ).toBe("P2 Clients");
+    expect(gitIn(wt, ["status", "--porcelain"])).toBe("");
+    for (const o of observed) expect(existsSync(o.worktree)).toBe(false);
+  });
+
+  test("dirty baseline falls back to sequential tasks without touching the worktree", async () => {
+    const slug = "p2-parallel-dirty-org";
+    const { wt } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, gitIn(wt, ["rev-parse", "HEAD"]));
+    writeFileSync(join(wt, "app.txt"), "user uncommitted baseline\n");
+    writeFileSync(join(wt, "user-note.txt"), "keep me\n");
+    const h = harness({ contract: parallelContract(), implementShas: [SHA_B, SHA_C, SHA_D] });
+    h.deps.taskParallelism = "on";
+    const iterationId = createIteration(slug, feedbackIds);
+
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.implement).toHaveLength(3);
+    const artifact = stageArtifact(iterationId, "implement")!;
+    expect(artifact.taskParallelism).toMatchObject({
+      requested: true,
+      engaged: false,
+      fallbackReason: "worktree not clean before implement",
+    });
+    expect(readFileSync(join(wt, "app.txt"), "utf8")).toBe("user uncommitted baseline\n");
+    expect(existsSync(join(wt, "user-note.txt"))).toBe(true);
+    expect(existsSync(join(dataDir(), "task-worktrees", slug))).toBe(false);
+  });
+
+  test("a failed parallel task snapshots its worktree, cleans up, and pauses before gates", async () => {
+    const slug = "p2-parallel-fail-org";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const h = harness({ contract: parallelContract(), implementShas: [SHA_B] });
+    h.deps.taskParallelism = "on";
+    const worktreesSeen: string[] = [];
+    const origRun = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      if (args.role !== "implement") return origRun(args);
+      const taskWorktree = args.worktree!;
+      worktreesSeen.push(taskWorktree);
+      const taskId = taskIdFromPrompt(args.prompt);
+      if (taskId === "setup-flow") {
+        mkdirSync(join(taskWorktree, "frontend", "app"), { recursive: true });
+        writeFileSync(join(taskWorktree, "frontend", "app", "failed-draft.txt"), "draft\n");
+        throw new Error("simulated parallel task failure");
+      }
+      mkdirSync(join(taskWorktree, "frontend", "app"), { recursive: true });
+      writeFileSync(join(taskWorktree, "frontend", "app", `${taskId}.txt`), `${taskId}\n`);
+      gitIn(taskWorktree, ["add", "-A"]);
+      gitIn(taskWorktree, ["commit", "-qm", `task ${taskId}`]);
+      return {
+        commitSha: gitIn(taskWorktree, ["rev-parse", "HEAD"]),
+        sessionId: `ses_${taskId}`,
+        usage: { input: 10, output: 5, total: 15 },
+        finalText: "done",
+        role: "implement",
+      };
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "iteration",
+      feedbackIds,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/simulated parallel task failure/);
+    expect(h.calls.validate).toHaveLength(0);
+    const artifact = stageArtifact(iterationId, "implement")!;
+    expect(artifact.status).toBe("failed");
+    expect(artifact.tasks).toHaveLength(3);
+    const rows = listTaskRuns(iterationId, 0);
+    expect(rows.map((r) => r.taskId)).toEqual(["core-theme", "setup-flow", "integration"]);
+    expect(rows.map((r) => r.status)).toEqual(["success", "failed", "success"]);
+    expect(rows[1]!.error).toMatch(/simulated parallel task failure/);
+    expect(artifact.taskParallelism).toMatchObject({
+      requested: true,
+      engaged: true,
+      baseSha,
+    });
+    expect(artifact.taskParallelism.cleanup.removed.sort()).toEqual([
+      "core-theme",
+      "integration",
+      "setup-flow",
+    ]);
+    const snapshots = artifact.taskParallelism.taskWorktreeSnapshots as Array<{
+      ref: string;
+      commitSha: string;
+    }>;
+    expect(snapshots).toHaveLength(1);
+    expect(gitIn(wt, ["rev-parse", snapshots[0]!.ref])).toBe(snapshots[0]!.commitSha);
+    for (const taskWt of worktreesSeen) expect(existsSync(taskWt)).toBe(false);
+    expect(gitIn(wt, ["rev-parse", "HEAD"])).toBe(baseSha);
+    expect(gitIn(wt, ["status", "--porcelain"])).toBe("");
+    expect(h.calls.stage).toEqual([]);
   });
 });

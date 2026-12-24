@@ -1,0 +1,346 @@
+{
+  "runId": "R-001",
+  "generatedAt": "2026-12-24T09:37:58.477Z",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "disclosures": {
+    "implementMode": "legacy",
+    "taskParallelism": "off",
+    "replications": 1,
+    "planTimeoutMs": 900000,
+    "planTimeoutNote": "raised from 300s production default via BUILDER_PLAN_TIMEOUT_MS; discovery turns otherwise time out mid-generation",
+    "servingLayerFaked": [
+      "postgres provisioning",
+      "preview seed",
+      "candidate stage/promote/discard",
+      "screenshot capture",
+      "candidate spec-apply",
+      "vision review"
+    ],
+    "servingLayerReal": [
+      "plan",
+      "implement",
+      "validation gates",
+      "scope checks",
+      "recordVersion"
+    ]
+  },
+  "verdictCounts": {
+    "supported": 1,
+    "rejected": 2,
+    "inconclusive": 1,
+    "notEvaluated": 44,
+    "total": 48
+  },
+  "answersToOverarchingQuestions": {
+    "q1_understand_and_generate_correctly": {
+      "verdicts": [
+        "rejected",
+        "supported",
+        "not_evaluated",
+        "not_evaluated",
+        "not_evaluated",
+        "not_evaluated"
+      ],
+      "summary": "See per-experiment cards R1.x/R3.x/R2.x/R5.x/R6.x. Specification reproducibility (R1.1), ambiguity handling (R1.2), domain coverage (R3.1), structural integrity (R3.2/R3.3) and dashboard semantics (R3.4) jointly determine this answer; human/business acceptance beyond spec+source proxies was not executed."
+    },
+    "q2_genuinely_designed_experiences": {
+      "verdicts": [
+        "not_evaluated",
+        "not_evaluated",
+        "not_evaluated"
+      ],
+      "summary": "See R4.x cards. Structural proxies (navigation, view archetypes, layout/theme, dashboard composition) are measured from generated specs/source; human task-completion/usability instruments are packaged as blinded manual packets but no human scores exist yet, so experience-level claims remain proxy-bound."
+    }
+  },
+  "experiments": [
+    {
+      "id": "R1.1",
+      "title": "Repeated discovery",
+      "track": "Track 1 — reasoning",
+      "verdict": "rejected"
+    },
+    {
+      "id": "R1.2",
+      "title": "Ambiguity sensitivity",
+      "track": "Track 1 — reasoning",
+      "verdict": "supported"
+    },
+    {
+      "id": "R1.3",
+      "title": "Requirement complexity",
+      "track": "Track 1 — reasoning",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R1.4",
+      "title": "Contradictory requirements",
+      "track": "Track 1 — reasoning",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R1.5",
+      "title": "Requirement provenance",
+      "track": "Track 1 — reasoning",
+      "verdict": "rejected"
+    },
+    {
+      "id": "R1.6",
+      "title": "Specification perturbation",
+      "track": "Track 1 — reasoning",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R2.1",
+      "title": "Repository context",
+      "track": "Track 2 — baseline comprehension",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R2.2",
+      "title": "Component discovery",
+      "track": "Track 2 — baseline comprehension",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R2.3",
+      "title": "Dependency comprehension",
+      "track": "Track 2 — baseline comprehension",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R2.4",
+      "title": "Existing behaviour preservation",
+      "track": "Track 2 — baseline comprehension",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R2.5",
+      "title": "Architecture modification",
+      "track": "Track 2 — baseline comprehension",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R3.1",
+      "title": "Domain generation",
+      "track": "Track 3 — business correctness",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R3.2",
+      "title": "Entity integrity",
+      "track": "Track 3 — business correctness",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R3.3",
+      "title": "Workflow integrity",
+      "track": "Track 3 — business correctness",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R3.4",
+      "title": "Dashboard semantics",
+      "track": "Track 3 — business correctness",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R3.5",
+      "title": "Cross-feature consistency",
+      "track": "Track 3 — business correctness",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R3.6",
+      "title": "Baseline preservation",
+      "track": "Track 3 — business correctness",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R3.7",
+      "title": "Generated code maintainability",
+      "track": "Track 3 — business correctness",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.1",
+      "title": "Shell flexibility",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.2",
+      "title": "Navigation generation",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.3",
+      "title": "Dashboard intelligence",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.4",
+      "title": "Page archetypes",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.5",
+      "title": "Cross-entity experiences",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.6",
+      "title": "Layout composition",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.7",
+      "title": "Interaction diversity",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.8",
+      "title": "Responsive experience",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.9",
+      "title": "Visual consistency",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R4.10",
+      "title": "Structural customization",
+      "track": "Track 4 — workspace experience",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R5.1",
+      "title": "Simple additive change",
+      "track": "Track 5 — application evolution",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R5.2",
+      "title": "Existing component modification",
+      "track": "Track 5 — application evolution",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R5.3",
+      "title": "Cross-entity change",
+      "track": "Track 5 — application evolution",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R5.4",
+      "title": "Workflow modification",
+      "track": "Track 5 — application evolution",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R5.5",
+      "title": "Structural UI change",
+      "track": "Track 5 — application evolution",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R5.6",
+      "title": "Contradictory feedback",
+      "track": "Track 5 — application evolution",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R5.7",
+      "title": "Multi-turn customization",
+      "track": "Track 5 — application evolution",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R5.8",
+      "title": "Reversal",
+      "track": "Track 5 — application evolution",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R6.1",
+      "title": "Domain generalization",
+      "track": "Track 6 — generalization & reliability",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R6.2",
+      "title": "Complexity scaling",
+      "track": "Track 6 — generalization & reliability",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R6.3",
+      "title": "Unfamiliar domain",
+      "track": "Track 6 — generalization & reliability",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R6.4",
+      "title": "Repeated generation",
+      "track": "Track 6 — generalization & reliability",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R6.5",
+      "title": "Long customization sequences",
+      "track": "Track 6 — generalization & reliability",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R6.6",
+      "title": "Recovery correctness",
+      "track": "Track 6 — generalization & reliability",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "R6.7",
+      "title": "Model sensitivity",
+      "track": "Track 6 — generalization & reliability",
+      "verdict": "inconclusive"
+    },
+    {
+      "id": "R6.8",
+      "title": "Requirement distribution shift",
+      "track": "Track 6 — generalization & reliability",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "FP-relation",
+      "title": "Wrong entity relationship",
+      "track": "Cross-cutting — failure propagation",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "FP-transition",
+      "title": "Missing workflow transition",
+      "track": "Cross-cutting — failure propagation",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "FP-dashboard",
+      "title": "Incorrect dashboard definition",
+      "track": "Cross-cutting — failure propagation",
+      "verdict": "not_evaluated"
+    },
+    {
+      "id": "FP",
+      "title": "Failure propagation summary",
+      "track": "Cross-cutting — failure propagation",
+      "verdict": "not_evaluated"
+    }
+  ],
+  "manualPackets": []
+}

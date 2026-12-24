@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { getDb, runMigrations } from "./db";
 
@@ -247,23 +248,393 @@ export function transitionIteration(id: number, to: IterationStatus, patch: Iter
   apply();
 }
 
+interface CycleRow {
+  id: number;
+  cycle_id: string;
+  iteration_id: number;
+  cycle_number: number;
+  trigger_kind: string;
+  trigger_from_execution_id: string | null;
+  spec_revision_id: number | null;
+  status: string;
+  reason: string | null;
+}
+
+export interface StageExecutionTrigger {
+  triggerExecutionId?: string | null;
+  triggerKind?: string | null;
+  specRevisionId?: number | null;
+  /** Allow non-canonical stage names such as `override`. */
+  allowCustomStage?: boolean;
+}
+
+export interface GenerationCycle {
+  id: number;
+  cycleId: string;
+  iterationId: number;
+  cycleNumber: number;
+  triggerKind: string;
+  triggerFromExecutionId: string | null;
+  specRevisionId: number | null;
+  status: string;
+}
+
+function newCycleId(): string {
+  return `gen_${randomUUID().replace(/-/g, "")}`;
+}
+
+function newStageExecutionId(): string {
+  return `ste_${randomUUID().replace(/-/g, "")}`;
+}
+
+function mapCycle(row: CycleRow): GenerationCycle {
+  return {
+    id: row.id,
+    cycleId: row.cycle_id,
+    iterationId: row.iteration_id,
+    cycleNumber: row.cycle_number,
+    triggerKind: row.trigger_kind,
+    triggerFromExecutionId: row.trigger_from_execution_id,
+    specRevisionId: row.spec_revision_id,
+    status: row.status,
+  };
+}
+
+function cycleRowForIteration(db: Database.Database, iterationId: number): CycleRow | null {
+  const iter = db
+    .prepare("SELECT current_cycle_id FROM customization_iterations WHERE id = ?")
+    .get(iterationId) as { current_cycle_id: number | null } | undefined;
+  if (!iter || iter.current_cycle_id === null) return null;
+  const row = db
+    .prepare("SELECT * FROM generation_cycles WHERE id = ?")
+    .get(iter.current_cycle_id) as CycleRow | undefined;
+  return row ?? null;
+}
+
+/** Parse artifact JSON quickly without throwing on malformed legacy data. */
+function parseArtifactForFailure(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A stage row can be marked passed even when its artifact records a
+ * correction trigger (gates ok=false, review blocking defects). Treat both
+ * status=failed and those artifact failures as retry causes.
+ */
+export function stageArtifactIndicatesFailure(
+  stage: string,
+  artifact: Record<string, unknown> | null,
+  status?: string
+): boolean {
+  if (status === "failed") return true;
+  if (!artifact) return false;
+  if (stage === "gates") {
+    const failures = artifact.failures;
+    return artifact.ok === false || (Array.isArray(failures) && failures.length > 0);
+  }
+  if (stage === "review") {
+    const blocking = artifact.blockingDefectIds;
+    return (
+      artifact.acceptanceFailed === true ||
+      artifact.verdict === "correction" ||
+      (Array.isArray(blocking) && blocking.length > 0)
+    );
+  }
+  return false;
+}
+
+export interface FailedStageExecution {
+  stageId: number;
+  executionId: string;
+  stage: string;
+  attempt: number;
+  cycleId: number;
+}
+
+/**
+ * Most recent failure stage execution for an iteration, optionally limited to
+ * rows before a given attempts boundary/cycle. Used to link retries and fresh
+ * cycles to the exact failure that caused them.
+ */
+export function findLatestFailureExecution(
+  iterationId: number,
+  opts: { beforeStageId?: number; cycleId?: number | null } = {}
+): FailedStageExecution | null {
+  runMigrations();
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, execution_id, stage, attempt, status, artifact_json, cycle_id
+         FROM iteration_stages
+        WHERE iteration_id = ?
+          AND execution_id IS NOT NULL
+          ${opts.cycleId !== undefined && opts.cycleId !== null ? "AND cycle_id = ?" : ""}
+          ${opts.beforeStageId !== undefined ? "AND id < ?" : ""}
+        ORDER BY id DESC`
+    )
+    .all(
+      iterationId,
+      ...(opts.cycleId !== undefined && opts.cycleId !== null ? [opts.cycleId] : []),
+      ...(opts.beforeStageId !== undefined ? [opts.beforeStageId] : [])
+    ) as Array<{
+    id: number;
+    execution_id: string;
+    stage: string;
+    attempt: number;
+    status: string;
+    artifact_json: string | null;
+    cycle_id: number | null;
+  }>;
+  for (const row of rows) {
+    const artifact = parseArtifactForFailure(row.artifact_json);
+    if (stageArtifactIndicatesFailure(row.stage, artifact, row.status)) {
+      return {
+        stageId: row.id,
+        executionId: row.execution_id,
+        stage: row.stage,
+        attempt: row.attempt,
+        cycleId: row.cycle_id ?? 0,
+      };
+    }
+  }
+  return null;
+}
+
+export function getCurrentGenerationCycle(iterationId: number): GenerationCycle | null {
+  runMigrations();
+  const row = cycleRowForIteration(getDb(), iterationId);
+  return row ? mapCycle(row) : null;
+}
+
+/**
+ * Create a fresh generation cycle (retryEscalated / operator retry). Attempt
+ * numbers can legally restart at 0 because every stage row also carries this
+ * cycle identity.
+ */
+export function startGenerationCycle(
+  iterationId: number,
+  opts: {
+    triggerKind?: string;
+    triggerFromExecutionId?: string | null;
+    specRevisionId?: number | null;
+    reason?: string | null;
+  } = {}
+): GenerationCycle {
+  runMigrations();
+  if (!getIterationRow(iterationId)) throw new Error(`unknown iteration id ${iterationId}`);
+  const db = getDb();
+  const create = db.transaction((): GenerationCycle => {
+    const max = db
+      .prepare("SELECT MAX(cycle_number) AS n FROM generation_cycles WHERE iteration_id = ?")
+      .get(iterationId) as { n: number | null };
+    const cycleNumber = (max.n ?? 0) + 1;
+    const cycleId = newCycleId();
+    const inserted = db
+      .prepare(
+        `INSERT INTO generation_cycles
+           (cycle_id, iteration_id, cycle_number, trigger_kind, trigger_from_execution_id, spec_revision_id, reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         RETURNING *`
+      )
+      .get(
+        cycleId,
+        iterationId,
+        cycleNumber,
+        opts.triggerKind ?? "retry",
+        opts.triggerFromExecutionId ?? null,
+        opts.specRevisionId ?? null,
+        opts.reason ?? null
+      ) as CycleRow;
+    db.prepare("UPDATE customization_iterations SET current_cycle_id = ? WHERE id = ?").run(
+      inserted.id,
+      iterationId
+    );
+    return mapCycle(inserted);
+  });
+  return create();
+}
+
+function ensureCycleForStage(
+  db: Database.Database,
+  iterationId: number,
+  opts: StageExecutionTrigger
+): CycleRow {
+  const existing = cycleRowForIteration(db, iterationId);
+  if (existing) return existing;
+  // Legacy iterations only get a cycle lazily when their next stage starts.
+  const max = db
+    .prepare("SELECT MAX(cycle_number) AS n FROM generation_cycles WHERE iteration_id = ?")
+    .get(iterationId) as { n: number | null };
+  const cycleNumber = (max.n ?? 0) + 1;
+  const cycleId = newCycleId();
+  const inserted = db
+    .prepare(
+      `INSERT INTO generation_cycles
+         (cycle_id, iteration_id, cycle_number, trigger_kind, trigger_from_execution_id, spec_revision_id)
+       VALUES (?, ?, ?, ?, ?, ?)
+       RETURNING *`
+    )
+    .get(
+      cycleId,
+      iterationId,
+      cycleNumber,
+      opts.triggerKind ?? "initial",
+      opts.triggerExecutionId ?? null,
+      opts.specRevisionId ?? null
+    ) as CycleRow;
+  db.prepare("UPDATE customization_iterations SET current_cycle_id = ? WHERE id = ?").run(
+    inserted.id,
+    iterationId
+  );
+  return inserted;
+}
+
+export function recordStageExecutionEdge(args: {
+  fromStageId?: number | null;
+  toStageId?: number | null;
+  fromExecutionId: string;
+  toExecutionId: string;
+  relation: string;
+}): void {
+  try {
+    runMigrations();
+    getDb()
+      .prepare(
+        `INSERT OR IGNORE INTO stage_execution_edges
+           (from_stage_id, to_stage_id, from_execution_id, to_execution_id, relation)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(
+        args.fromStageId ?? null,
+        args.toStageId ?? null,
+        args.fromExecutionId,
+        args.toExecutionId,
+        args.relation
+      );
+  } catch {
+    // Lineage is best-effort after the stage row itself; never block a stage.
+  }
+}
+
+/** Populate iteration_stages.run_id for an agent turn that ran this stage. */
+export function linkStageAgentRun(stageId: number, agentRunId: number): void {
+  try {
+    runMigrations();
+    getDb()
+      .prepare("UPDATE iteration_stages SET run_id = ? WHERE id = ?")
+      .run(agentRunId, stageId);
+  } catch {
+    // Telemetry link is best-effort.
+  }
+}
+
+export function getStageExecutionId(stageId: number): string | null {
+  runMigrations();
+  const row = getDb()
+    .prepare("SELECT execution_id FROM iteration_stages WHERE id = ?")
+    .get(stageId) as { execution_id?: string | null } | undefined;
+  return row?.execution_id ?? null;
+}
+
 /**
  * Open a stage: insert its `running` write-ahead row and point the
  * iteration's `phase`/`attempt` at it. Returns the stage row id.
+ *
+ * Also assigns a globally unique execution_id and cycle_id, and records
+ * explicit causal edges: retries link to the latest failed gates/review
+ * execution; consecutive stages in the same attempt get a `follows_stage`
+ * edge; fresh cycles link back to the causing failure.
  */
-export function startStage(iterationId: number, attempt: number, stage: string): number {
+export function startStage(
+  iterationId: number,
+  attempt: number,
+  stage: string,
+  opts: StageExecutionTrigger = {}
+): number {
   checkAttempt(attempt);
-  if (!(ITERATION_STAGES as readonly string[]).includes(stage)) {
+  if (
+    !(ITERATION_STAGES as readonly string[]).includes(stage) &&
+    !opts.allowCustomStage
+  ) {
     throw new Error(`unknown iteration stage ${JSON.stringify(stage)}`);
   }
   if (!getIterationRow(iterationId)) throw new Error(`unknown iteration id ${iterationId}`);
   const db = getDb();
   const insert = db.transaction((): number => {
+    const cycle = ensureCycleForStage(db, iterationId, opts);
+    const executionId = newStageExecutionId();
+    const failure = findLatestFailureExecution(iterationId, { cycleId: cycle.id });
+    const cycleTrigger =
+      cycle.trigger_from_execution_id && stage === "plan" && attempt === 0
+        ? cycle.trigger_from_execution_id
+        : null;
+    const triggerExecutionId =
+      opts.triggerExecutionId ?? cycleTrigger ?? failure?.executionId ?? null;
+    const triggerKind =
+      opts.triggerKind ??
+      (cycleTrigger
+        ? cycle.trigger_kind
+        : failure && attempt > 0
+          ? "caused_retry"
+          : null);
+    const previous = db
+      .prepare(
+        `SELECT id, execution_id, stage FROM iteration_stages
+          WHERE iteration_id = ? AND cycle_id = ? AND attempt = ?
+          ORDER BY id DESC LIMIT 1`
+      )
+      .get(iterationId, cycle.id, attempt) as
+      | { id: number; execution_id: string | null; stage: string }
+      | undefined;
     const row = db
       .prepare(
-        "INSERT INTO iteration_stages (iteration_id, attempt, stage, status) VALUES (?, ?, ?, 'running') RETURNING id"
+        `INSERT INTO iteration_stages
+           (iteration_id, attempt, stage, status, execution_id, cycle_id,
+            trigger_execution_id, trigger_kind)
+         VALUES (?, ?, ?, 'running', ?, ?, ?, ?)
+         RETURNING id`
       )
-      .get(iterationId, attempt, stage) as { id: number };
+      .get(
+        iterationId,
+        attempt,
+        stage,
+        executionId,
+        cycle.id,
+        triggerExecutionId,
+        triggerKind
+      ) as { id: number };
+    if (triggerExecutionId && triggerExecutionId !== executionId) {
+      const triggerRow = db
+        .prepare("SELECT id FROM iteration_stages WHERE execution_id = ?")
+        .get(triggerExecutionId) as { id: number } | undefined;
+      const relation = cycleTrigger
+        ? "fresh_cycle_after_escalation"
+        : "caused_retry";
+      recordStageExecutionEdge({
+        fromStageId: triggerRow?.id ?? null,
+        toStageId: row.id,
+        fromExecutionId: triggerExecutionId,
+        toExecutionId: executionId,
+        relation,
+      });
+    }
+    if (previous?.execution_id && previous.stage !== stage) {
+      recordStageExecutionEdge({
+        fromStageId: previous.id,
+        toStageId: row.id,
+        fromExecutionId: previous.execution_id,
+        toExecutionId: executionId,
+        relation: "follows_stage",
+      });
+    }
     db.prepare("UPDATE customization_iterations SET phase = ?, attempt = ? WHERE id = ?").run(
       stage,
       attempt,
@@ -333,12 +704,27 @@ export function failStage(stageId: number, error: string, artifact?: unknown): v
 export function resumePoint(iterationId: number): { attempt: number; stage: string } | null {
   const iteration = getIterationRow(iterationId);
   if (!iteration) return null;
+  // Newer DBs have a current generation cycle; restrict resume lookup to it
+  // so a fresh cycle that reset attempt=0 never inherits old-cycle stages.
+  const cycle = getDb()
+    .prepare("SELECT current_cycle_id FROM customization_iterations WHERE id = ?")
+    .get(iterationId) as { current_cycle_id?: number | null } | undefined;
   const currentAttempt = typeof iteration.attempt === "number" ? iteration.attempt : 0;
+  const cycleFilter =
+    cycle?.current_cycle_id !== null && cycle?.current_cycle_id !== undefined
+      ? "cycle_id = ?"
+      : "cycle_id IS NULL";
   const rows = getDb()
     .prepare(
-      "SELECT stage, status FROM iteration_stages WHERE iteration_id = ? AND attempt = ? ORDER BY id ASC"
+      `SELECT stage, status FROM iteration_stages
+        WHERE iteration_id = ? AND attempt = ? AND ${cycleFilter}
+        ORDER BY id ASC`
     )
-    .all(iterationId, currentAttempt) as { stage: string; status: string }[];
+    .all(
+      ...(cycle?.current_cycle_id !== null && cycle?.current_cycle_id !== undefined
+        ? [iterationId, currentAttempt, cycle.current_cycle_id]
+        : [iterationId, currentAttempt])
+    ) as { stage: string; status: string }[];
   // Latest row per stage wins: a rerun supersedes its earlier failed row.
   const latestStatusByStage = new Map<string, string>();
   for (const row of rows) latestStatusByStage.set(row.stage, row.status);

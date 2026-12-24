@@ -1,0 +1,1536 @@
+[
+  {
+    "arm": "legacy",
+    "implementMode": "legacy",
+    "taskParallelism": "off",
+    "slug": "bench-legacy",
+    "orgId": 1,
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "baselineSha": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "startedAt": "2026-12-24T07:21:41.276Z",
+    "generate": {
+      "wallMs": 507697,
+      "ok": false,
+      "error": "generation paused at stage capture: capture: unsupported review target(s) for bench-legacy: \"/orgs/[orgId]/app/setup\" (route \"/orgs/[orgId]/app/setup\" names entity \"setup\" which is not declared in the App Spec); \"open_orders\" (no canonical page key, App Spec entity, or route matches); use canonical page keys (dashboard, my-tasks, reports, first-list, settings) or App Spec entity keys/routes",
+      "iterationId": 1,
+      "versionId": null
+    },
+    "feedback": {
+      "message": "Two changes to the wholesale app: (1) On the dashboard, add a 'Low stock' panel listing coffee products priced under 20 per kilogram, showing each product's roast level. (2) On the customers list, add a search box that filters customers by business name as you type, and show the matching count. Keep everything else unchanged.",
+      "iterationId": null,
+      "wallMs": null,
+      "status": null,
+      "error": null
+    },
+    "iterations": [
+      {
+        "id": 1,
+        "status": "paused",
+        "phase": "capture",
+        "attempt": 0,
+        "error": "capture: unsupported review target(s) for bench-legacy: \"/orgs/[orgId]/app/setup\" (route \"/orgs/[orgId]/app/setup\" names entity \"setup\" which is not declared in the App Spec); \"open_orders\" (no canonical page key, App Spec entity, or route matches); use canonical page keys (dashboard, my-tasks, reports, first-list, settings) or App Spec entity keys/routes",
+        "version_id": 1,
+        "created_at": "2026-12-24T07:21:41.425Z"
+      }
+    ],
+    "stagesByIteration": {
+      "1": [
+        {
+          "stage": "plan",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 287962,
+          "error": null,
+          "artifact": {
+            "tasks": [
+              {
+                "id": "core-theme",
+                "title": "Apply copper-and-cream theme and commit app spec",
+                "objective": "Commit the validated App Spec and seed data, then apply the full app.theme design system through scoped CSS tokens and shared styling so the preview visibly matches the Copper Kettle palette, typography, density, and radius.",
+                "ownedPaths": [
+                  "app-spec/app.json",
+                  "app-spec/seed.json",
+                  "frontend/lib/app-theme.ts",
+                  "frontend/lib/app-theme.test.ts",
+                  "frontend/components/app/app-theme-style.tsx",
+                  "frontend/components/app/app.module.css",
+                  "frontend/components/ui/ui.module.css",
+                  "frontend/app/globals.css"
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/setup",
+                  "/orgs/[orgId]/app/wholesale_order",
+                  "/orgs/[orgId]/app/wholesale_customer",
+                  "/orgs/[orgId]/app/coffee_product"
+                ],
+                "reuseComponents": [
+                  "AppSpecProvider",
+                  "AppThemeStyle",
+                  "AppDashboard",
+                  "AppEntityView",
+                  "Card",
+                  "Button",
+                  "Page",
+                  "PageHeader"
+                ],
+                "acceptanceCriteria": [
+                  "app-spec/app.json contains the validated blueprint App Spec unchanged and app-spec/seed.json contains the four products and three customers.",
+                  "appThemeCss emits every light and dark palette token, sans typography, comfortable density, and rounded radius for the brief theme.",
+                  "The org app shell displays the copper-and-cream light theme and a coherent dark variant with readable contrast and no baseline palette override.",
+                  "Theme output rejects invalid values and creates no CSS injection surface."
+                ],
+                "testDescriptors": [
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app-theme.test.ts",
+                    "expectation": "appThemeCss emits all seven light and dark palette variables plus sans typography, comfortable spacing, and rounded radius, and returns an empty string for invalid themes.",
+                    "command": "npm --prefix frontend run test:unit -- lib/app-theme.test.ts"
+                  },
+                  {
+                    "kind": "smoke",
+                    "target": "app-spec/app.json",
+                    "expectation": "The spec parses as valid App Spec v1 and matches the validated blueprint for theme, entities, views, workflow, dashboard, navigation, and rules."
+                  },
+                  {
+                    "kind": "typecheck",
+                    "target": "frontend",
+                    "expectation": "TypeScript typecheck passes after spec and theme changes.",
+                    "command": "npm --prefix frontend run typecheck"
+                  },
+                  {
+                    "kind": "build",
+                    "target": "frontend",
+                    "expectation": "Production Next.js build succeeds with the committed app spec and customized theme.",
+                    "command": "npm --prefix frontend run build"
+                  }
+                ]
+              },
+              {
+                "id": "setup-flow",
+                "title": "Build wholesale setup form and import flow",
+                "objective": "Add an idempotent setup form that preloads the brief's coffee products and wholesale customers, validates required fields, and creates only missing entity records through the existing App Spec API without deleting or overwriting persisted records.",
+                "ownedPaths": [
+                  "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                  "frontend/components/app/setup-form.tsx",
+                  "frontend/components/app/setup-form.module.css",
+                  "frontend/components/app/setup-form.test.tsx",
+                  "frontend/lib/app/setup.ts",
+                  "frontend/lib/app/setup.test.ts"
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app/setup",
+                  "coffee_product",
+                  "wholesale_customer"
+                ],
+                "reuseComponents": [
+                  "Button",
+                  "TextField",
+                  "Card",
+                  "Page",
+                  "PageHeader",
+                  "EmptyState",
+                  "ErrorState",
+                  "Loading"
+                ],
+                "acceptanceCriteria": [
+                  "The setup page renders Current Coffee Products and Current Wholesale Customers sections with the specified columns and preloaded seed rows.",
+                  "Required fields are validated with accessible errors before submission, and currency values are submitted as valid numeric values.",
+                  "Submit creates missing coffee_product and wholesale_customer records through createAppRecord and skips records already present by a stable natural key.",
+                  "Repeating submit or retrying after partial success creates no duplicates and never deletes or updates unrelated records."
+                ],
+                "testDescriptors": [
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app/setup.test.ts",
+                    "expectation": "Setup helpers validate required rows, normalize values, identify existing records by natural key, and produce create-only payloads with no delete operations.",
+                    "command": "npm --prefix frontend run test:unit -- lib/app/setup.test.ts"
+                  },
+                  {
+                    "kind": "component",
+                    "target": "frontend/components/app/setup-form.test.tsx",
+                    "expectation": "The form renders four product rows and three customer rows, blocks empty required cells with accessible validation messages, and submits valid rows with success counts.",
+                    "command": "npm --prefix frontend run test:unit -- components/app/setup-form.test.tsx"
+                  },
+                  {
+                    "kind": "component",
+                    "target": "frontend/components/app/setup-form.test.tsx",
+                    "expectation": "Retrying setup after full or partial success creates only missing records and preserves all existing records without duplicates.",
+                    "command": "npm --prefix frontend run test:unit -- components/app/setup-form.test.tsx"
+                  },
+                  {
+                    "kind": "typecheck",
+                    "target": "frontend",
+                    "expectation": "TypeScript typecheck passes for the new setup route, form, helpers, and tests.",
+                    "command": "npm --prefix frontend run typecheck"
+                  },
+                  {
+                    "kind": "build",
+                    "target": "frontend",
+                    "expectation": "Production Next.js build includes the setup route without route conflicts with the dynamic entity page.",
+                    "command": "npm --prefix frontend run build"
+                  }
+                ]
+              },
+              {
+                "id": "integration",
+                "title": "Integrate dashboard, tables, workflow, and preview coverage",
+                "objective": "Wire the setup entry point into the app dashboard, verify open-orders filtering and wholesale table/workflow behavior against the reconciled spec, and add targeted preview coverage without altering backend or data.",
+                "ownedPaths": [
+                  "frontend/components/app/app-dashboard.tsx",
+                  "frontend/components/app/app-dashboard.test.tsx",
+                  "frontend/components/app/entity-view.tsx",
+                  "frontend/components/app/entity-views.tsx",
+                  "frontend/components/app/entity-views.test.tsx",
+                  "frontend/lib/app/dashboard.ts",
+                  "frontend/lib/app/dashboard.test.ts",
+                  "frontend/e2e/copper-kettle-wholesale.spec.ts"
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/setup",
+                  "/orgs/[orgId]/app/wholesale_order",
+                  "/orgs/[orgId]/app/wholesale_customer",
+                  "/orgs/[orgId]/app/coffee_product"
+                ],
+                "reuseComponents": [
+                  "AppDashboard",
+                  "AppEntityView",
+                  "EntityViews",
+                  "RecordForm",
+                  "WorkflowStatusBadge",
+                  "Card",
+                  "EmptyState",
+                  "Button"
+                ],
+                "acceptanceCriteria": [
+                  "The app dashboard shows the Open Wholesale Orders card using the pending/roasted filter and orders_table view, excluding delivered orders.",
+                  "The dashboard exposes a clear link to the wholesale setup form without adding non-brief navigation or domain features.",
+                  "Wholesale tables render the configured columns, relations resolve to related record titles, and order status transitions follow pending to roasted to delivered only.",
+                  "Targeted preview coverage confirms navigation, dashboard filtering, table views, setup submission idempotency, and order workflow on the applied spec."
+                ],
+                "testDescriptors": [
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app/dashboard.test.ts",
+                    "expectation": "listRecordsForCard returns only pending and roasted wholesale orders for the open_orders card, excludes delivered orders, applies orders_table configuration, and respects the limit.",
+                    "command": "npm --prefix frontend run test:unit -- lib/app/dashboard.test.ts"
+                  },
+                  {
+                    "kind": "component",
+                    "target": "frontend/components/app/app-dashboard.test.tsx",
+                    "expectation": "The app dashboard renders the Open Wholesale Orders card with only open orders, shows an empty state when none are open, and links to the setup form.",
+                    "command": "npm --prefix frontend run test:unit -- components/app/app-dashboard.test.tsx"
+                  },
+                  {
+                    "kind": "component",
+                    "target": "frontend/components/app/entity-views.test.tsx",
+                    "expectation": "The wholesale table views render specified columns, relation values, and workflow statuses, including the default pending status for new orders.",
+                    "command": "npm --prefix frontend run test:unit -- components/app/entity-views.test.tsx"
+                  },
+                  {
+                    "kind": "e2e",
+                    "target": "frontend/e2e/copper-kettle-wholesale.spec.ts",
+                    "expectation": "On the preview, the Copper Kettle app shows the three wholesale navigation destinations, the Open Wholesale Orders dashboard card, table views, the setup form, and order creation/transition behavior with delivered orders excluded from open orders.",
+                    "command": "npm --prefix frontend run e2e -- e2e/copper-kettle-wholesale.spec.ts"
+                  },
+                  {
+                    "kind": "typecheck",
+                    "target": "frontend",
+                    "expectation": "TypeScript typecheck passes after integration changes.",
+                    "command": "npm --prefix frontend run typecheck"
+                  },
+                  {
+                    "kind": "build",
+                    "target": "frontend",
+                    "expectation": "Production Next.js build succeeds with all dashboard, entity, setup, and test integration changes.",
+                    "command": "npm --prefix frontend run build"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "stage": "implement",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 198201,
+          "error": null,
+          "artifact": {
+            "commitSha": "4a94171c15daf86789dd72924afd2a4273377561",
+            "implementMode": "legacy",
+            "taskCount": 1,
+            "tasks": [
+              {
+                "runId": 1,
+                "taskId": "contract",
+                "index": 0,
+                "commitSha": "4a94171c15daf86789dd72924afd2a4273377561",
+                "contextChars": 0,
+                "promptChars": 48186,
+                "usage": {
+                  "input": 203502,
+                  "output": 12843,
+                  "total": 216345
+                },
+                "telemetry": {
+                  "toolCalls": 32,
+                  "editToolCalls": 0,
+                  "effectiveEditCalls": 7,
+                  "mutationEvents": 7,
+                  "mutationPaths": [
+                    "frontend/lib/app/setup.ts",
+                    "frontend/components/app/app-setup.tsx",
+                    "frontend/components/app/entity-records-cache.ts",
+                    "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                    "frontend/components/app/app-dashboard.tsx",
+                    "frontend/components/app/app.module.css",
+                    "frontend/components/shell/sidebar.tsx",
+                    "frontend/lib/app-theme.ts",
+                    "frontend/components/app/entity-views.tsx",
+                    "frontend/components/shell/shell.module.css",
+                    "frontend/lib/app/setup.test.ts"
+                  ]
+                },
+                "artifactPath": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/legacy/data/task-runs/1/attempt-0/001-contract.json"
+              }
+            ]
+          }
+        },
+        {
+          "stage": "gates",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 21415,
+          "error": null,
+          "artifact": {
+            "ok": true,
+            "commitSha": "4a94171c15daf86789dd72924afd2a4273377561",
+            "failures": [],
+            "validationChecks": [
+              {
+                "name": "diff-guard",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 4
+              },
+              {
+                "name": "secret-scan",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 7
+              },
+              {
+                "name": "migration-safety",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 3
+              },
+              {
+                "name": "app-spec",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 2
+              },
+              {
+                "name": "gofumpt",
+                "ok": true,
+                "status": "skipped",
+                "durationMs": 0
+              },
+              {
+                "name": "golangci-lint",
+                "ok": true,
+                "status": "skipped",
+                "durationMs": 0
+              },
+              {
+                "name": "go test",
+                "ok": true,
+                "status": "skipped",
+                "durationMs": 0
+              },
+              {
+                "name": "tsc --noEmit",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 8844
+              },
+              {
+                "name": "vitest run",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 3442
+              },
+              {
+                "name": "next build",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 11930
+              }
+            ]
+          }
+        },
+        {
+          "stage": "stage",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 9,
+          "error": null,
+          "artifact": {
+            "commitSha": "4a94171c15daf86789dd72924afd2a4273377561"
+          }
+        },
+        {
+          "stage": "capture",
+          "attempt": 0,
+          "status": "failed",
+          "durationMs": 9,
+          "error": "capture: unsupported review target(s) for bench-legacy: \"/orgs/[orgId]/app/setup\" (route \"/orgs/[orgId]/app/setup\" names entity \"setup\" which is not declared in the App Spec); \"open_orders\" (no canonical page key, App Spec entity, or route matches); use canonical page keys (dashboard, my-tasks, repo…",
+          "artifact": null
+        }
+      ]
+    },
+    "agentTotals": {
+      "runs": 3,
+      "durationMs": 473447,
+      "input": 268345,
+      "output": 27376,
+      "total": 295721,
+      "toolCalls": 71,
+      "editCalls": 7
+    },
+    "agentByStage": {
+      "plan": {
+        "runs": 2,
+        "durationMs": 287811,
+        "total": 79376
+      },
+      "implement": {
+        "runs": 1,
+        "durationMs": 185636,
+        "total": 216345
+      }
+    },
+    "agentRuns": [
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 148408,
+        "timeout_ms": 1800000,
+        "tool_calls": 24,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 36071,
+          "output": 7572,
+          "total": 43643
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 139403,
+        "timeout_ms": 1800000,
+        "tool_calls": 15,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 28772,
+          "output": 6961,
+          "total": 35733
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "implement",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 185636,
+        "timeout_ms": 1800000,
+        "tool_calls": 32,
+        "edit_calls": 7,
+        "first_edit_ms": 82863,
+        "error": null,
+        "usage_json": {
+          "input": 203502,
+          "output": 12843,
+          "total": 216345
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      }
+    ],
+    "taskRuns": [
+      {
+        "id": 1,
+        "iteration_id": 1,
+        "stage_id": 2,
+        "attempt": 0,
+        "task_id": "contract",
+        "task_index": 0,
+        "task_count": 1,
+        "status": "success",
+        "commit_sha": "4a94171c15daf86789dd72924afd2a4273377561",
+        "context_chars": 0,
+        "prompt_chars": 48186,
+        "duration_ms": 185661,
+        "input_tokens": 203502,
+        "output_tokens": 12843,
+        "total_tokens": 216345,
+        "tool_calls": 32,
+        "edit_tool_calls": 0,
+        "effective_edit_calls": 7,
+        "mutation_events": 7,
+        "mutation_paths_json": "[\"frontend/lib/app/setup.ts\",\"frontend/components/app/app-setup.tsx\",\"frontend/components/app/entity-records-cache.ts\",\"frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx\",\"frontend/components/app/app-dashboard.tsx\",\"frontend/components/app/app.module.css\",\"frontend/components/shell/sidebar.tsx\",\"fr…",
+        "artifact_path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/legacy/data/task-runs/1/attempt-0/001-contract.json",
+        "error": null,
+        "started_at": "2026-12-24T07:26:41.930Z",
+        "finished_at": "2026-12-24T07:29:47.592Z"
+      }
+    ],
+    "versions": [
+      {
+        "id": 1,
+        "commit_sha": "4a94171c15daf86789dd72924afd2a4273377561",
+        "state": "candidate",
+        "is_active": 0,
+        "api_port": 4911,
+        "web_port": 5911
+      }
+    ],
+    "worktree": {
+      "path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/legacy/data/worktrees/bench-legacy",
+      "exists": true,
+      "head": "4a94171c15daf86789dd72924afd2a4273377561",
+      "clean": true,
+      "diffShortstat": "13 files changed, 1186 insertions(+), 31 deletions(-)"
+    }
+  },
+  {
+    "arm": "tasks-seq",
+    "implementMode": "tasks",
+    "taskParallelism": "off",
+    "slug": "bench-tasks-seq",
+    "orgId": 1,
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "baselineSha": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "startedAt": "2026-12-24T07:30:09.658Z",
+    "generate": {
+      "wallMs": 170321,
+      "ok": false,
+      "error": "generation paused at stage plan: plan schema: planner did not return a valid task contract after one corrective retry: contract.tasks[2].reuseComponents: must have at most 8 entries",
+      "iterationId": 1,
+      "versionId": null
+    },
+    "feedback": {
+      "message": "Two changes to the wholesale app: (1) On the dashboard, add a 'Low stock' panel listing coffee products priced under 20 per kilogram, showing each product's roast level. (2) On the customers list, add a search box that filters customers by business name as you type, and show the matching count. Keep everything else unchanged.",
+      "iterationId": null,
+      "wallMs": null,
+      "status": null,
+      "error": null
+    },
+    "iterations": [
+      {
+        "id": 1,
+        "status": "paused",
+        "phase": "plan",
+        "attempt": 0,
+        "error": "plan schema: planner did not return a valid task contract after one corrective retry: contract.tasks[2].reuseComponents: must have at most 8 entries",
+        "version_id": null,
+        "created_at": "2026-12-24T07:30:09.884Z"
+      }
+    ],
+    "stagesByIteration": {
+      "1": [
+        {
+          "stage": "plan",
+          "attempt": 0,
+          "status": "failed",
+          "durationMs": 170190,
+          "error": "plan schema: planner did not return a valid task contract after one corrective retry: contract.tasks[2].reuseComponents: must have at most 8 entries",
+          "artifact": null
+        }
+      ]
+    },
+    "agentTotals": {
+      "runs": 2,
+      "durationMs": 169988,
+      "input": 109775,
+      "output": 13300,
+      "total": 123075,
+      "toolCalls": 26,
+      "editCalls": 0
+    },
+    "agentByStage": {
+      "plan": {
+        "runs": 2,
+        "durationMs": 169988,
+        "total": 123075
+      }
+    },
+    "agentRuns": [
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 129458,
+        "timeout_ms": 1800000,
+        "tool_calls": 24,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 96664,
+          "output": 9410,
+          "total": 106074
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 40530,
+        "timeout_ms": 1800000,
+        "tool_calls": 2,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 13111,
+          "output": 3890,
+          "total": 17001
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      }
+    ],
+    "taskRuns": [],
+    "versions": [],
+    "worktree": {
+      "path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-seq/data/worktrees/bench-tasks-seq",
+      "exists": true,
+      "head": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+      "clean": true,
+      "diffShortstat": ""
+    }
+  },
+  {
+    "arm": "tasks-par",
+    "implementMode": "tasks",
+    "taskParallelism": "on",
+    "slug": "bench-tasks-par",
+    "orgId": 1,
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "baselineSha": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "startedAt": "2026-12-24T07:33:00.709Z",
+    "generate": {
+      "wallMs": 783496,
+      "ok": false,
+      "error": "generation paused at stage implement: parallel task merge failed: task setup-flow merge failed: conflicts: frontend/e2e/app-setup.spec.ts; worktree reset to 48b0e0b9d01ebfcc945a92af022874503e93933f",
+      "iterationId": 1,
+      "versionId": null
+    },
+    "feedback": {
+      "message": "Two changes to the wholesale app: (1) On the dashboard, add a 'Low stock' panel listing coffee products priced under 20 per kilogram, showing each product's roast level. (2) On the customers list, add a search box that filters customers by business name as you type, and show the matching count. Keep everything else unchanged.",
+      "iterationId": null,
+      "wallMs": null,
+      "status": null,
+      "error": null
+    },
+    "iterations": [
+      {
+        "id": 1,
+        "status": "paused",
+        "phase": "implement",
+        "attempt": 1,
+        "error": "parallel task merge failed: task setup-flow merge failed: conflicts: frontend/e2e/app-setup.spec.ts; worktree reset to 48b0e0b9d01ebfcc945a92af022874503e93933f",
+        "version_id": null,
+        "created_at": "2026-12-24T07:33:00.973Z"
+      }
+    ],
+    "stagesByIteration": {
+      "1": [
+        {
+          "stage": "plan",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 369615,
+          "error": null,
+          "artifact": {
+            "tasks": [
+              {
+                "id": "core-theme",
+                "title": "Reconcile App Spec, seed, and Copper Kettle theme",
+                "objective": "Commit the exact brief App Spec and deterministic setup seed, then make the warm copper-and-cream light/dark theme with sans typography, comfortable density, and rounded radii govern the runtime UI through scoped CSS tokens.",
+                "ownedPaths": [
+                  "app-spec/app.json",
+                  "app-spec/seed.json",
+                  "frontend/lib/app-theme.ts",
+                  "frontend/lib/app-theme.test.ts",
+                  "frontend/components/app/app-theme-style.tsx",
+                  "frontend/app/layout.tsx",
+                  "frontend/app/globals.css",
+                  "frontend/components/ui/ui.module.css",
+                  "frontend/components/shell/shell.module.css",
+                  "frontend/components/dashboard/dashboard.module.css"
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/[entityKey]",
+                  "/orgs/[orgId]/app/setup",
+                  "wholesale_order",
+                  "wholesale_customer",
+                  "coffee_product"
+                ],
+                "reuseComponents": [
+                  "AppThemeStyle",
+                  "ThemeToggle",
+                  "OrgShell",
+                  "AppFrame",
+                  "Card",
+                  "Button",
+                  "PageHeader",
+                  "Sidebar"
+                ],
+                "acceptanceCriteria": [
+                  "app-spec/app.json is byte-for-byte equivalent in meaning to the supplied blueprint spec, with all theme values preserved.",
+                  "app-spec/seed.json contains exactly 4 coffee_products and 3 wholesale_customers from setupData under deterministic keys and no wholesale_order rows.",
+                  "appThemeCss emits all seven light and seven dark palette tokens plus typography, density spacing, and radius tokens scoped to [data-app-theme] and dark mode.",
+                  "Existing fixed palette values in the shared UI, shell, and dashboard styles are replaced or overridden by theme tokens so the customer palette is visibly honored.",
+                  "Theme contrast checks confirm at least 4.5:1 for text and accent foregrounds in both light and dark modes."
+                ],
+                "testDescriptors": [
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app-theme.test.ts",
+                    "expectation": "Theme output includes exact light/dark tokens, typography stack, rounded radii, comfortable spacing, scoping, and rejects invalid themes.",
+                    "command": "npm --prefix frontend run test:unit -- lib/app-theme.test.ts"
+                  },
+                  {
+                    "kind": "unit",
+                    "target": "app-spec/app.json and app-spec/seed.json",
+                    "expectation": "Spec matches the contract appSpec and seed has deterministic product/customer rows with no orders."
+                  },
+                  {
+                    "kind": "typecheck",
+                    "target": "frontend",
+                    "expectation": "No TypeScript errors after theme token integration.",
+                    "command": "npm --prefix frontend run typecheck"
+                  },
+                  {
+                    "kind": "build",
+                    "target": "frontend",
+                    "expectation": "Production build succeeds with theme styles applied.",
+                    "command": "npm --prefix frontend run build"
+                  },
+                  {
+                    "kind": "behavior",
+                    "target": "light and dark app shell rendering",
+                    "expectation": "Switching color mode changes app background, surface, text, accent, border, radii, spacing, and typography to the declared theme values."
+                  }
+                ]
+              },
+              {
+                "id": "setup-flow",
+                "title": "Build wholesale setup data flow",
+                "objective": "Add a setup page that loads current coffee products and wholesale customers in two validated table sections, preloads existing rows, and creates only missing records through existing App Spec record APIs without deleting or duplicating data.",
+                "ownedPaths": [
+                  "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                  "frontend/components/app/setup-flow.tsx",
+                  "frontend/components/app/setup-flow.module.css",
+                  "frontend/components/app/setup-flow.test.tsx",
+                  "frontend/lib/app/setup.ts",
+                  "frontend/lib/app/setup.test.ts",
+                  "frontend/e2e/app-setup.spec.ts"
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app/setup",
+                  "coffee_product",
+                  "wholesale_customer"
+                ],
+                "reuseComponents": [
+                  "RecordForm",
+                  "useAppSpec",
+                  "Page",
+                  "PageHeader",
+                  "Card",
+                  "Button",
+                  "TextField",
+                  "ErrorState"
+                ],
+                "acceptanceCriteria": [
+                  "The setup route renders Current Coffee Products with name, roast_level, and price_per_kg columns and Current Wholesale Customers with business_name, contact_name, email, and phone columns, using the brief descriptions and required flags.",
+                  "Existing product and customer records are loaded into the form without mutating them; rows already matching all key fields are treated as present and not submitted again.",
+                  "Submitting validates every required text/currency field, creates only missing rows with existing POST app record APIs, shows per-section progress and clear API errors, and never calls DELETE/PATCH or wipes existing data.",
+                  "A partially failed submit leaves successfully created records intact and allows retry without creating duplicate rows.",
+                  "The setup page uses the shared app theme tokens and is usable on narrow screens without horizontal overflow."
+                ],
+                "testDescriptors": [
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app/setup.test.ts",
+                    "expectation": "Row validation, normalization, existing-row matching, missing-row selection, and duplicate suppression are deterministic for both sections."
+                  },
+                  {
+                    "kind": "component",
+                    "target": "frontend/components/app/setup-flow.test.tsx",
+                    "expectation": "Both sections render exact columns, required validation blocks bad rows, existing rows are shown, only missing rows submit, and API errors are surfaced."
+                  },
+                  {
+                    "kind": "e2e",
+                    "target": "frontend/e2e/app-setup.spec.ts",
+                    "expectation": "A user can open setup, load products and customers, submit missing rows, retry safely, and see counts without duplicate or deleted records.",
+                    "command": "npm --prefix frontend run e2e -- e2e/app-setup.spec.ts"
+                  },
+                  {
+                    "kind": "typecheck",
+                    "target": "setup page, components, and helpers",
+                    "expectation": "No TypeScript errors.",
+                    "command": "npm --prefix frontend run typecheck"
+                  },
+                  {
+                    "kind": "behavior",
+                    "target": "setup API interaction",
+                    "expectation": "Only record-create calls are issued for missing rows; no delete or destructive update request occurs."
+                  }
+                ]
+              },
+              {
+                "id": "integration",
+                "title": "Wire dashboards, tables, workflows, and setup entry",
+                "objective": "Integrate the reconciled spec into the runtime dashboard, table views, relation and currency rendering, status workflow, navigation, and setup entry so the preview matches the wholesale brief end to end.",
+                "ownedPaths": [
+                  "frontend/components/app/app-dashboard.tsx",
+                  "frontend/components/app/entity-view.tsx",
+                  "frontend/components/app/entity-views.tsx",
+                  "frontend/components/app/record-detail.tsx",
+                  "frontend/components/app/record-form.tsx",
+                  "frontend/components/app/field-value.tsx",
+                  "frontend/components/app/status-badge.tsx",
+                  "frontend/lib/app/dashboard.ts",
+                  "frontend/lib/app/records.ts",
+                  "frontend/lib/app/workflow.ts",
+                  "frontend/lib/app/dashboard.test.ts",
+                  "frontend/e2e/app-wholesale.spec.ts"
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/[entityKey]",
+                  "/orgs/[orgId]/app/[entityKey]/[recordId]",
+                  "wholesale_order",
+                  "wholesale_customer",
+                  "coffee_product"
+                ],
+                "reuseComponents": [
+                  "TableView",
+                  "RecordForm",
+                  "AppRecordDetail",
+                  "WorkflowStatusBadge",
+                  "FieldValue",
+                  "useAppSpec",
+                  "Card",
+                  "PageHeader"
+                ],
+                "acceptanceCriteria": [
+                  "The app dashboard renders only the Open Wholesale Orders list card from open_orders, showing pending and roasted orders and excluding delivered orders, with links to order records and an accessible setup entry.",
+                  "Wholesale Orders table shows order_number, order_date, customer, coffee_product, quantity_kg, and status in order; customer and coffee_product resolve to titles; quantity and USD price formatting are correct.",
+                  "Wholesale Customers and Coffee Products tables show their exact spec columns, and order forms require both relations and select a default pending status.",
+                  "Order detail and list actions expose only pending -> roasted and roasted -> delivered transitions, reject invalid transitions, and treat delivered as terminal.",
+                  "Sidebar navigation lists Wholesale Orders, Wholesale Customers, and Coffee Products in spec order and links to the matching entity routes.",
+                  "No widget, workflow, entity, or action outside the brief is rendered, and no record is deleted."
+                ],
+                "testDescriptors": [
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app/dashboard.test.ts",
+                    "expectation": "Open-order filtering includes only pending and roasted records and list cards resolve entity records and limits correctly."
+                  },
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app/workflow.ts",
+                    "expectation": "Only pending -> roasted and roasted -> delivered transitions are valid; other transitions are rejected and delivered has no outgoing transition."
+                  },
+                  {
+                    "kind": "e2e",
+                    "target": "frontend/e2e/app-wholesale.spec.ts",
+                    "expectation": "Dashboard, navigation, all three tables, relation titles, USD formatting, setup entry, and status transitions work end to end with records preserved.",
+                    "command": "npm --prefix frontend run e2e -- e2e/app-wholesale.spec.ts"
+                  },
+                  {
+                    "kind": "typecheck",
+                    "target": "app dashboard and entity runtime",
+                    "expectation": "No TypeScript errors.",
+                    "command": "npm --prefix frontend run typecheck"
+                  },
+                  {
+                    "kind": "build",
+                    "target": "frontend",
+                    "expectation": "Next.js production build succeeds.",
+                    "command": "npm --prefix frontend run build"
+                  },
+                  {
+                    "kind": "smoke",
+                    "target": "/orgs/[orgId]/app and entity routes",
+                    "expectation": "Preview routes load without uncaught errors and show the themed wholesale app."
+                  },
+                  {
+                    "kind": "behavior",
+                    "target": "record mutation safety",
+                    "expectation": "Workflow and setup interactions issue no DELETE calls and never remove persisted wholesale records."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "stage": "implement",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 356487,
+          "error": null,
+          "artifact": {
+            "commitSha": "48b0e0b9d01ebfcc945a92af022874503e93933f",
+            "implementMode": "tasks",
+            "taskCount": 3,
+            "decomposed": true,
+            "taskParallelism": {
+              "requested": true,
+              "engaged": true,
+              "baseSha": "084a6b3a5b9547850f29919ddf2c21ffc389c0e5",
+              "setupCommitSha": "084a6b3a5b9547850f29919ddf2c21ffc389c0e5",
+              "mergeCommitSha": "48b0e0b9d01ebfcc945a92af022874503e93933f",
+              "appliedTaskIds": [
+                "core-theme",
+                "setup-flow",
+                "integration"
+              ],
+              "skippedTaskIds": [],
+              "taskCommitRefs": {
+                "core-theme": "refs/veyra/task-commits/bench-tasks-par/iteration-1/attempt-0/0-core-theme",
+                "setup-flow": "refs/veyra/task-commits/bench-tasks-par/iteration-1/attempt-0/1-setup-flow",
+                "integration": "refs/veyra/task-commits/bench-tasks-par/iteration-1/attempt-0/2-integration"
+              },
+              "cleanup": {
+                "removed": [
+                  "core-theme",
+                  "setup-flow",
+                  "integration"
+                ],
+                "errors": []
+              }
+            },
+            "tasks": [
+              {
+                "runId": 1,
+                "taskId": "core-theme",
+                "index": 0,
+                "commitSha": "e5e45439901bebffb6cc16ed53aa26601572f7d8",
+                "contextChars": 5976,
+                "promptChars": 68887,
+                "usage": {
+                  "input": 83435,
+                  "output": 9496,
+                  "total": 92931
+                },
+                "telemetry": {
+                  "toolCalls": 47,
+                  "editToolCalls": 12,
+                  "effectiveEditCalls": 8,
+                  "mutationEvents": 8,
+                  "mutationPaths": [
+                    "frontend/app/globals.css",
+                    "frontend/app/layout.tsx",
+                    "frontend/components/shell/shell.module.css",
+                    "frontend/lib/app-theme.ts",
+                    "frontend/lib/app-theme.test.ts"
+                  ]
+                },
+                "artifactPath": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-0/001-core-theme.json"
+              },
+              {
+                "runId": 2,
+                "taskId": "setup-flow",
+                "index": 1,
+                "commitSha": "e4c11bd3e8d93bb90a0e744a1e666cdc316822b4",
+                "contextChars": 2564,
+                "promptChars": 65579,
+                "usage": {
+                  "input": 293436,
+                  "output": 22193,
+                  "total": 315629
+                },
+                "telemetry": {
+                  "toolCalls": 51,
+                  "editToolCalls": 16,
+                  "effectiveEditCalls": 12,
+                  "mutationEvents": 12,
+                  "mutationPaths": [
+                    "frontend/lib/app/setup.ts",
+                    "frontend/components/app/setup-flow.tsx",
+                    "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                    "frontend/components/app/setup-flow.module.css",
+                    "frontend/lib/app/setup.test.ts",
+                    "frontend/components/app/setup-flow.test.tsx",
+                    "frontend/e2e/app-setup.spec.ts"
+                  ]
+                },
+                "artifactPath": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-0/002-setup-flow.json"
+              },
+              {
+                "runId": 3,
+                "taskId": "integration",
+                "index": 2,
+                "commitSha": "ca69bbecf40a6cd5af489be68396992b7a0e2331",
+                "contextChars": 5958,
+                "promptChars": 69622,
+                "usage": {
+                  "input": 119164,
+                  "output": 12598,
+                  "total": 131762
+                },
+                "telemetry": {
+                  "toolCalls": 61,
+                  "editToolCalls": 18,
+                  "effectiveEditCalls": 6,
+                  "mutationEvents": 6,
+                  "mutationPaths": [
+                    "frontend/components/app/entity-view.tsx",
+                    "frontend/components/app/entity-views.tsx",
+                    "frontend/components/app/record-detail.tsx",
+                    "frontend/components/app/app-dashboard.tsx",
+                    "frontend/components/app/app.module.css",
+                    "frontend/components/app/record-form.tsx",
+                    "frontend/lib/app/dashboard.test.ts",
+                    "frontend/e2e/app-wholesale.spec.ts"
+                  ]
+                },
+                "artifactPath": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-0/003-integration.json"
+              }
+            ]
+          }
+        },
+        {
+          "stage": "gates",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 23222,
+          "error": null,
+          "artifact": {
+            "ok": false,
+            "commitSha": "48b0e0b9d01ebfcc945a92af022874503e93933f",
+            "failures": [
+              "validation check tsc --noEmit failed: e2e/app-setup.spec.ts(139,20): error TS2339: Property 'getByDisplayValue' does not exist on type 'Locator'. e2e/app-setup.spec.ts(142,21): error TS2339: Property 'getByDisplayValue' does not exist on type 'Locator'. e2e/app-setup.spec.ts(288,21): error TS2339: P…",
+              "validation check next build failed: ▲ Next.js 16.5.0 (Turbopack) ✓ Running next.config.ts took 35ms Creating an optimized production build ... ✓ Compiled successfully in 3.1s Running TypeScript ... e2e/app-setup.spec.ts(139,20): error TS2339: Property 'getByDisplayValue' does not exist on type 'Loca…"
+            ],
+            "validationChecks": [
+              {
+                "name": "diff-guard",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 8
+              },
+              {
+                "name": "secret-scan",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 19
+              },
+              {
+                "name": "migration-safety",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 9
+              },
+              {
+                "name": "app-spec",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 6
+              },
+              {
+                "name": "gofumpt",
+                "ok": true,
+                "status": "skipped",
+                "durationMs": 0
+              },
+              {
+                "name": "golangci-lint",
+                "ok": true,
+                "status": "skipped",
+                "durationMs": 0
+              },
+              {
+                "name": "go test",
+                "ok": true,
+                "status": "skipped",
+                "durationMs": 0
+              },
+              {
+                "name": "tsc --noEmit",
+                "ok": false,
+                "status": "failed",
+                "durationMs": 10249
+              },
+              {
+                "name": "vitest run",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 4292
+              },
+              {
+                "name": "next build",
+                "ok": false,
+                "status": "failed",
+                "durationMs": 12120
+              }
+            ]
+          }
+        },
+        {
+          "stage": "implement",
+          "attempt": 1,
+          "status": "failed",
+          "durationMs": 34020,
+          "error": "parallel task merge failed: task setup-flow merge failed: conflicts: frontend/e2e/app-setup.spec.ts; worktree reset to 48b0e0b9d01ebfcc945a92af022874503e93933f",
+          "artifact": {
+            "status": "failed",
+            "implementMode": "tasks",
+            "taskParallelism": {
+              "requested": true,
+              "engaged": true,
+              "baseSha": "48b0e0b9d01ebfcc945a92af022874503e93933f",
+              "cleanup": {
+                "removed": [
+                  "core-theme",
+                  "setup-flow",
+                  "integration"
+                ],
+                "errors": []
+              },
+              "mergeError": "task setup-flow merge failed: conflicts: frontend/e2e/app-setup.spec.ts",
+              "conflictPaths": [
+                "frontend/e2e/app-setup.spec.ts"
+              ]
+            },
+            "tasks": [
+              {
+                "runId": 4,
+                "taskId": "core-theme",
+                "index": 0,
+                "commitSha": "a5b447fcb1a704f99919f96336c4d52d97847cf0",
+                "contextChars": 5980,
+                "promptChars": 73044,
+                "usage": {
+                  "input": 59729,
+                  "output": 1090,
+                  "total": 60819
+                },
+                "telemetry": {
+                  "toolCalls": 11,
+                  "editToolCalls": 2,
+                  "effectiveEditCalls": 1,
+                  "mutationEvents": 1,
+                  "mutationPaths": [
+                    "frontend/e2e/app-setup.spec.ts"
+                  ]
+                },
+                "artifactPath": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-1/004-core-theme.json"
+              },
+              {
+                "runId": 5,
+                "taskId": "setup-flow",
+                "index": 1,
+                "commitSha": "0f43f00d9f05418ecc10309ee142d600875bf56a",
+                "contextChars": 5988,
+                "promptChars": 73156,
+                "usage": {
+                  "input": 28578,
+                  "output": 1284,
+                  "total": 29862
+                },
+                "telemetry": {
+                  "toolCalls": 7,
+                  "editToolCalls": 2,
+                  "effectiveEditCalls": 1,
+                  "mutationEvents": 1,
+                  "mutationPaths": [
+                    "frontend/e2e/app-setup.spec.ts"
+                  ]
+                },
+                "artifactPath": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-1/005-setup-flow.json"
+              },
+              {
+                "runId": 6,
+                "taskId": "integration",
+                "index": 2,
+                "commitSha": "0da6e85260ecbce760e5c807d2bd66ee83e06558",
+                "contextChars": 5985,
+                "promptChars": 73802,
+                "usage": {
+                  "input": 53253,
+                  "output": 980,
+                  "total": 54233
+                },
+                "telemetry": {
+                  "toolCalls": 11,
+                  "editToolCalls": 2,
+                  "effectiveEditCalls": 1,
+                  "mutationEvents": 1,
+                  "mutationPaths": [
+                    "frontend/e2e/app-setup.spec.ts"
+                  ]
+                },
+                "artifactPath": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-1/006-integration.json"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "agentTotals": {
+      "runs": 8,
+      "durationMs": 1431950,
+      "input": 720602,
+      "output": 64510,
+      "total": 785112,
+      "toolCalls": 231,
+      "editCalls": 29
+    },
+    "agentByStage": {
+      "plan": {
+        "runs": 2,
+        "durationMs": 369438,
+        "total": 99876
+      },
+      "implement": {
+        "runs": 6,
+        "durationMs": 1062512,
+        "total": 685236
+      }
+    },
+    "agentRuns": [
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 248483,
+        "timeout_ms": 1800000,
+        "tool_calls": 32,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 59050,
+          "output": 10044,
+          "total": 69094
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 120955,
+        "timeout_ms": 1800000,
+        "tool_calls": 11,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 23957,
+          "output": 6825,
+          "total": 30782
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "implement",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 336795,
+        "timeout_ms": 1800000,
+        "tool_calls": 47,
+        "edit_calls": 8,
+        "first_edit_ms": 231269,
+        "error": null,
+        "usage_json": {
+          "input": 83435,
+          "output": 9496,
+          "total": 92931
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "implement",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 338715,
+        "timeout_ms": 1800000,
+        "tool_calls": 51,
+        "edit_calls": 12,
+        "first_edit_ms": 181181,
+        "error": null,
+        "usage_json": {
+          "input": 293436,
+          "output": 22193,
+          "total": 315629
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "implement",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 295110,
+        "timeout_ms": 1800000,
+        "tool_calls": 61,
+        "edit_calls": 6,
+        "first_edit_ms": 175113,
+        "error": null,
+        "usage_json": {
+          "input": 119164,
+          "output": 12598,
+          "total": 131762
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "implement",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 33417,
+        "timeout_ms": 1800000,
+        "tool_calls": 11,
+        "edit_calls": 1,
+        "first_edit_ms": 25429,
+        "error": null,
+        "usage_json": {
+          "input": 59729,
+          "output": 1090,
+          "total": 60819
+        },
+        "attempt": 1,
+        "iteration_id": 1
+      },
+      {
+        "stage": "implement",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 29746,
+        "timeout_ms": 1800000,
+        "tool_calls": 7,
+        "edit_calls": 1,
+        "first_edit_ms": 23363,
+        "error": null,
+        "usage_json": {
+          "input": 28578,
+          "output": 1284,
+          "total": 29862
+        },
+        "attempt": 1,
+        "iteration_id": 1
+      },
+      {
+        "stage": "implement",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 28729,
+        "timeout_ms": 1800000,
+        "tool_calls": 11,
+        "edit_calls": 1,
+        "first_edit_ms": 11548,
+        "error": null,
+        "usage_json": {
+          "input": 53253,
+          "output": 980,
+          "total": 54233
+        },
+        "attempt": 1,
+        "iteration_id": 1
+      }
+    ],
+    "taskRuns": [
+      {
+        "id": 1,
+        "iteration_id": 1,
+        "stage_id": 2,
+        "attempt": 0,
+        "task_id": "core-theme",
+        "task_index": 0,
+        "task_count": 3,
+        "status": "success",
+        "commit_sha": "e5e45439901bebffb6cc16ed53aa26601572f7d8",
+        "context_chars": 5976,
+        "prompt_chars": 68887,
+        "duration_ms": 336807,
+        "input_tokens": 83435,
+        "output_tokens": 9496,
+        "total_tokens": 92931,
+        "tool_calls": 47,
+        "edit_tool_calls": 12,
+        "effective_edit_calls": 8,
+        "mutation_events": 8,
+        "mutation_paths_json": "[\"frontend/app/globals.css\",\"frontend/app/layout.tsx\",\"frontend/components/shell/shell.module.css\",\"frontend/lib/app-theme.ts\",\"frontend/lib/app-theme.test.ts\"]",
+        "artifact_path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-0/001-core-theme.json",
+        "error": null,
+        "started_at": "2026-12-24T07:39:28.151Z",
+        "finished_at": "2026-12-24T07:45:04.959Z"
+      },
+      {
+        "id": 2,
+        "iteration_id": 1,
+        "stage_id": 2,
+        "attempt": 0,
+        "task_id": "setup-flow",
+        "task_index": 1,
+        "task_count": 3,
+        "status": "success",
+        "commit_sha": "e4c11bd3e8d93bb90a0e744a1e666cdc316822b4",
+        "context_chars": 2564,
+        "prompt_chars": 65579,
+        "duration_ms": 338727,
+        "input_tokens": 293436,
+        "output_tokens": 22193,
+        "total_tokens": 315629,
+        "tool_calls": 51,
+        "edit_tool_calls": 16,
+        "effective_edit_calls": 12,
+        "mutation_events": 12,
+        "mutation_paths_json": "[\"frontend/lib/app/setup.ts\",\"frontend/components/app/setup-flow.tsx\",\"frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx\",\"frontend/components/app/setup-flow.module.css\",\"frontend/lib/app/setup.test.ts\",\"frontend/components/app/setup-flow.test.tsx\",\"frontend/e2e/app-setup.spec.ts\"]",
+        "artifact_path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-0/002-setup-flow.json",
+        "error": null,
+        "started_at": "2026-12-24T07:39:28.189Z",
+        "finished_at": "2026-12-24T07:45:06.917Z"
+      },
+      {
+        "id": 3,
+        "iteration_id": 1,
+        "stage_id": 2,
+        "attempt": 0,
+        "task_id": "integration",
+        "task_index": 2,
+        "task_count": 3,
+        "status": "success",
+        "commit_sha": "ca69bbecf40a6cd5af489be68396992b7a0e2331",
+        "context_chars": 5958,
+        "prompt_chars": 69622,
+        "duration_ms": 295126,
+        "input_tokens": 119164,
+        "output_tokens": 12598,
+        "total_tokens": 131762,
+        "tool_calls": 61,
+        "edit_tool_calls": 18,
+        "effective_edit_calls": 6,
+        "mutation_events": 6,
+        "mutation_paths_json": "[\"frontend/components/app/entity-view.tsx\",\"frontend/components/app/entity-views.tsx\",\"frontend/components/app/record-detail.tsx\",\"frontend/components/app/app-dashboard.tsx\",\"frontend/components/app/app.module.css\",\"frontend/components/app/record-form.tsx\",\"frontend/lib/app/dashboard.test.ts\",\"front…",
+        "artifact_path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-0/003-integration.json",
+        "error": null,
+        "started_at": "2026-12-24T07:39:28.247Z",
+        "finished_at": "2026-12-24T07:44:23.375Z"
+      },
+      {
+        "id": 4,
+        "iteration_id": 1,
+        "stage_id": 4,
+        "attempt": 1,
+        "task_id": "core-theme",
+        "task_index": 0,
+        "task_count": 3,
+        "status": "success",
+        "commit_sha": "a5b447fcb1a704f99919f96336c4d52d97847cf0",
+        "context_chars": 5980,
+        "prompt_chars": 73044,
+        "duration_ms": 33440,
+        "input_tokens": 59729,
+        "output_tokens": 1090,
+        "total_tokens": 60819,
+        "tool_calls": 11,
+        "edit_tool_calls": 2,
+        "effective_edit_calls": 1,
+        "mutation_events": 1,
+        "mutation_paths_json": "[\"frontend/e2e/app-setup.spec.ts\"]",
+        "artifact_path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-1/004-core-theme.json",
+        "error": null,
+        "started_at": "2026-12-24T07:45:30.699Z",
+        "finished_at": "2026-12-24T07:46:04.139Z"
+      },
+      {
+        "id": 5,
+        "iteration_id": 1,
+        "stage_id": 4,
+        "attempt": 1,
+        "task_id": "setup-flow",
+        "task_index": 1,
+        "task_count": 3,
+        "status": "success",
+        "commit_sha": "0f43f00d9f05418ecc10309ee142d600875bf56a",
+        "context_chars": 5988,
+        "prompt_chars": 73156,
+        "duration_ms": 29768,
+        "input_tokens": 28578,
+        "output_tokens": 1284,
+        "total_tokens": 29862,
+        "tool_calls": 7,
+        "edit_tool_calls": 2,
+        "effective_edit_calls": 1,
+        "mutation_events": 1,
+        "mutation_paths_json": "[\"frontend/e2e/app-setup.spec.ts\"]",
+        "artifact_path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-1/005-setup-flow.json",
+        "error": null,
+        "started_at": "2026-12-24T07:45:30.780Z",
+        "finished_at": "2026-12-24T07:46:00.548Z"
+      },
+      {
+        "id": 6,
+        "iteration_id": 1,
+        "stage_id": 4,
+        "attempt": 1,
+        "task_id": "integration",
+        "task_index": 2,
+        "task_count": 3,
+        "status": "success",
+        "commit_sha": "0da6e85260ecbce760e5c807d2bd66ee83e06558",
+        "context_chars": 5985,
+        "prompt_chars": 73802,
+        "duration_ms": 28750,
+        "input_tokens": 53253,
+        "output_tokens": 980,
+        "total_tokens": 54233,
+        "tool_calls": 11,
+        "edit_tool_calls": 2,
+        "effective_edit_calls": 1,
+        "mutation_events": 1,
+        "mutation_paths_json": "[\"frontend/e2e/app-setup.spec.ts\"]",
+        "artifact_path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/task-runs/1/attempt-1/006-integration.json",
+        "error": null,
+        "started_at": "2026-12-24T07:45:30.867Z",
+        "finished_at": "2026-12-24T07:45:59.618Z"
+      }
+    ],
+    "versions": [],
+    "worktree": {
+      "path": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/tasks-par/data/worktrees/bench-tasks-par",
+      "exists": true,
+      "head": "48b0e0b9d01ebfcc945a92af022874503e93933f",
+      "clean": true,
+      "diffShortstat": "21 files changed, 3305 insertions(+), 197 deletions(-)"
+    }
+  }
+]

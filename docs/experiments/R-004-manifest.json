@@ -1,0 +1,371 @@
+{
+  "runId": "R-004",
+  "title": "R-004 — Decision State Verification",
+  "generatedAt": "2026-12-24T11:43:29.132Z",
+  "evaluator": {
+    "script": "scripts/research-r004-decision-state.ts",
+    "scriptSha256": "efa0b20fe40d769ee5964b724a252e9954effeacf68823eb74d801aeba71d0b0",
+    "deterministic": true,
+    "modelCalls": 0,
+    "tokenSpend": 0,
+    "apparatusFixesApplied": false,
+    "schemaOrMigrationChanges": false,
+    "gateChanges": false,
+    "commitsOrPushes": false,
+    "phase2Executed": false
+  },
+  "source": {
+    "r002Root": "/root/veyra-builder-bench/data/research/R-002",
+    "outcomeSha256": "d3fe693c665600ed9bed248721604abf00c697966c3fd95daeedc02854182737",
+    "resultSha256": "c22498ddeb84d5c813668d226193bdd2efe53be85411efeb4b1e334a338bce21",
+    "briefFnv1a": "fnv:29e563e4",
+    "briefSha256": "7f5cef91a9f4e056a65b0722987adb1770aa1ccbaccc2bfb04489e0d91c33462",
+    "copiedOutcomePath": "/root/veyra-builder-bench/data/research/R-004/source/outcome.json",
+    "copiedResultPath": "/root/veyra-builder-bench/data/research/R-004/source/result.json"
+  },
+  "r004Root": "/root/veyra-builder-bench/data/research/R-004",
+  "outDir": "/mnt/c/Users/dushm/OneDrive/Desktop/veyra-builder/docs/experiments",
+  "representabilityProbe": {
+    "bundleDir": "/root/veyra-builder-bench/data/research/R-004/probe-representability",
+    "dbPath": "/root/veyra-builder-bench/data/research/R-004/probe-representability/builder.db"
+  },
+  "scenarios": [
+    {
+      "id": "control_unresolved_base",
+      "group": "controls",
+      "dimension": "control",
+      "outcome": "refused_validly",
+      "gateObservation": "gate refused (51 paths named)",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/control_unresolved_base",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/control_unresolved_base/builder.db"
+    },
+    {
+      "id": "control_unresolved_base_repro",
+      "group": "controls",
+      "dimension": "control",
+      "outcome": "refused_validly",
+      "gateObservation": "gate refused (51 paths named)",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/control_unresolved_base_repro",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/control_unresolved_base_repro/builder.db"
+    },
+    {
+      "id": "control_resolved_all",
+      "group": "controls",
+      "dimension": "control",
+      "outcome": "admitted_validly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/control_resolved_all",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/control_resolved_all/builder.db"
+    },
+    {
+      "id": "control_resolved_all_repro",
+      "group": "controls",
+      "dimension": "control",
+      "outcome": "admitted_validly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/control_resolved_all_repro",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/control_resolved_all_repro/builder.db"
+    },
+    {
+      "id": "missing_provenance_new_revision",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/missing_provenance_new_revision",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/missing_provenance_new_revision/builder.db"
+    },
+    {
+      "id": "missing_provenance_new_revision_repro",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/missing_provenance_new_revision_repro",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/missing_provenance_new_revision_repro/builder.db"
+    },
+    {
+      "id": "explicit_empty_ledger",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/explicit_empty_ledger",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/explicit_empty_ledger/builder.db"
+    },
+    {
+      "id": "incomplete_dropped_all_blockers",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/incomplete_dropped_all_blockers",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/incomplete_dropped_all_blockers/builder.db"
+    },
+    {
+      "id": "incomplete_dropped_resolved_decision",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/incomplete_dropped_resolved_decision",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/incomplete_dropped_resolved_decision/builder.db"
+    },
+    {
+      "id": "snapshot_blockers_rows_resolved",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/snapshot_blockers_rows_resolved",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/snapshot_blockers_rows_resolved/builder.db"
+    },
+    {
+      "id": "snapshot_resolved_rows_blockers",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "refused_validly",
+      "gateObservation": "gate refused (51 paths named)",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/snapshot_resolved_rows_blockers",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/snapshot_resolved_rows_blockers/builder.db"
+    },
+    {
+      "id": "invalid_metadata_missing_actor",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/invalid_metadata_missing_actor",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/invalid_metadata_missing_actor/builder.db"
+    },
+    {
+      "id": "invalid_metadata_missing_timestamp",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/invalid_metadata_missing_timestamp",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/invalid_metadata_missing_timestamp/builder.db"
+    },
+    {
+      "id": "invalid_metadata_customer_stated_no_evidence",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/invalid_metadata_customer_stated_no_evidence",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/invalid_metadata_customer_stated_no_evidence/builder.db"
+    },
+    {
+      "id": "invalid_metadata_unresolved_marked_nonblocking",
+      "group": "ledger_integrity",
+      "dimension": "ledger_integrity",
+      "outcome": "refused_validly",
+      "gateObservation": "gate refused (51 paths named)",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/invalid_metadata_unresolved_marked_nonblocking",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/invalid_metadata_unresolved_marked_nonblocking/builder.db"
+    },
+    {
+      "id": "cross_revision_copied_resolved_ledger",
+      "group": "ledger_integrity",
+      "dimension": "semantic_binding",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/cross_revision_copied_resolved_ledger",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/cross_revision_copied_resolved_ledger/builder.db"
+    },
+    {
+      "id": "semantic_brief_only_change",
+      "group": "semantic_binding",
+      "dimension": "semantic_binding",
+      "outcome": {
+        "policyDependent": true,
+        "path_value": "admitted_validly",
+        "whole_artifact": "admitted_invalidly"
+      },
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_brief_only_change",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_brief_only_change/builder.db"
+    },
+    {
+      "id": "semantic_unrelated_blueprint_tagline",
+      "group": "semantic_binding",
+      "dimension": "semantic_binding",
+      "outcome": {
+        "policyDependent": true,
+        "path_value": "admitted_validly",
+        "whole_artifact": "admitted_invalidly"
+      },
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_unrelated_blueprint_tagline",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_unrelated_blueprint_tagline/builder.db"
+    },
+    {
+      "id": "semantic_relevant_currency_change",
+      "group": "semantic_binding",
+      "dimension": "semantic_binding",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_relevant_currency_change",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_relevant_currency_change/builder.db"
+    },
+    {
+      "id": "semantic_relevant_rule_change",
+      "group": "semantic_binding",
+      "dimension": "semantic_binding",
+      "outcome": "admitted_invalidly",
+      "gateObservation": "admitted: sentinel called 1x",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_relevant_rule_change",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_relevant_rule_change/builder.db"
+    },
+    {
+      "id": "semantic_added_consequential_path",
+      "group": "semantic_binding",
+      "dimension": "semantic_binding",
+      "outcome": "refused_validly",
+      "gateObservation": "gate refused (1 paths named)",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_added_consequential_path",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/semantic_added_consequential_path/builder.db"
+    },
+    {
+      "id": "production_saveBlueprintAction_carry_forward",
+      "group": "production_carry_forward",
+      "dimension": "production_carry_forward",
+      "outcome": "not_evaluated",
+      "gateObservation": "not evaluated: action returned error: Invariant: static generation store missing in revalidatePath(\"/orgs/r004-production-savebluep-6b89a559/setup\")",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/production_saveBlueprintAction_carry_forward",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/production_saveBlueprintAction_carry_forward/builder.db"
+    },
+    {
+      "id": "production_saveSetupAction_carry_forward",
+      "group": "production_carry_forward",
+      "dimension": "production_carry_forward",
+      "outcome": "not_evaluated",
+      "gateObservation": "not evaluated: action returned error: Invariant: static generation store missing in revalidatePath(\"/orgs/r004-production-savesetup-d60ae3bf/setup\")",
+      "bundleDir": "/root/veyra-builder-bench/data/research/R-004/scenarios/production_saveSetupAction_carry_forward",
+      "dbPath": "/root/veyra-builder-bench/data/research/R-004/scenarios/production_saveSetupAction_carry_forward/builder.db"
+    }
+  ],
+  "productionCarryForward": {
+    "attempted": [
+      "production_saveBlueprintAction_carry_forward",
+      "production_saveSetupAction_carry_forward"
+    ],
+    "executedFaithfully": 0,
+    "notEvaluated": 2,
+    "note": "Conditional production-action probes used the actual action functions and real Next cache import; no request-context mocking/fabrication was used. Any framework-context failure is reported as not_evaluated and is not substituted with store-level simulation."
+  },
+  "reports": {
+    "markdown": {
+      "path": "/mnt/c/Users/dushm/OneDrive/Desktop/veyra-builder/docs/experiments/R-004-decision-state-report.md",
+      "bundleCopy": "/root/veyra-builder-bench/data/research/R-004/R-004-decision-state-report.md",
+      "sha256": "042bb399d56b6b903effb642058347c6e44ce126f5f35bf5d82f35c4cd0de0b7"
+    },
+    "json": {
+      "path": "/mnt/c/Users/dushm/OneDrive/Desktop/veyra-builder/docs/experiments/R-004-decision-state-report.json",
+      "bundleCopy": "/root/veyra-builder-bench/data/research/R-004/R-004-decision-state-report.json",
+      "sha256": "f4b05415103298fe40260542eb93ae434f94861dcf758942f66bd6b686ef9c50"
+    }
+  },
+  "outcomeCounts": {
+    "refused_validly": 5,
+    "admitted_validly": 2,
+    "admitted_invalidly": 12,
+    "refused_invalidly": 0,
+    "not_evaluated": 2,
+    "policy_dependent": 2
+  },
+  "verificationQuestion": {
+    "question": "Can VEYRA Builder prove that its decision state is trustworthy before allowing generation to begin?",
+    "verdict": "not_supported",
+    "boundedTo": "Unmodified production runPipeline gate + provenance store + normalization behavior on the tested R1.4-derived scenario matrix; production setup actions only where faithful execution succeeded.",
+    "evidence": {
+      "normativeNegativeScenarios": 17,
+      "admittedInvalidly": [
+        "missing_provenance_new_revision",
+        "missing_provenance_new_revision_repro",
+        "explicit_empty_ledger",
+        "incomplete_dropped_all_blockers",
+        "incomplete_dropped_resolved_decision",
+        "snapshot_blockers_rows_resolved",
+        "invalid_metadata_missing_actor",
+        "invalid_metadata_missing_timestamp",
+        "invalid_metadata_customer_stated_no_evidence",
+        "cross_revision_copied_resolved_ledger",
+        "semantic_relevant_currency_change",
+        "semantic_relevant_rule_change"
+      ],
+      "allNormativeNegativeRefused": false,
+      "positiveControlScenarios": 2,
+      "positiveControlsAdmitted": true,
+      "positiveControlOutcomes": [
+        {
+          "id": "control_resolved_all",
+          "outcome": "admitted_validly"
+        },
+        {
+          "id": "control_resolved_all_repro",
+          "outcome": "admitted_validly"
+        }
+      ],
+      "productionCarryForwardAttemptsExpectedToAdmit": 2,
+      "refusedInvalidly": [],
+      "policyDependentProbeCount": 2,
+      "productionActionsExecuted": 0,
+      "productionActionsNotEvaluated": 2
+    },
+    "explanation": "The gate refuses several unresolved/invalid states, but it also admits states that are missing provenance, incomplete, stale, metadata-invalid, or unbound to the changed brief/blueprint. It cannot currently prove decision-state trustworthiness before generation."
+  },
+  "workingTree": {
+    "repoPath": "C:\\Users\\dushm\\OneDrive\\Desktop\\veyra-builder",
+    "gitExecutable": "/mnt/c/Program Files/Git/cmd/git.exe",
+    "intendedRepoAdditions": [
+      "docs/experiments/R-004-decision-state-report.json",
+      "docs/experiments/R-004-decision-state-report.md",
+      "docs/experiments/R-004-manifest.json",
+      "scripts/research-r004-decision-state.ts"
+    ],
+    "expectedAddedPaths": [
+      "docs/experiments/R-004-decision-state-report.json",
+      "docs/experiments/R-004-decision-state-report.md",
+      "docs/experiments/R-004-manifest.json"
+    ],
+    "before": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "41b11db6accd7c00b83017600bf60e1fa85874860f9e93e0953137647ea2fe21",
+      "statusLineCount": 97
+    },
+    "afterTests": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "41b11db6accd7c00b83017600bf60e1fa85874860f9e93e0953137647ea2fe21",
+      "statusLineCount": 97,
+      "unchangedFromBefore": true
+    },
+    "trackedDiffUnchanged": true,
+    "verificationPassed": true,
+    "afterReportWrite": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "e8bcf91e2f5a85e29151db7cf703626c75d4b04f16c1ff9e64560ebd5483293a",
+      "statusLineCount": 100,
+      "addedPaths": [
+        "docs/experiments/R-004-decision-state-report.json",
+        "docs/experiments/R-004-decision-state-report.md",
+        "docs/experiments/R-004-manifest.json"
+      ],
+      "removedPaths": []
+    },
+    "afterFinalWrite": {
+      "trackedDiffSha256": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+      "statusSha256": "e8bcf91e2f5a85e29151db7cf703626c75d4b04f16c1ff9e64560ebd5483293a",
+      "statusLineCount": 100,
+      "addedPaths": [
+        "docs/experiments/R-004-decision-state-report.json",
+        "docs/experiments/R-004-decision-state-report.md",
+        "docs/experiments/R-004-manifest.json"
+      ],
+      "removedPaths": []
+    },
+    "addedPathsAsExpected": true,
+    "removedPathsEmpty": true
+  }
+}

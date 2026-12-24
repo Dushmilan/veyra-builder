@@ -1,0 +1,231 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { validateAppSpec, type AppSpec } from "./app-spec";
+import { prepareSeedRowsForSpec } from "./app-apply";
+import type { BriefRevision } from "./customization-brief";
+import type { TaskContract } from "./contracts";
+
+/**
+ * Deterministic App Spec + seed materialization at the control-plane boundary.
+ *
+ * On initial generation the brief already fixes the validated blueprint spec
+ * and its canonical seed rows. Writing those files before the implementer
+ * spawns removes a whole class of model-authored drift (wrong ids, stale or
+ * hand-written seed rows, spec/seed mismatch). The model still owns frontend
+ * integration and is instructed to preserve/commit the canonical files.
+ *
+ * Safety: only operates on a linked git worktree during `generate`; never
+ * overwrites a differing existing file (returns a conflict for operator/gate
+ * handling), and prepares all derived rows before writing anything so a
+ * failed derivation leaves the worktree untouched.
+ */
+
+export type MaterializeFileStatus = "written" | "unchanged" | "skipped" | "conflict";
+
+export interface MaterializeAppSpecInput {
+  worktree: string;
+  slug: string;
+  kind: "generate" | "iteration";
+  brief: BriefRevision | null;
+  contract?: TaskContract | null;
+  organizationId: string;
+}
+
+export interface MaterializeAppSpecResult {
+  ok: boolean;
+  status: "materialized" | "unchanged" | "partial" | "conflict" | "skipped" | "failed";
+  reason?: string;
+  error?: string;
+  specStatus: MaterializeFileStatus;
+  seedStatus: MaterializeFileStatus;
+  files: string[];
+  conflicts: string[];
+  specHash?: string;
+  seedRowCount?: number;
+}
+
+const SPEC_PATH = "app-spec/app.json";
+const SEED_PATH = "app-spec/seed.json";
+
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(",")}}`;
+}
+
+function sameParsedSpec(existingRaw: string, expected: AppSpec): boolean {
+  try {
+    const validated = validateAppSpec(JSON.parse(existingRaw));
+    return validated.ok && stableJson(validated.spec) === stableJson(expected);
+  } catch {
+    return false;
+  }
+}
+
+function sameSeedFile(
+  existingRaw: string,
+  expected: Array<{ entity: string; id: string; data: Record<string, unknown> }>
+): boolean {
+  try {
+    const parsed = JSON.parse(existingRaw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length !== expected.length) return false;
+    const actualMap = new Map<string, Record<string, unknown>>();
+    for (const row of parsed) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+      const r = row as { entity?: unknown; id?: unknown; data?: unknown };
+      if (typeof r.entity !== "string" || typeof r.id !== "string") return false;
+      if (!r.data || typeof r.data !== "object" || Array.isArray(r.data)) return false;
+      const key = `${r.entity}\u0000${r.id}`;
+      if (actualMap.has(key)) return false;
+      actualMap.set(key, r.data as Record<string, unknown>);
+    }
+    for (const row of expected) {
+      const actual = actualMap.get(`${row.entity}\u0000${row.id}`);
+      if (!actual) return false;
+      if (stableJson(actual) !== stableJson(row.data)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const emptyResult = (
+  status: MaterializeAppSpecResult["status"],
+  reason?: string,
+  extra: Partial<MaterializeAppSpecResult> = {}
+): MaterializeAppSpecResult => ({
+  ok: status !== "failed" && status !== "conflict",
+  status,
+  ...(reason ? { reason } : {}),
+  specStatus: "skipped",
+  seedStatus: "skipped",
+  files: [],
+  conflicts: [],
+  ...extra,
+});
+
+export function materializeAppSpecInWorktree(
+  input: MaterializeAppSpecInput
+): MaterializeAppSpecResult {
+  if (input.kind !== "generate") {
+    return emptyResult(
+      "skipped",
+      "iteration spec reconciliation remains model-owned; canonical generation materialization applies to generate runs"
+    );
+  }
+  const brief = input.brief;
+  if (!brief || !brief.blueprint || !brief.blueprint.spec) {
+    return emptyResult("skipped", "no brief blueprint spec available to materialize");
+  }
+  if (!existsSync(input.worktree) || !existsSync(join(input.worktree, ".git"))) {
+    return emptyResult("skipped", "worktree absent or not a linked git checkout");
+  }
+
+  const specInput = input.contract?.appSpec ?? brief.blueprint.spec;
+  const validated = validateAppSpec(specInput);
+  if (!validated.ok) {
+    return emptyResult("failed", "invalid App Spec for materialization", {
+      error: validated.errors
+        .slice(0, 10)
+        .map((e) => `${e.path || "$"}: ${e.message}`)
+        .join("; "),
+    });
+  }
+  const spec = validated.spec;
+
+  let prepared: Array<{ entity: string; key: string; id: string; data: Record<string, unknown> }>;
+  try {
+    prepared = prepareSeedRowsForSpec({
+      spec,
+      seedRows: Array.isArray(brief.seedRows) ? brief.seedRows : [],
+      namespace: input.slug,
+      organizationId: input.organizationId,
+      project: true,
+      errorPrefix: `app-spec materialization failed for ${input.slug}`,
+    });
+  } catch (err) {
+    return emptyResult("failed", "canonical seed derivation failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+  const canonicalSeed = prepared.map((row) => ({
+    entity: row.entity,
+    id: row.id,
+    data: row.data,
+  }));
+  const specJson = `${JSON.stringify(spec, null, 2)}\n`;
+  const seedJson = `${JSON.stringify(canonicalSeed, null, 2)}\n`;
+
+  const specPath = join(input.worktree, SPEC_PATH);
+  const seedPath = join(input.worktree, SEED_PATH);
+  const files: string[] = [];
+  const conflicts: string[] = [];
+  let specStatus: MaterializeFileStatus = "skipped";
+  let seedStatus: MaterializeFileStatus = "skipped";
+
+  try {
+    mkdirSync(join(input.worktree, "app-spec"), { recursive: true });
+    if (existsSync(specPath)) {
+      const existing = readFileSync(specPath, "utf8");
+      if (sameParsedSpec(existing, spec)) {
+        specStatus = "unchanged";
+      } else {
+        specStatus = "conflict";
+        conflicts.push(SPEC_PATH);
+      }
+    } else {
+      writeFileSync(specPath, specJson, "utf8");
+      specStatus = "written";
+      files.push(SPEC_PATH);
+    }
+
+    if (existsSync(seedPath)) {
+      const existing = readFileSync(seedPath, "utf8");
+      if (sameSeedFile(existing, canonicalSeed)) {
+        seedStatus = "unchanged";
+      } else {
+        seedStatus = "conflict";
+        conflicts.push(SEED_PATH);
+      }
+    } else {
+      writeFileSync(seedPath, seedJson, "utf8");
+      seedStatus = "written";
+      files.push(SEED_PATH);
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      status: "failed",
+      reason: "failed to write canonical app-spec files",
+      error: err instanceof Error ? err.message : String(err),
+      specStatus,
+      seedStatus,
+      files,
+      conflicts,
+    };
+  }
+
+  const result: MaterializeAppSpecResult = {
+    ok: conflicts.length === 0,
+    status:
+      conflicts.length > 0
+        ? "conflict"
+        : files.length > 0
+          ? "materialized"
+          : "unchanged",
+    ...(conflicts.length > 0
+      ? { reason: `existing file(s) differ from canonical: ${conflicts.join(", ")}` }
+      : {}),
+    specStatus,
+    seedStatus,
+    files,
+    conflicts,
+    specHash: `sha256:${createHash("sha256").update(specJson).digest("hex")}`,
+    seedRowCount: canonicalSeed.length,
+  };
+  return result;
+}

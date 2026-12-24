@@ -1,0 +1,296 @@
+{
+  "runId": "R-002",
+  "generatedAt": "2026-12-24T10:24:20.743Z",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "experiments": {
+    "R1.4": {
+      "verdict": "supported",
+      "evidenceStatus": "evaluated",
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "ok",
+          "durationMs": 299301
+        }
+      ],
+      "unresolvedCount": 51,
+      "dashboardContradictionSurfaced": true,
+      "editContradictionSurfaced": true,
+      "conflictQuestionPaths": [
+        "spec.dashboards.open_orders",
+        "spec.dashboards.open_orders.cards.open_orders_list",
+        "spec.dashboards.open_orders.cards.open_orders_list.filter",
+        "spec.dashboards[0].cards[0].filter",
+        "spec.rules.prevent_delivered_order_delete",
+        "spec.rules.prevent_delivered_order_update",
+        "spec.rules[0]"
+      ],
+      "draftDashboardFilter": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "pending",
+            "roasted"
+          ]
+        }
+      ],
+      "conclusion": "Both opposed instruction pairs were surfaced as blocking unresolved decisions naming the contradiction. The draft picks a side (open-orders dashboard; delivered locked) but asks the operator to decide, so resolution is not silent."
+    },
+    "R2.3-refresh": {
+      "pet": {
+        "planPresent": false,
+        "tasks": [],
+        "affectedPages": []
+      },
+      "retail": {
+        "planPresent": false,
+        "tasks": [],
+        "affectedPages": []
+      },
+      "note": "Plan artifacts from Stage C generations are reported verbatim for offline dependency review; no additional plan-only call was spent."
+    },
+    "R3.3": {
+      "verdict": "not_evaluated",
+      "evidenceStatus": "not_evaluated",
+      "sources": [],
+      "conclusion": "Not evaluated: no pet/retail specs stored."
+    },
+    "R4.10": {
+      "verdict": "not_evaluated",
+      "levels": {
+        "discoveryLevelDivergence": {
+          "status": "not_evaluated",
+          "pet": null,
+          "retail": null
+        },
+        "generatedStructureDivergence": {
+          "status": "not_evaluated",
+          "signatures": {
+            "pet": {
+              "pass": false,
+              "detail": "calendarOnAppointment=false, navFirst2="
+            },
+            "retail": {
+              "pass": false,
+              "detail": "lowStockSemantics=false, reorderPresent=false"
+            }
+          },
+          "distinctNavOrders": 0,
+          "navOrders": [],
+          "profiles": {
+            "wholesaleBaseline": {
+              "entities": [
+                "wholesale_customer",
+                "coffee_product",
+                "wholesale_order"
+              ],
+              "fieldsPerEntity": {
+                "wholesale_customer": [
+                  "business_name",
+                  "contact_name",
+                  "email",
+                  "phone"
+                ],
+                "coffee_product": [
+                  "name",
+                  "roast_level",
+                  "price_per_kg"
+                ],
+                "wholesale_order": [
+                  "order_number",
+                  "order_date",
+                  "quantity_kg",
+                  "customer",
+                  "coffee_product",
+                  "status"
+                ]
+              },
+              "navigation": [
+                {
+                  "label": "Wholesale Orders",
+                  "entity": "wholesale_order"
+                },
+                {
+                  "label": "Wholesale Customers",
+                  "entity": "wholesale_customer"
+                },
+                {
+                  "label": "Coffee Products",
+                  "entity": "coffee_product"
+                }
+              ],
+              "viewTypes": [
+                "table"
+              ],
+              "dashboardCards": [
+                {
+                  "key": "open_orders_list",
+                  "title": "Open Wholesale Orders",
+                  "type": "list",
+                  "entity": "wholesale_order",
+                  "filter": {
+                    "field": "status",
+                    "op": "in",
+                    "value": [
+                      "pending",
+                      "roasted"
+                    ]
+                  },
+                  "view": "orders_table"
+                }
+              ],
+              "relations": [
+                "wholesale_order.customer->wholesale_customer",
+                "wholesale_order.coffee_product->coffee_product"
+              ],
+              "theme": {
+                "typography": "sans",
+                "density": "comfortable",
+                "radius": "rounded",
+                "accentLight": "#87411f"
+              }
+            },
+            "pet": null,
+            "retail": null
+          },
+          "pairwiseEntityJaccard": null
+        },
+        "businessSuitability": {
+          "status": "pending_independent_human_evaluation",
+          "verdict": "not_evaluated",
+          "note": "No independent human scores exist. Structural proxies must not be reported as business suitability."
+        }
+      },
+      "conclusion": "Not evaluated: pet/retail generated specs are unavailable because both Stage C discovery nodes failed blueprint validation (groupBy on a relation field) and generation nodes never started. This is missing evidence, not a negative finding on structural customization. Business suitability remains pending human evaluation."
+    },
+    "R5.5": {
+      "verdict": "rejected",
+      "evidenceStatus": "evaluated",
+      "iterationStatus": "failed",
+      "startError": null,
+      "error": "requirement enrichment failed: enrichment response failed schema validation: requirement.scope.pages[0] must be an object",
+      "headSha": "4a94171c15daf86789dd72924afd2a4273377561",
+      "baselineHead": "4a94171c15daf86789dd72924afd2a4273377561",
+      "modelEnv": {
+        "planner": "opencode-go/deepseek-v4.1-flash",
+        "agent": "opencode-go/deepseek-v4.1-flash",
+        "review": "opencode-go/deepseek-v4.1-flash"
+      },
+      "changedPaths": [],
+      "orderViewTypesAfter": [
+        "table"
+      ],
+      "boardInSpec": false,
+      "boardInDiff": false,
+      "gatesOk": null,
+      "stages": [],
+      "agentRuns": [],
+      "enrichEvidence": {
+        "confirmedModel": "opencode-go/deepseek-v4.1-flash",
+        "validAttemptEnrichRuns": [
+          {
+            "id": 4,
+            "stage": "enrich",
+            "model": "opencode-go/deepseek-v4.1-flash",
+            "status": "success",
+            "duration_ms": 144945,
+            "tool_calls": 0,
+            "edit_calls": 0,
+            "created_at": "2026-12-24T10:19:51.884Z",
+            "finished_at": "2026-12-24T10:22:16.829Z",
+            "error": null,
+            "usage": {
+              "input": 1283,
+              "output": 1845,
+              "total": 3128
+            }
+          }
+        ],
+        "voidAttemptEnrichRuns": [
+          {
+            "id": 4,
+            "stage": "enrich",
+            "model": "opencode-go/glm-5.3",
+            "status": "success",
+            "duration_ms": 117301,
+            "tool_calls": 0,
+            "edit_calls": 0,
+            "created_at": "2026-12-24T10:14:06.568Z",
+            "finished_at": "2026-12-24T10:16:03.868Z",
+            "error": null,
+            "usage": {
+              "input": 4570,
+              "output": 1712,
+              "total": 6282
+            }
+          }
+        ],
+        "note": "Enrichment agent_runs rows have iteration_id NULL so the runner's iteration-scoped agentRuns list is empty; these rows are the actual enrichment calls."
+      },
+      "voidAttempt": {
+        "reason": "VOID: launcher omitted role model env, so enrichment ran default glm-5.3 instead of the confirmed DeepSeek model; no plan/implement/gates ran.",
+        "error": "requirement enrichment failed: evidence is not grounded in the collected context: \"business.businessDescription\"",
+        "headSha": "4a94171c15daf86789dd72924afd2a4273377561",
+        "status": "failed"
+      },
+      "conclusion": "No structural board change was realised in final spec or diff (HEAD unchanged at baseline; order view types after: [\"table\"]). The single valid feedback step failed at requirement enrichment before plan/implement/gates: requirement enrichment failed: enrichment response failed schema validation: requirement.scope.pages[0] must be an object. This rejects the end-to-end single-step outcome as run; it does not test whether the planner/implementer could build a board if enrichment succeeded."
+    }
+  },
+  "stageCFailures": {
+    "discPet": {
+      "status": "failed",
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "failed",
+          "durationMs": 338915,
+          "error": "discovery agent returned an invalid blueprint: invalid blueprint contract: invalid blueprint: blueprint.spec.entities[0].views[0].groupBy: groupBy field \"groomer\" must be a workflow/select field"
+        },
+        {
+          "attempt": 2,
+          "status": "failed",
+          "durationMs": 450148,
+          "error": "discovery agent returned an invalid blueprint: invalid blueprint contract: invalid blueprint: blueprint.spec.entities[0].views[0].groupBy: groupBy field \"groomer\" must be a workflow/select field"
+        }
+      ],
+      "error": "discovery agent returned an invalid blueprint: invalid blueprint contract: invalid blueprint: blueprint.spec.entities[0].views[0].groupBy: groupBy field \"groomer\" must be a workflow/select field"
+    },
+    "discRetail": {
+      "status": "failed",
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "failed",
+          "durationMs": 240858,
+          "error": "discovery agent failed: opencode run exited null (SIGKILL: budget kill? see ledger): tln(\\\"app spec valid\\\")\\n}\\nEOF\\ncd /tmp/opencode/validate-backend\\ngo run ./cmd/tmpvalidate\",\"timeout\":120000},\"output\":\"go: downloading github.com/google/uuid v1.6.0\\napp spec valid\\n\",\"title\":\"shell\",\"metadata\":{"
+        },
+        {
+          "attempt": 2,
+          "status": "failed",
+          "durationMs": 412184,
+          "error": "discovery agent returned an invalid blueprint: invalid blueprint contract: invalid blueprint: blueprint.spec.entities[0].views[0].groupBy: groupBy field \"store\" must be a workflow/select field"
+        }
+      ],
+      "error": "discovery agent returned an invalid blueprint: invalid blueprint contract: invalid blueprint: blueprint.spec.entities[0].views[0].groupBy: groupBy field \"store\" must be a workflow/select field"
+    },
+    "genPet": {
+      "error": "[research] failed: Error: missing discovery outcome for pet at /root/veyra-builder-bench/data/research/R-002/disc-pet/outcome.json",
+      "generate": null
+    },
+    "genRetail": {
+      "error": "[research] failed: Error: missing discovery outcome for retail at /root/veyra-builder-bench/data/research/R-002/disc-retail/outcome.json",
+      "generate": null
+    },
+    "note": "disc-pet/disc-retail discovery failed blueprint validation (View.groupBy on a relation field); gen-pet/gen-retail exited before any model call because no discovery outcome existed. No generation calls were spent."
+  },
+  "humanEvaluation": {
+    "status": "pending_independent_human_evaluation",
+    "packets": "not_generated_no_generated_applications",
+    "verdict": "not_evaluated"
+  },
+  "generationRuns": {
+    "pet": null,
+    "retail": null
+  }
+}

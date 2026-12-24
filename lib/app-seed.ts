@@ -8,6 +8,7 @@ import type {
   AppRule,
   AppSpec,
 } from "./app-spec";
+import type { AppBlueprint, SetupData } from "./customization-brief";
 
 /**
  * Pure seed-row evaluation/validation for App Spec v1.
@@ -34,9 +35,35 @@ export interface SeedRowInput {
   data: Record<string, unknown>;
 }
 
+export type SeedDiagnosticCode =
+  | "SETUP_QUESTION_KEY_MISMATCH"
+  | "SETUP_DATA_EMPTY_ROWS"
+  | "SEED_FILE_INVALID_JSON"
+  | "SEED_FILE_NOT_ARRAY"
+  | "SEED_FILE_ROW_SHAPE"
+  | "SEED_ROW_NOT_DERIVED"
+  | "SEED_ROW_MISSING"
+  | "SEED_FIELD_MISSING"
+  | "SEED_FIELD_MISMATCH"
+  | "SEED_FIELD_UNEXPECTED"
+  | "SEED_DERIVED_MISMATCH";
+
+export interface SeedDiagnosticDetails {
+  expectedQuestionKeys?: string[];
+  actualSetupDataKeys?: string[];
+  entity?: string;
+  id?: string;
+  field?: string;
+  expected?: unknown;
+  actual?: unknown;
+  index?: number;
+}
+
 export interface SeedValidationIssue {
   path: string;
   message: string;
+  code?: SeedDiagnosticCode;
+  details?: SeedDiagnosticDetails;
 }
 
 export interface SeedFileRow {
@@ -740,6 +767,63 @@ export function validateSeedRowsAgainstSpec(
 }
 
 /**
+ * Diagnose setup-data answers that cannot map onto the compiled setup form.
+ * The common failure is stale/renamed question keys causing buildSeedRows to
+ * derive zero rows while setupData looks populated. Codes and details are
+ * machine-readable so gates and correction prompts can explain the exact
+ * expected vs actual keys.
+ */
+export function diagnoseSetupDataMapping(
+  blueprint: AppBlueprint,
+  setupData: SetupData
+): SeedValidationIssue[] {
+  const questionKeys: string[] = [];
+  const tableKeys: string[] = [];
+  for (const section of blueprint.setupForm.sections) {
+    for (const question of section.questions) {
+      questionKeys.push(question.key);
+      if (question.type === "table") tableKeys.push(question.key);
+    }
+  }
+  const actualKeys = Object.keys(setupData).sort();
+  if (questionKeys.length === 0) return [];
+  const unknownKeys = actualKeys.filter((key) => !questionKeys.includes(key));
+  if (unknownKeys.length === 0) return [];
+  const expectedQuestionKeys = questionKeys.slice().sort();
+  const hasTableAnswer = tableKeys.some((key) => setupData[key] !== undefined);
+  const details: SeedDiagnosticDetails = {
+    expectedQuestionKeys,
+    actualSetupDataKeys: actualKeys,
+  };
+  const tableHint =
+    tableKeys.length > 0 && !hasTableAnswer
+      ? ` No setupData entry matches the table question key(s) [${tableKeys.join(", ")}], so seed derivation produces zero rows.`
+      : "";
+  return [
+    {
+      code: "SETUP_QUESTION_KEY_MISMATCH",
+      path: "setupData",
+      message:
+        `setupData key(s) [${unknownKeys.join(", ")}] do not match setupForm question key(s) [${questionKeys.join(", ")}].` +
+        tableHint,
+      details,
+    },
+  ];
+}
+
+/** Map setup diagnostics to the human gate-failure lines plus structured data. */
+export function formatSeedDiagnostics(
+  diagnostics: Array<SeedValidationIssue & { code?: SeedDiagnosticCode }>
+): string[] {
+  return diagnostics.map((issue) => {
+    const details = issue.details
+      ? ` ${JSON.stringify({ code: issue.code ?? "SEED_DIAGNOSTIC", ...issue.details })}`
+      : "";
+    return `${issue.code ? `[${issue.code}] ` : ""}${issue.path}: ${issue.message}${details}`;
+  });
+}
+
+/**
  * Specifically check that raw seed rows already carry the values create-rule
  * effects would derive at runtime. Reports missing/wrong derived fields with
  * actionable rule diagnostics; does not mutate or repair rows.
@@ -905,8 +989,10 @@ export function compareSeedFileRows(
     }
     if (expectedIndex < 0) {
       issues.push({
+        code: "SEED_ROW_NOT_DERIVED",
         path: `app-spec/seed.json[${actualRow.index}]`,
         message: `unexpected seed row ${actualRow.entity}/${actualRow.id} (not derived from the brief seed rows/effective spec)`,
+        details: { entity: actualRow.entity, id: actualRow.id, index: actualRow.index },
       });
       continue;
     }
@@ -917,13 +1003,30 @@ export function compareSeedFileRows(
     for (const field of Object.keys(expectedData).sort()) {
       if (!Object.prototype.hasOwnProperty.call(actualData, field)) {
         issues.push({
+          code: "SEED_FIELD_MISSING",
           path: `app-spec/seed.json[${actualRow.index}].data.${field}`,
           message: `${label}: field ${field} is missing; expected ${stableJson(expectedData[field])} from brief seed rows/create rules`,
+          details: {
+            entity: actualRow.entity,
+            id: actualRow.id,
+            field,
+            expected: expectedData[field],
+            index: actualRow.index,
+          },
         });
       } else if (!seedValuesEqual(actualData[field], expectedData[field])) {
         issues.push({
+          code: "SEED_FIELD_MISMATCH",
           path: `app-spec/seed.json[${actualRow.index}].data.${field}`,
           message: `${label}: field ${field} is ${stableJson(actualData[field])}; expected ${stableJson(expectedData[field])} from brief seed rows/create rules`,
+          details: {
+            entity: actualRow.entity,
+            id: actualRow.id,
+            field,
+            expected: expectedData[field],
+            actual: actualData[field],
+            index: actualRow.index,
+          },
         });
       }
     }

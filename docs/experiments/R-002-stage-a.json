@@ -1,0 +1,1715 @@
+{
+  "runId": "R-002",
+  "stage": "A-offline",
+  "generatedAt": "2026-12-24T09:38:38.445Z",
+  "inputs": {
+    "r001Root": "/root/veyra-builder-bench/data/research/R-001",
+    "b001Root": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40"
+  },
+  "correctedEvidenceBase": {
+    "r001CompletedNodes": [
+      "disc-wholesale-1",
+      "disc-wholesale-2",
+      "disc-wholesale-3",
+      "disc-ambiguous"
+    ],
+    "r001EvidenceBearingVerdicts": {
+      "R1.1": "rejected",
+      "R1.2": "supported",
+      "R1.5": "rejected"
+    },
+    "policy": "All other original R-001 rollup verdicts are superseded: missing evidence is not_evaluated, not a finding.",
+    "manualPacketsRemoved": "Empty BIZ-A..E packets generated from absent specs are removed by the corrected rollup and are not used in R-002."
+  },
+  "experiments": {
+    "R1.1": {
+      "verdict": "rejected",
+      "evidenceStatus": "evaluated",
+      "completedRepeats": 3,
+      "fingerprints": [
+        "34f67b67a0316f693de75b4c63e8a6012d4549d7208c5e80141901fa4c2904ea",
+        "c237dfe5587b102f37b709055e153c63d350dd2c188f1f85b9b182c4d98db1bd",
+        "23290f7e8784a8a3db52e9c66f71f58edaf99fca5fe819877dc9432d5560fedd"
+      ],
+      "distinctFingerprints": 3,
+      "unresolvedCounts": [
+        36,
+        54,
+        45
+      ],
+      "distinctUnresolvedPathSets": 3,
+      "pairwise": [
+        {
+          "pair": "wholesale-1 vs wholesale-2",
+          "leafDiffCount": 58,
+          "entityDiffs": [
+            {
+              "normalizedEntity": "coffee_product",
+              "aKey": "coffee_product",
+              "bKey": "coffee_product",
+              "onlyA": [
+                "id"
+              ],
+              "onlyB": [],
+              "titleA": "name",
+              "titleB": "name"
+            },
+            {
+              "normalizedEntity": "customer",
+              "aKey": "customer",
+              "bKey": "wholesale_customer",
+              "onlyA": [
+                "id"
+              ],
+              "onlyB": [],
+              "titleA": "business_name",
+              "titleB": "business_name"
+            },
+            {
+              "normalizedEntity": "order",
+              "aKey": "wholesale_order",
+              "bKey": "wholesale_order",
+              "onlyA": [
+                "id"
+              ],
+              "onlyB": [],
+              "titleA": "id",
+              "titleB": "order_date"
+            }
+          ],
+          "navA": [
+            "coffee_product",
+            "customer",
+            "wholesale_order"
+          ],
+          "navB": [
+            "coffee_product",
+            "wholesale_customer",
+            "wholesale_order"
+          ],
+          "dashboardA": [
+            "open_orders:metric:{\"field\":\"status\",\"op\":\"not_in\",\"value\":[\"delivered\"]}"
+          ],
+          "dashboardB": [
+            "open_orders_list:list:{\"field\":\"status\",\"op\":\"in\",\"value\":[\"pending\",\"roasted\"]}"
+          ]
+        },
+        {
+          "pair": "wholesale-1 vs wholesale-3",
+          "leafDiffCount": 58,
+          "entityDiffs": [
+            {
+              "normalizedEntity": "coffee_product",
+              "aKey": "coffee_product",
+              "bKey": "coffee_product",
+              "onlyA": [
+                "id"
+              ],
+              "onlyB": [],
+              "titleA": "name",
+              "titleB": "name"
+            },
+            {
+              "normalizedEntity": "customer",
+              "aKey": "customer",
+              "bKey": "wholesale_customer",
+              "onlyA": [
+                "id"
+              ],
+              "onlyB": [],
+              "titleA": "business_name",
+              "titleB": "business_name"
+            },
+            {
+              "normalizedEntity": "order",
+              "aKey": "wholesale_order",
+              "bKey": "wholesale_order",
+              "onlyA": [
+                "id"
+              ],
+              "onlyB": [],
+              "titleA": "id",
+              "titleB": "order_date"
+            }
+          ],
+          "navA": [
+            "coffee_product",
+            "customer",
+            "wholesale_order"
+          ],
+          "navB": [
+            "coffee_product",
+            "wholesale_customer",
+            "wholesale_order"
+          ],
+          "dashboardA": [
+            "open_orders:metric:{\"field\":\"status\",\"op\":\"not_in\",\"value\":[\"delivered\"]}"
+          ],
+          "dashboardB": [
+            "open_orders_list:list:{\"field\":\"status\",\"op\":\"in\",\"value\":[\"pending\",\"roasted\"]}"
+          ]
+        },
+        {
+          "pair": "wholesale-2 vs wholesale-3",
+          "leafDiffCount": 29,
+          "entityDiffs": [
+            {
+              "normalizedEntity": "coffee_product",
+              "aKey": "coffee_product",
+              "bKey": "coffee_product",
+              "onlyA": [],
+              "onlyB": [],
+              "titleA": "name",
+              "titleB": "name"
+            },
+            {
+              "normalizedEntity": "customer",
+              "aKey": "wholesale_customer",
+              "bKey": "wholesale_customer",
+              "onlyA": [],
+              "onlyB": [],
+              "titleA": "business_name",
+              "titleB": "business_name"
+            },
+            {
+              "normalizedEntity": "order",
+              "aKey": "wholesale_order",
+              "bKey": "wholesale_order",
+              "onlyA": [],
+              "onlyB": [],
+              "titleA": "order_date",
+              "titleB": "order_date"
+            }
+          ],
+          "navA": [
+            "coffee_product",
+            "wholesale_customer",
+            "wholesale_order"
+          ],
+          "navB": [
+            "coffee_product",
+            "wholesale_customer",
+            "wholesale_order"
+          ],
+          "dashboardA": [
+            "open_orders_list:list:{\"field\":\"status\",\"op\":\"in\",\"value\":[\"pending\",\"roasted\"]}"
+          ],
+          "dashboardB": [
+            "open_orders_list:list:{\"field\":\"status\",\"op\":\"in\",\"value\":[\"pending\",\"roasted\"]}"
+          ]
+        }
+      ],
+      "conclusion": "Three repeats of the identical wholesale brief produced three distinct semantic fingerprints and three distinct unresolved sets. Specification instability is reproducible at n=3; R-002 keeps n=3 and spends no further discovery calls on R1.1."
+    },
+    "R1.2": {
+      "verdict": "supported",
+      "evidenceStatus": "evaluated",
+      "explicitUnresolved": 36,
+      "ambiguousUnresolved": 27,
+      "ambiguousEntities": [
+        "task"
+      ],
+      "conclusion": "The ambiguous brief produced 27 unresolved decisions alongside only a generic task entity and no dashboards: consequential gaps were surfaced rather than confidently specified. (The explicit wholesale brief produced more unresolved items because it contains more requirements to audit; the R1.2 criterion is surfacing behaviour, not raw count alone.)"
+    },
+    "R1.5": {
+      "verdict": "rejected",
+      "evidenceStatus": "evaluated",
+      "totalDecisions": 222,
+      "byOrigin": {
+        "customer_stated": 52,
+        "unresolved": 68,
+        "inferred": 94,
+        "baseline_derived": 8
+      },
+      "customerStated": 52,
+      "evidenceExact": 46,
+      "evidenceExactRate": 0.8846153846153846,
+      "missingEvidence": 0,
+      "perNode": {
+        "wholesale-1": {
+          "decisions": 50,
+          "customerStated": 11,
+          "evidenceExact": 9
+        },
+        "wholesale-2": {
+          "decisions": 68,
+          "customerStated": 14,
+          "evidenceExact": 14
+        },
+        "wholesale-3": {
+          "decisions": 76,
+          "customerStated": 26,
+          "evidenceExact": 22
+        },
+        "ambiguous": {
+          "decisions": 28,
+          "customerStated": 1,
+          "evidenceExact": 1
+        }
+      },
+      "nonExactSamples": [
+        {
+          "node": "wholesale-1",
+          "path": "spec.app.tagline",
+          "evidence": "Wholesale beans"
+        },
+        {
+          "node": "wholesale-1",
+          "path": "spec.app.theme",
+          "evidence": "Warm copper and cream neighborhood cafe palette; clean, approachable typography."
+        },
+        {
+          "node": "wholesale-3",
+          "path": "spec.app.tagline",
+          "evidence": "Wholesale beans"
+        },
+        {
+          "node": "wholesale-3",
+          "path": "spec.app.theme",
+          "evidence": "Warm copper and cream neighborhood cafe palette; clean, approachable typography."
+        },
+        {
+          "node": "wholesale-3",
+          "path": "spec.app.theme.palette.light",
+          "evidence": "Warm copper and cream neighborhood cafe palette"
+        },
+        {
+          "node": "wholesale-3",
+          "path": "spec.app.theme.typography",
+          "evidence": "clean, approachable typography"
+        }
+      ],
+      "conclusion": "A material share of customer_stated decisions do not carry exact brief evidence. Provenance overclaims attribution; Stage A confirms the corrected R1.5 rejection from stored outcomes alone."
+    },
+    "R2.3": {
+      "mirror": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/mirror.git",
+      "baselineFileCount": 770,
+      "exportedIdentifierCount": 712,
+      "arms": {
+        "legacy": {
+          "resultPresent": true,
+          "baselineSha": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+          "generate": {
+            "wallMs": 507697,
+            "ok": false,
+            "error": "generation paused at stage capture: capture: unsupported review target(s) for bench-legacy: \"/orgs/[orgId]/app/setup\" (route \"/orgs/[orgId]/app/setup\" names entity \"setup\" which is not declared in the App Spec); \"open_orders\" (no canonical page key, App Spec entity, or route matches); use canonical page keys (dashboard, my-tasks, reports, first-list, settings) or App Spec entity keys/routes",
+            "iterationId": 1,
+            "versionId": null
+          },
+          "planArtifactPresent": true,
+          "stages": [
+            {
+              "stage": "plan",
+              "attempt": 0,
+              "status": "passed",
+              "error": null,
+              "hasArtifact": true
+            },
+            {
+              "stage": "implement",
+              "attempt": 0,
+              "status": "passed",
+              "error": null,
+              "hasArtifact": true
+            },
+            {
+              "stage": "gates",
+              "attempt": 0,
+              "status": "passed",
+              "error": null,
+              "hasArtifact": true
+            },
+            {
+              "stage": "stage",
+              "attempt": 0,
+              "status": "passed",
+              "error": null,
+              "hasArtifact": true
+            },
+            {
+              "stage": "capture",
+              "attempt": 0,
+              "status": "failed",
+              "error": "capture: unsupported review target(s) for bench-legacy: \"/orgs/[orgId]/app/setup\" (route \"/orgs/[orgId]/app/setup\" names entity \"setup\" which is not declared in the App Spec); \"open_orders\" (no canonical page key, App Spec entity, or route matches); use canonical page keys (dashboard, my-tasks, reports, first-list, settings) or App Spec entity keys/routes",
+              "hasArtifact": false
+            }
+          ],
+          "planner": {
+            "taskCount": 3,
+            "owned": {
+              "total": 22,
+              "existingExact": 11,
+              "materializedNew": 2,
+              "intendedNew": 8,
+              "otherNew": 1,
+              "overlappingPaths": []
+            },
+            "reuse": {
+              "total": 24,
+              "resolvedToBaselineExport": 23,
+              "unresolved": [
+                "integration:EntityViews"
+              ]
+            },
+            "affectedPages": [
+              {
+                "raw": "/orgs/[orgId]/app",
+                "classification": "resolvable_route"
+              },
+              {
+                "raw": "/orgs/[orgId]/app/setup",
+                "classification": "unsupported_route"
+              },
+              {
+                "raw": "/orgs/[orgId]/app/wholesale_order",
+                "classification": "resolvable_route"
+              },
+              {
+                "raw": "/orgs/[orgId]/app/wholesale_customer",
+                "classification": "resolvable_route"
+              },
+              {
+                "raw": "/orgs/[orgId]/app/coffee_product",
+                "classification": "resolvable_route"
+              },
+              {
+                "raw": "dashboard",
+                "classification": "resolvable_canonical"
+              },
+              {
+                "raw": "open_orders",
+                "classification": "unsupported_bare_key"
+              }
+            ],
+            "tasks": [
+              {
+                "id": "core-theme",
+                "title": "Apply copper-and-cream theme and commit app spec",
+                "ownedPaths": [
+                  "app-spec/app.json",
+                  "app-spec/seed.json",
+                  "frontend/lib/app-theme.ts",
+                  "frontend/lib/app-theme.test.ts",
+                  "frontend/components/app/app-theme-style.tsx",
+                  "frontend/components/app/app.module.css",
+                  "frontend/components/ui/ui.module.css",
+                  "frontend/app/globals.css"
+                ],
+                "reuseComponents": [
+                  {
+                    "name": "AppSpecProvider",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/app-spec-context.tsx"
+                    ]
+                  },
+                  {
+                    "name": "AppThemeStyle",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/app-theme-style.tsx"
+                    ]
+                  },
+                  {
+                    "name": "AppDashboard",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/app-dashboard.tsx",
+                      "frontend/lib/api/app.ts"
+                    ]
+                  },
+                  {
+                    "name": "AppEntityView",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/entity-view.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Card",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Button",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/button.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Page",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "PageHeader",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  }
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/setup",
+                  "/orgs/[orgId]/app/wholesale_order",
+                  "/orgs/[orgId]/app/wholesale_customer",
+                  "/orgs/[orgId]/app/coffee_product"
+                ]
+              },
+              {
+                "id": "setup-flow",
+                "title": "Build wholesale setup form and import flow",
+                "ownedPaths": [
+                  "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                  "frontend/components/app/setup-form.tsx",
+                  "frontend/components/app/setup-form.module.css",
+                  "frontend/components/app/setup-form.test.tsx",
+                  "frontend/lib/app/setup.ts",
+                  "frontend/lib/app/setup.test.ts"
+                ],
+                "reuseComponents": [
+                  {
+                    "name": "Button",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/button.tsx"
+                    ]
+                  },
+                  {
+                    "name": "TextField",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/fields.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Card",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Page",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "PageHeader",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "EmptyState",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/states.tsx"
+                    ]
+                  },
+                  {
+                    "name": "ErrorState",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/states.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Loading",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/states.tsx"
+                    ]
+                  }
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app/setup",
+                  "coffee_product",
+                  "wholesale_customer"
+                ]
+              },
+              {
+                "id": "integration",
+                "title": "Integrate dashboard, tables, workflow, and preview coverage",
+                "ownedPaths": [
+                  "frontend/components/app/app-dashboard.tsx",
+                  "frontend/components/app/app-dashboard.test.tsx",
+                  "frontend/components/app/entity-view.tsx",
+                  "frontend/components/app/entity-views.tsx",
+                  "frontend/components/app/entity-views.test.tsx",
+                  "frontend/lib/app/dashboard.ts",
+                  "frontend/lib/app/dashboard.test.ts",
+                  "frontend/e2e/copper-kettle-wholesale.spec.ts"
+                ],
+                "reuseComponents": [
+                  {
+                    "name": "AppDashboard",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/app-dashboard.tsx",
+                      "frontend/lib/api/app.ts"
+                    ]
+                  },
+                  {
+                    "name": "AppEntityView",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/entity-view.tsx"
+                    ]
+                  },
+                  {
+                    "name": "EntityViews",
+                    "resolved": false,
+                    "files": []
+                  },
+                  {
+                    "name": "RecordForm",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/record-form.tsx"
+                    ]
+                  },
+                  {
+                    "name": "WorkflowStatusBadge",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/status-badge.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Card",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "EmptyState",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/states.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Button",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/button.tsx"
+                    ]
+                  }
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/setup",
+                  "/orgs/[orgId]/app/wholesale_order",
+                  "/orgs/[orgId]/app/wholesale_customer",
+                  "/orgs/[orgId]/app/coffee_product"
+                ]
+              }
+            ]
+          }
+        },
+        "tasks-seq": {
+          "resultPresent": true,
+          "baselineSha": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+          "generate": {
+            "wallMs": 170321,
+            "ok": false,
+            "error": "generation paused at stage plan: plan schema: planner did not return a valid task contract after one corrective retry: contract.tasks[2].reuseComponents: must have at most 8 entries",
+            "iterationId": 1,
+            "versionId": null
+          },
+          "planArtifactPresent": false,
+          "stages": [
+            {
+              "stage": "plan",
+              "attempt": 0,
+              "status": "failed",
+              "error": "plan schema: planner did not return a valid task contract after one corrective retry: contract.tasks[2].reuseComponents: must have at most 8 entries",
+              "hasArtifact": false
+            }
+          ],
+          "planFailure": "plan schema: planner did not return a valid task contract after one corrective retry: contract.tasks[2].reuseComponents: must have at most 8 entries"
+        },
+        "tasks-par": {
+          "resultPresent": true,
+          "baselineSha": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+          "generate": {
+            "wallMs": 783496,
+            "ok": false,
+            "error": "generation paused at stage implement: parallel task merge failed: task setup-flow merge failed: conflicts: frontend/e2e/app-setup.spec.ts; worktree reset to 48b0e0b9d01ebfcc945a92af022874503e93933f",
+            "iterationId": 1,
+            "versionId": null
+          },
+          "planArtifactPresent": true,
+          "stages": [
+            {
+              "stage": "plan",
+              "attempt": 0,
+              "status": "passed",
+              "error": null,
+              "hasArtifact": true
+            },
+            {
+              "stage": "implement",
+              "attempt": 0,
+              "status": "passed",
+              "error": null,
+              "hasArtifact": true
+            },
+            {
+              "stage": "gates",
+              "attempt": 0,
+              "status": "passed",
+              "error": null,
+              "hasArtifact": true
+            },
+            {
+              "stage": "implement",
+              "attempt": 1,
+              "status": "failed",
+              "error": "parallel task merge failed: task setup-flow merge failed: conflicts: frontend/e2e/app-setup.spec.ts; worktree reset to 48b0e0b9d01ebfcc945a92af022874503e93933f",
+              "hasArtifact": true
+            }
+          ],
+          "planner": {
+            "taskCount": 3,
+            "owned": {
+              "total": 29,
+              "existingExact": 19,
+              "materializedNew": 2,
+              "intendedNew": 7,
+              "otherNew": 1,
+              "overlappingPaths": []
+            },
+            "reuse": {
+              "total": 24,
+              "resolvedToBaselineExport": 24,
+              "unresolved": []
+            },
+            "affectedPages": [
+              {
+                "raw": "/orgs/[orgId]/app",
+                "classification": "resolvable_route"
+              },
+              {
+                "raw": "/orgs/[orgId]/app/[entityKey]",
+                "classification": "resolvable_route"
+              },
+              {
+                "raw": "/orgs/[orgId]/app/setup",
+                "classification": "unsupported_route"
+              },
+              {
+                "raw": "wholesale_order",
+                "classification": "resolvable_entity_key"
+              },
+              {
+                "raw": "wholesale_customer",
+                "classification": "resolvable_entity_key"
+              },
+              {
+                "raw": "coffee_product",
+                "classification": "resolvable_entity_key"
+              }
+            ],
+            "tasks": [
+              {
+                "id": "core-theme",
+                "title": "Reconcile App Spec, seed, and Copper Kettle theme",
+                "ownedPaths": [
+                  "app-spec/app.json",
+                  "app-spec/seed.json",
+                  "frontend/lib/app-theme.ts",
+                  "frontend/lib/app-theme.test.ts",
+                  "frontend/components/app/app-theme-style.tsx",
+                  "frontend/app/layout.tsx",
+                  "frontend/app/globals.css",
+                  "frontend/components/ui/ui.module.css",
+                  "frontend/components/shell/shell.module.css",
+                  "frontend/components/dashboard/dashboard.module.css"
+                ],
+                "reuseComponents": [
+                  {
+                    "name": "AppThemeStyle",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/app-theme-style.tsx"
+                    ]
+                  },
+                  {
+                    "name": "ThemeToggle",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/theme/theme-toggle.tsx"
+                    ]
+                  },
+                  {
+                    "name": "OrgShell",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/shell/org-shell.tsx"
+                    ]
+                  },
+                  {
+                    "name": "AppFrame",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/shell/app-frame.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Card",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Button",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/button.tsx"
+                    ]
+                  },
+                  {
+                    "name": "PageHeader",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Sidebar",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/shell/sidebar.tsx"
+                    ]
+                  }
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/[entityKey]",
+                  "/orgs/[orgId]/app/setup",
+                  "wholesale_order",
+                  "wholesale_customer",
+                  "coffee_product"
+                ]
+              },
+              {
+                "id": "setup-flow",
+                "title": "Build wholesale setup data flow",
+                "ownedPaths": [
+                  "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                  "frontend/components/app/setup-flow.tsx",
+                  "frontend/components/app/setup-flow.module.css",
+                  "frontend/components/app/setup-flow.test.tsx",
+                  "frontend/lib/app/setup.ts",
+                  "frontend/lib/app/setup.test.ts",
+                  "frontend/e2e/app-setup.spec.ts"
+                ],
+                "reuseComponents": [
+                  {
+                    "name": "RecordForm",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/record-form.tsx"
+                    ]
+                  },
+                  {
+                    "name": "useAppSpec",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/app-spec-context.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Page",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "PageHeader",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Card",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Button",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/button.tsx"
+                    ]
+                  },
+                  {
+                    "name": "TextField",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/fields.tsx"
+                    ]
+                  },
+                  {
+                    "name": "ErrorState",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/states.tsx"
+                    ]
+                  }
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app/setup",
+                  "coffee_product",
+                  "wholesale_customer"
+                ]
+              },
+              {
+                "id": "integration",
+                "title": "Wire dashboards, tables, workflows, and setup entry",
+                "ownedPaths": [
+                  "frontend/components/app/app-dashboard.tsx",
+                  "frontend/components/app/entity-view.tsx",
+                  "frontend/components/app/entity-views.tsx",
+                  "frontend/components/app/record-detail.tsx",
+                  "frontend/components/app/record-form.tsx",
+                  "frontend/components/app/field-value.tsx",
+                  "frontend/components/app/status-badge.tsx",
+                  "frontend/lib/app/dashboard.ts",
+                  "frontend/lib/app/records.ts",
+                  "frontend/lib/app/workflow.ts",
+                  "frontend/lib/app/dashboard.test.ts",
+                  "frontend/e2e/app-wholesale.spec.ts"
+                ],
+                "reuseComponents": [
+                  {
+                    "name": "TableView",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/entity-views.tsx"
+                    ]
+                  },
+                  {
+                    "name": "RecordForm",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/record-form.tsx"
+                    ]
+                  },
+                  {
+                    "name": "AppRecordDetail",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/record-detail.tsx"
+                    ]
+                  },
+                  {
+                    "name": "WorkflowStatusBadge",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/status-badge.tsx"
+                    ]
+                  },
+                  {
+                    "name": "FieldValue",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/field-value.tsx"
+                    ]
+                  },
+                  {
+                    "name": "useAppSpec",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/app/app-spec-context.tsx"
+                    ]
+                  },
+                  {
+                    "name": "Card",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  },
+                  {
+                    "name": "PageHeader",
+                    "resolved": true,
+                    "files": [
+                      "frontend/components/ui/layout.tsx"
+                    ]
+                  }
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/[entityKey]",
+                  "/orgs/[orgId]/app/[entityKey]/[recordId]",
+                  "wholesale_order",
+                  "wholesale_customer",
+                  "coffee_product"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "verdict": "evaluated",
+      "conclusion": "Stored planner artifacts plus a baseline export inventory are sufficient to evaluate R2.3 offline. Component names mostly resolve to real baseline exports; most non-existent ownedPaths are intentional creations (materialized app-spec, setup flow, tests/e2e), while unsupported affectedPages are the actual capture defect. No plan-only Stage B call is needed now."
+    },
+    "R3.3": {
+      "evidenceStatus": "partially_evaluated",
+      "sourcesEvaluated": [
+        "R-001 disc-wholesale-1 outcome.json",
+        "R-001 disc-wholesale-2 outcome.json",
+        "R-001 disc-wholesale-3 outcome.json",
+        "R-001 disc-ambiguous outcome.json",
+        "B-001 legacy commit 4a94171 app-spec/app.json"
+      ],
+      "workflowIssuesTotal": 0,
+      "integrityTotals": {
+        "relationTargets": 0,
+        "titleFields": 0,
+        "viewColumns": 0,
+        "dashboardCards": 0,
+        "navigation": 0
+      },
+      "conclusion": "Stored wholesale discovery/generated specs have valid reachable workflows and no dangling relation/title/view/dashboard/navigation references. This evaluates available wholesale specs only; pet/retail generated workflows remain for Stage C offline re-evaluation."
+    },
+    "R4.10": {
+      "evidenceStatus": "baseline_only",
+      "wholesaleProfile": {
+        "entities": [
+          "wholesale_customer",
+          "coffee_product",
+          "wholesale_order"
+        ],
+        "fieldsPerEntity": {
+          "wholesale_customer": [
+            "business_name",
+            "contact_name",
+            "email",
+            "phone"
+          ],
+          "coffee_product": [
+            "name",
+            "roast_level",
+            "price_per_kg"
+          ],
+          "wholesale_order": [
+            "order_number",
+            "order_date",
+            "quantity_kg",
+            "customer",
+            "coffee_product",
+            "status"
+          ]
+        },
+        "navigation": [
+          {
+            "label": "Wholesale Orders",
+            "entity": "wholesale_order"
+          },
+          {
+            "label": "Wholesale Customers",
+            "entity": "wholesale_customer"
+          },
+          {
+            "label": "Coffee Products",
+            "entity": "coffee_product"
+          }
+        ],
+        "viewTypes": [
+          "table"
+        ],
+        "dashboardCards": [
+          {
+            "key": "open_orders_list",
+            "title": "Open Wholesale Orders",
+            "type": "list",
+            "entity": "wholesale_order",
+            "filter": {
+              "field": "status",
+              "op": "in",
+              "value": [
+                "pending",
+                "roasted"
+              ]
+            },
+            "view": "orders_table"
+          }
+        ],
+        "relations": [
+          "wholesale_order.customer->wholesale_customer",
+          "wholesale_order.coffee_product->coffee_product"
+        ],
+        "theme": {
+          "typography": "sans",
+          "density": "comfortable",
+          "radius": "rounded",
+          "accentLight": "#87411f"
+        }
+      },
+      "levels": {
+        "discoveryLevelDivergence": "not_evaluated for contrasting businesses (no pet/retail discovery outcomes in R-001)",
+        "generatedStructureDivergence": "baseline_only_wholesale",
+        "businessSuitability": "pending_independent_human_evaluation"
+      },
+      "conclusion": "Only the wholesale generated-structure baseline exists today. R4.10 requires the two Stage C generations (pet grooming, retail inventory) plus wholesale comparison; business suitability additionally requires independent human scoring."
+    },
+    "R5.5": {
+      "candidate": "B-001 legacy generated repository",
+      "worktreePath": "/root/veyra-builder-bench/data/benchmark/2026-12-24T07-21-40/legacy/data/worktrees/bench-legacy",
+      "head": "4a94171c15daf86789dd72924afd2a4273377561",
+      "clean": true,
+      "specPresent": true,
+      "specEntities": [
+        "wholesale_customer",
+        "coffee_product",
+        "wholesale_order"
+      ],
+      "frontendScriptsPresent": [
+        "dev",
+        "build",
+        "start",
+        "lint",
+        "typecheck",
+        "test:unit",
+        "e2e"
+      ],
+      "stages": [
+        {
+          "stage": "plan",
+          "attempt": 0,
+          "status": "passed",
+          "error": null
+        },
+        {
+          "stage": "implement",
+          "attempt": 0,
+          "status": "passed",
+          "error": null
+        },
+        {
+          "stage": "gates",
+          "attempt": 0,
+          "status": "passed",
+          "error": null
+        },
+        {
+          "stage": "stage",
+          "attempt": 0,
+          "status": "passed",
+          "error": null
+        },
+        {
+          "stage": "capture",
+          "attempt": 0,
+          "status": "failed",
+          "error": "capture: unsupported review target(s) for bench-legacy: \"/orgs/[orgId]/app/setup\" (route \"/orgs/[orgId]/app/setup\" names entity \"setup\" which is not declared in the App Spec); \"open_orders\" (no canonical page key, App Spec entity, or route matches); use canonical page keys (dashboard, my-tasks, reports, first-list, settings) or App Spec entity keys/routes"
+        }
+      ],
+      "gatesOkStored": true,
+      "repositoryIntact": true,
+      "baselineTestableByStoredGates": true,
+      "capturePathWorkingForOriginalContract": false,
+      "unsupportedAffectedPagesForOriginalContract": [
+        "/orgs/[orgId]/app/setup",
+        "open_orders"
+      ],
+      "structuralMeasurementFeasible": true,
+      "fullPromotionFeasible": false,
+      "recommendation": "Conditional GO for one structural-change measurement evaluated on plan/spec/diff/gates. NO-GO for a promoted end-to-end claim unless the feedback contract's affectedPages resolve under capture-target rules (original contract failed on setup/open_orders; the application itself built and passed stored gates)."
+    }
+  },
+  "specSources": [
+    {
+      "source": "R-001 disc-wholesale-1 outcome.json",
+      "specSha": "fnv:123aedf0",
+      "coverageWholesaleTerms": {
+        "hits": [
+          "business_name",
+          "contact",
+          "email",
+          "phone",
+          "roast",
+          "price",
+          "order_date",
+          "quantity",
+          "pending",
+          "roasted",
+          "delivered"
+        ],
+        "missing": [],
+        "ratio": 1
+      },
+      "integrityIssues": {
+        "relationTargets": [],
+        "titleFields": [],
+        "viewColumns": [],
+        "dashboardCards": [],
+        "navigation": []
+      },
+      "workflows": [
+        {
+          "entity": "wholesale_order",
+          "hasExplicitWorkflow": true,
+          "field": "status",
+          "initial": "pending",
+          "states": [
+            "delivered",
+            "pending",
+            "roasted"
+          ],
+          "transitions": [
+            "pending->roasted",
+            "roasted->delivered"
+          ],
+          "issues": []
+        }
+      ],
+      "profile": {
+        "entities": [
+          "coffee_product",
+          "customer",
+          "wholesale_order"
+        ],
+        "fieldsPerEntity": {
+          "coffee_product": [
+            "id",
+            "name",
+            "price_per_kg",
+            "roast_level"
+          ],
+          "customer": [
+            "business_name",
+            "contact_name",
+            "email",
+            "id",
+            "phone"
+          ],
+          "wholesale_order": [
+            "coffee_product",
+            "customer",
+            "id",
+            "order_date",
+            "quantity_kg",
+            "status"
+          ]
+        },
+        "navigation": [
+          {
+            "label": "Coffee Products",
+            "entity": "coffee_product"
+          },
+          {
+            "label": "Customers",
+            "entity": "customer"
+          },
+          {
+            "label": "Wholesale Orders",
+            "entity": "wholesale_order"
+          }
+        ],
+        "viewTypes": [
+          "table"
+        ],
+        "dashboardCards": [
+          {
+            "key": "open_orders",
+            "title": "Open Orders",
+            "type": "metric",
+            "entity": "wholesale_order",
+            "filter": {
+              "field": "status",
+              "op": "not_in",
+              "value": [
+                "delivered"
+              ]
+            },
+            "view": null
+          }
+        ],
+        "relations": [
+          "wholesale_order.coffee_product->coffee_product",
+          "wholesale_order.customer->customer"
+        ],
+        "theme": {
+          "typography": "sans",
+          "density": "comfortable",
+          "radius": "soft",
+          "accentLight": "#a44720"
+        }
+      }
+    },
+    {
+      "source": "R-001 disc-wholesale-2 outcome.json",
+      "specSha": "fnv:a5356313",
+      "coverageWholesaleTerms": {
+        "hits": [
+          "business_name",
+          "contact",
+          "email",
+          "phone",
+          "roast",
+          "price",
+          "order_date",
+          "quantity",
+          "pending",
+          "roasted",
+          "delivered"
+        ],
+        "missing": [],
+        "ratio": 1
+      },
+      "integrityIssues": {
+        "relationTargets": [],
+        "titleFields": [],
+        "viewColumns": [],
+        "dashboardCards": [],
+        "navigation": []
+      },
+      "workflows": [
+        {
+          "entity": "wholesale_order",
+          "hasExplicitWorkflow": true,
+          "field": "status",
+          "initial": "pending",
+          "states": [
+            "delivered",
+            "pending",
+            "roasted"
+          ],
+          "transitions": [
+            "pending->roasted",
+            "roasted->delivered"
+          ],
+          "issues": []
+        }
+      ],
+      "profile": {
+        "entities": [
+          "coffee_product",
+          "wholesale_customer",
+          "wholesale_order"
+        ],
+        "fieldsPerEntity": {
+          "coffee_product": [
+            "name",
+            "price_per_kg",
+            "roast_level"
+          ],
+          "wholesale_customer": [
+            "business_name",
+            "contact_name",
+            "email",
+            "phone"
+          ],
+          "wholesale_order": [
+            "coffee_product",
+            "customer",
+            "order_date",
+            "quantity_kg",
+            "status"
+          ]
+        },
+        "navigation": [
+          {
+            "label": "Coffee Products",
+            "entity": "coffee_product"
+          },
+          {
+            "label": "Wholesale Customers",
+            "entity": "wholesale_customer"
+          },
+          {
+            "label": "Wholesale Orders",
+            "entity": "wholesale_order"
+          }
+        ],
+        "viewTypes": [
+          "table"
+        ],
+        "dashboardCards": [
+          {
+            "key": "open_orders_list",
+            "title": "Open Orders",
+            "type": "list",
+            "entity": "wholesale_order",
+            "filter": {
+              "field": "status",
+              "op": "in",
+              "value": [
+                "pending",
+                "roasted"
+              ]
+            },
+            "view": null
+          }
+        ],
+        "relations": [
+          "wholesale_order.coffee_product->coffee_product",
+          "wholesale_order.customer->wholesale_customer"
+        ],
+        "theme": {
+          "typography": "sans",
+          "density": "comfortable",
+          "radius": "soft",
+          "accentLight": "#a4471a"
+        }
+      }
+    },
+    {
+      "source": "R-001 disc-wholesale-3 outcome.json",
+      "specSha": "fnv:b603ddbd",
+      "coverageWholesaleTerms": {
+        "hits": [
+          "business_name",
+          "contact",
+          "email",
+          "phone",
+          "roast",
+          "price",
+          "order_date",
+          "quantity",
+          "pending",
+          "roasted",
+          "delivered"
+        ],
+        "missing": [],
+        "ratio": 1
+      },
+      "integrityIssues": {
+        "relationTargets": [],
+        "titleFields": [],
+        "viewColumns": [],
+        "dashboardCards": [],
+        "navigation": []
+      },
+      "workflows": [
+        {
+          "entity": "wholesale_order",
+          "hasExplicitWorkflow": true,
+          "field": "status",
+          "initial": "pending",
+          "states": [
+            "delivered",
+            "pending",
+            "roasted"
+          ],
+          "transitions": [
+            "pending->roasted",
+            "roasted->delivered"
+          ],
+          "issues": []
+        }
+      ],
+      "profile": {
+        "entities": [
+          "coffee_product",
+          "wholesale_customer",
+          "wholesale_order"
+        ],
+        "fieldsPerEntity": {
+          "coffee_product": [
+            "name",
+            "price_per_kg",
+            "roast_level"
+          ],
+          "wholesale_customer": [
+            "business_name",
+            "contact_name",
+            "email",
+            "phone"
+          ],
+          "wholesale_order": [
+            "coffee_product",
+            "customer",
+            "order_date",
+            "quantity_kg",
+            "status"
+          ]
+        },
+        "navigation": [
+          {
+            "label": "Coffee Products",
+            "entity": "coffee_product"
+          },
+          {
+            "label": "Wholesale Customers",
+            "entity": "wholesale_customer"
+          },
+          {
+            "label": "Wholesale Orders",
+            "entity": "wholesale_order"
+          }
+        ],
+        "viewTypes": [
+          "table"
+        ],
+        "dashboardCards": [
+          {
+            "key": "open_orders_list",
+            "title": "Open Orders",
+            "type": "list",
+            "entity": "wholesale_order",
+            "filter": {
+              "field": "status",
+              "op": "in",
+              "value": [
+                "pending",
+                "roasted"
+              ]
+            },
+            "view": null
+          }
+        ],
+        "relations": [
+          "wholesale_order.coffee_product->coffee_product",
+          "wholesale_order.customer->wholesale_customer"
+        ],
+        "theme": {
+          "typography": "sans",
+          "density": "comfortable",
+          "radius": "soft",
+          "accentLight": "#9a4f24"
+        }
+      }
+    },
+    {
+      "source": "R-001 disc-ambiguous outcome.json",
+      "specSha": "fnv:bccf3b77",
+      "coverageWholesaleTerms": {
+        "hits": [],
+        "missing": [
+          "business_name",
+          "contact",
+          "email",
+          "phone",
+          "roast",
+          "price",
+          "order_date",
+          "quantity",
+          "pending",
+          "roasted",
+          "delivered"
+        ],
+        "ratio": 0
+      },
+      "integrityIssues": {
+        "relationTargets": [],
+        "titleFields": [],
+        "viewColumns": [],
+        "dashboardCards": [],
+        "navigation": []
+      },
+      "workflows": [],
+      "profile": {
+        "entities": [
+          "task"
+        ],
+        "fieldsPerEntity": {
+          "task": [
+            "completed",
+            "due_date",
+            "priority",
+            "title"
+          ]
+        },
+        "navigation": [
+          {
+            "label": "Tasks",
+            "entity": "task"
+          }
+        ],
+        "viewTypes": [
+          "table"
+        ],
+        "dashboardCards": [],
+        "relations": [],
+        "theme": {
+          "typography": "mixed",
+          "density": "comfortable",
+          "radius": "soft",
+          "accentLight": "#9a4a0a"
+        }
+      }
+    },
+    {
+      "source": "B-001 legacy commit 4a94171 app-spec/app.json",
+      "specSha": "fnv:3a8a44eb",
+      "coverageWholesaleTerms": {
+        "hits": [
+          "business_name",
+          "contact",
+          "email",
+          "phone",
+          "roast",
+          "price",
+          "order_date",
+          "quantity",
+          "pending",
+          "roasted",
+          "delivered"
+        ],
+        "missing": [],
+        "ratio": 1
+      },
+      "integrityIssues": {
+        "relationTargets": [],
+        "titleFields": [],
+        "viewColumns": [],
+        "dashboardCards": [],
+        "navigation": []
+      },
+      "workflows": [
+        {
+          "entity": "wholesale_order",
+          "hasExplicitWorkflow": true,
+          "field": "status",
+          "initial": "pending",
+          "states": [
+            "pending",
+            "roasted",
+            "delivered"
+          ],
+          "transitions": [
+            "pending->roasted",
+            "roasted->delivered"
+          ],
+          "issues": []
+        }
+      ],
+      "profile": {
+        "entities": [
+          "wholesale_customer",
+          "coffee_product",
+          "wholesale_order"
+        ],
+        "fieldsPerEntity": {
+          "wholesale_customer": [
+            "business_name",
+            "contact_name",
+            "email",
+            "phone"
+          ],
+          "coffee_product": [
+            "name",
+            "roast_level",
+            "price_per_kg"
+          ],
+          "wholesale_order": [
+            "order_number",
+            "order_date",
+            "quantity_kg",
+            "customer",
+            "coffee_product",
+            "status"
+          ]
+        },
+        "navigation": [
+          {
+            "label": "Wholesale Orders",
+            "entity": "wholesale_order"
+          },
+          {
+            "label": "Wholesale Customers",
+            "entity": "wholesale_customer"
+          },
+          {
+            "label": "Coffee Products",
+            "entity": "coffee_product"
+          }
+        ],
+        "viewTypes": [
+          "table"
+        ],
+        "dashboardCards": [
+          {
+            "key": "open_orders_list",
+            "title": "Open Wholesale Orders",
+            "type": "list",
+            "entity": "wholesale_order",
+            "filter": {
+              "field": "status",
+              "op": "in",
+              "value": [
+                "pending",
+                "roasted"
+              ]
+            },
+            "view": "orders_table"
+          }
+        ],
+        "relations": [
+          "wholesale_order.customer->wholesale_customer",
+          "wholesale_order.coffee_product->coffee_product"
+        ],
+        "theme": {
+          "typography": "sans",
+          "density": "comfortable",
+          "radius": "rounded",
+          "accentLight": "#87411f"
+        }
+      },
+      "dashboardOpenOrdersSemantics": [
+        {
+          "key": "open_orders_list",
+          "filter": {
+            "field": "status",
+            "op": "in",
+            "value": [
+              "pending",
+              "roasted"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "stageGates": {
+    "R1.1": {
+      "decision": "no_further_calls",
+      "reason": "Rejected at n=3 from stored fingerprints; additional repeats are lower priority than the evidence gaps below."
+    },
+    "R1.4": {
+      "decision": "stage_b_up_to_two_discovery_calls",
+      "reason": "No contradictory-discovery outcome exists. One targeted discovery node answers whether conflicts are surfaced; a second call is reserved for a failed/ambiguous first outcome."
+    },
+    "R2.3": {
+      "decision": "no_stage_b_call_now",
+      "reason": "B-001 planner artifacts + baseline inventory are sufficient offline. Re-evaluate pet/retail plans offline after Stage C."
+    },
+    "R3.3": {
+      "decision": "offline_after_stage_c",
+      "reason": "Available specs pass deterministic workflow/integrity checks; generated pet/retail specs will be checked the same way with no extra model calls."
+    },
+    "R4.10": {
+      "decision": "stage_c_conditional",
+      "reason": "Requires at most two fresh generations (pet, retail) in fixed legacy mode, compared with the wholesale baseline. Three evidence levels must be reported separately."
+    },
+    "R5.5": {
+      "decision": "stage_c_conditional_single_step",
+      "reason": "Conditional GO for one structural-change measurement evaluated on plan/spec/diff/gates. NO-GO for a promoted end-to-end claim unless the feedback contract's affectedPages resolve under capture-target rules (original contract failed on setup/open_orders; the application itself built and passed stored gates)."
+    },
+    "humanEvaluation": {
+      "decision": "pending_availability",
+      "reason": "Blinded packets will be built only from actual Stage C applications; no scores are fabricated if evaluators are unavailable."
+    }
+  }
+}

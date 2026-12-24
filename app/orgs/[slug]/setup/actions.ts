@@ -13,7 +13,18 @@ import {
 } from "../../../../lib/customization-brief";
 import { getOrganization, type OrganizationWithProject } from "../../../../lib/orgs";
 import { validateSetupData } from "../../../../lib/setup-form";
-import { discoverAppBlueprint } from "../../../../worker/discovery";
+import {
+  getBlockingSpecDecisions,
+  getSpecProvenance,
+  resolveSpecDecision,
+  saveSpecProvenance,
+} from "../../../../lib/spec-provenance-store";
+import {
+  normalizeProvenance,
+  type SpecDecision,
+  type SpecProvenance,
+} from "../../../../lib/app-spec-contract";
+import { discoverAppBlueprintWithMetadata } from "../../../../worker/discovery";
 
 export type SetupActionOk = {
   ok: true;
@@ -23,7 +34,18 @@ export type SetupActionOk = {
   seedRows: SeedRow[];
 };
 
-export type SetupActionResult = SetupActionOk | { error: string };
+export type SetupActionResult = SetupActionOk | { error: string; unresolved?: SpecDecision[] };
+
+export type ResolveSpecDecisionOk = {
+  ok: true;
+  revisionId: number;
+  provenance: SpecProvenance;
+  blocking: SpecDecision[];
+};
+
+export type ResolveSpecDecisionResult =
+  | ResolveSpecDecisionOk
+  | { error: string };
 
 function err(message: unknown): { error: string } {
   return { error: message instanceof Error ? message.message : String(message) };
@@ -98,21 +120,40 @@ export async function generateBlueprintAction(
     }
     const visualDirection =
       formString(formData, "visualDirection") || defaultVisualDirection(org);
-    const blueprint = await discoverAppBlueprint({
+    const outcome = await discoverAppBlueprintWithMetadata({
       description,
       profile: discoveryProfile(org),
       visualDirection,
       slug,
+      organizationId: org.id,
     });
     const revision = saveBriefRevision({
       organizationId: org.id,
       businessDescription: description,
       visualDirection,
-      blueprint,
+      blueprint: outcome.blueprint,
       setupData: {},
       seedRows: [],
     });
+    if (outcome.contractVersion === 2 && outcome.provenance) {
+      saveSpecProvenance(revision.id, org.id, outcome.provenance);
+    }
     revalidate(slug);
+    if (outcome.unresolved.length > 0) {
+      return {
+        error:
+          "operator decision required before generation: " +
+          outcome.unresolved
+            .map(
+              (decision) =>
+                `${decision.path} (${decision.assumptionClass}): ${
+                  decision.question ?? "confirm or remove this assumption"
+                }`
+            )
+            .join("; "),
+        unresolved: outcome.unresolved,
+      };
+    }
     return okResult(revision);
   } catch (e) {
     return err(e);
@@ -143,6 +184,7 @@ export async function saveBlueprintAction(
       }
       setupData = parsed as SetupData;
     }
+    const priorLatest = getLatestBriefRevision(org.id);
     const revision = saveBriefRevision({
       organizationId: org.id,
       businessDescription: description,
@@ -150,8 +192,55 @@ export async function saveBlueprintAction(
       blueprint,
       ...(setupData !== undefined ? { setupData } : {}),
     });
+    const priorProvenance = priorLatest ? getSpecProvenance(priorLatest.id) : null;
+    if (priorProvenance) {
+      saveSpecProvenance(
+        revision.id,
+        org.id,
+        normalizeProvenance(blueprint, priorProvenance)
+      );
+    }
     revalidate(slug);
     return okResult(revision);
+  } catch (e) {
+    return err(e);
+  }
+}
+
+/** Resolve one blocking spec provenance decision on the latest brief revision. */
+export async function resolveSpecDecisionAction(
+  slug: string,
+  formData?: FormData
+): Promise<ResolveSpecDecisionResult> {
+  try {
+    const org = getOrganization(slug);
+    if (!org) return { error: `unknown org ${JSON.stringify(slug)}` };
+    const latest = getLatestBriefRevision(org.id);
+    if (!latest) return { error: "generate a blueprint before resolving decisions" };
+    const path = formString(formData, "path");
+    if (!path) return { error: "decision path is required" };
+    const originRaw = formString(formData, "origin");
+    const origin =
+      originRaw === "customer_stated" || originRaw === "operator_confirmed"
+        ? originRaw
+        : undefined;
+    const evidence = formString(formData, "evidence");
+    if (origin === "customer_stated" && !evidence) {
+      return { error: "customer_stated resolution requires evidence" };
+    }
+    const resolvedBy = formString(formData, "resolvedBy") || "operator";
+    const provenance = resolveSpecDecision(latest.id, path, {
+      resolvedBy,
+      ...(origin ? { origin } : {}),
+      ...(evidence ? { evidence } : {}),
+    });
+    revalidate(slug);
+    return {
+      ok: true,
+      revisionId: latest.id,
+      provenance,
+      blocking: getBlockingSpecDecisions(latest.id),
+    };
   } catch (e) {
     return err(e);
   }
@@ -199,6 +288,14 @@ export async function saveSetupAction(
       setupData,
       seedRows,
     });
+    const priorProvenance = latest ? getSpecProvenance(latest.id) : null;
+    if (priorProvenance) {
+      saveSpecProvenance(
+        revision.id,
+        org.id,
+        normalizeProvenance(blueprint, priorProvenance)
+      );
+    }
     revalidate(slug);
     return okResult(revision);
   } catch (e) {

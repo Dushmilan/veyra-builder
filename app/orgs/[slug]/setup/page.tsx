@@ -3,6 +3,7 @@ import {
   listBriefRevisions,
 } from "../../../../lib/customization-brief";
 import { getOrganization } from "../../../../lib/orgs";
+import { getBlockingSpecDecisions } from "../../../../lib/spec-provenance-store";
 import SetupClient from "./setup-client";
 
 export default async function OrgSetupPage({
@@ -25,6 +26,7 @@ export default async function OrgSetupPage({
   }
   const latest = getLatestBriefRevision(org.id);
   const revisions = listBriefRevisions(org.id);
+  const initialBlocking = latest ? getBlockingSpecDecisions(latest.id) : [];
   const initialDescription =
     latest?.businessDescription || org.project?.businessDescription || "";
   const profile = {
@@ -50,6 +52,7 @@ export default async function OrgSetupPage({
         initialDescription={initialDescription}
         initialVisualDirection={latest?.visualDirection ?? ""}
         initialRevision={latest}
+        initialBlocking={initialBlocking}
         revisionCount={revisions.length}
       />
     </main>

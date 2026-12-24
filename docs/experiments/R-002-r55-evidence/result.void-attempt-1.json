@@ -1,0 +1,28 @@
+{
+  "experiment": "R5.5",
+  "stepId": "f5-structural-board",
+  "message": "Replace the wholesale orders table page with a board view grouped into columns by fulfillment status (pending, roasted, out for delivery, delivered), so staff can see the whole pipeline at a glance. Keep the orders data and all order actions working.",
+  "page": "/orders",
+  "slug": "bench-legacy",
+  "baselineHead": "4a94171c15daf86789dd72924afd2a4273377561",
+  "worktree": "/root/veyra-builder-bench/data/research/R-002/r55/data/worktrees/bench-legacy",
+  "startedAt": "2026-12-24T10:14:05.326Z",
+  "status": "failed",
+  "error": "requirement enrichment failed: evidence is not grounded in the collected context: \"business.businessDescription\"",
+  "startError": null,
+  "iterationId": 2,
+  "feedbackId": 1,
+  "wallMs": 118368,
+  "headSha": "4a94171c15daf86789dd72924afd2a4273377561",
+  "clean": true,
+  "changedPaths": [],
+  "finalSpecPresent": true,
+  "orderViewTypesAfter": [
+    "table"
+  ],
+  "boardInSpec": false,
+  "boardInDiff": false,
+  "gatesOk": null,
+  "stages": [],
+  "agentRuns": []
+}

@@ -1,0 +1,154 @@
+{
+  "runId": "R-005",
+  "title": "R-005 - Decision-State Verification Contract and Conformance Artifacts",
+  "generatedAt": "2026-12-24T12:26:24.545Z",
+  "status": "draft",
+  "authorization": {
+    "scope": "R-005 only: normative contract, read-only inventory, static conformance matrix, declarative fixtures, manifest",
+    "apparatusFixesApplied": false,
+    "schemaOrMigrationChanges": false,
+    "gateChanges": false,
+    "executableValidatorImplemented": false,
+    "productionPathMocking": false,
+    "modelCalls": 0,
+    "tokenSpend": 0,
+    "phase2Executed": false,
+    "commitsOrPushes": false,
+    "notes": [
+      "Declarative fixtures define required behavior only; they do not implement a validator or production path.",
+      "Synthetic fixture resolutions/actors/events are not operator authorization or production evidence."
+    ]
+  },
+  "centralQuestion": "Can a formally specified verification contract distinguish a genuinely complete, internally consistent, current, and authorized decision ledger from a ledger that merely appears to contain no blockers?",
+  "boundedAnswer": "Yes relative to pinned discovery output, versioned deterministic derivation rules, declared dependency model, and authenticated operator authorization; not a claim that discovery found all real ambiguities or that current implementation conforms.",
+  "r004Baseline": {
+    "report": "docs/experiments/R-004-decision-state-report.md",
+    "manifest": "docs/experiments/R-004-manifest.json",
+    "verdict": "not_supported",
+    "outcomeCounts": {
+      "refused_validly": 5,
+      "admitted_validly": 2,
+      "admitted_invalidly": 12,
+      "refused_invalidly": 0,
+      "not_evaluated": 2,
+      "policy_dependent": 2
+    }
+  },
+  "artifacts": [
+    {
+      "path": "docs/experiments/R-005-verification-contract.md",
+      "role": "normative verification contract draft",
+      "sha256": "64ba246c952d37a079529efca37023d6aacd170a6856bf363e0805a7ef83c057"
+    },
+    {
+      "path": "docs/experiments/R-005-current-state-inventory.md",
+      "role": "read-only current-state inventory and baseline gap annex",
+      "sha256": "e13514c505693aa55ec13ca87f881d9374d26156d850695d2b2d2fae028a4b0e"
+    },
+    {
+      "path": "docs/experiments/R-005-conformance-matrix.json",
+      "role": "R-004 scenario reclassification plus added conformance scenarios",
+      "sha256": "ae098ac1e64e6dcc63061c23dbe05826a0e2a54a02843a69adeb3dce49e79abd"
+    },
+    {
+      "path": "docs/experiments/R-005-fixtures/README.md",
+      "role": "declarative fixture boundary, format, and coverage",
+      "sha256": "e0e2d3556c9d5330147ce1106cd9215dfdcd2990de5b290824c7633110bfb011"
+    },
+    {
+      "path": "docs/experiments/R-005-fixtures/base.json",
+      "role": "synthetic conformance-positive base state",
+      "sha256": "5ee1e26e1d4ea55cc9d2be4b5e82d1b731a37fd03dfe080f114bacc7ebcac612"
+    },
+    {
+      "path": "docs/experiments/R-005-fixtures/cases.json",
+      "role": "declarative RFC 6902 patch cases and expected verdicts",
+      "sha256": "cd5074eccb10134cdf922d3ae26a9a9583e89b64451590b3c9661d00f25e13e3"
+    }
+  ],
+  "counts": {
+    "r004ScenariosMapped": 23,
+    "r004UniqueFixtureReferences": 19,
+    "addedScenarios": 27,
+    "totalFixtureCases": 45,
+    "fixtureCasesAdmit": 3,
+    "fixtureCasesRefuse": 42,
+    "referencedClauseIdentifiers": 48
+  },
+  "reasonPrecedence": [
+    "R005_INPUT_CHANGED",
+    "R005_SCHEMA_UNSUPPORTED",
+    "R005_STATE_UNRECORDED",
+    "R005_DISCOVERY_INVALID",
+    "R005_LEDGER_INTEGRITY",
+    "R005_LEDGER_INCOMPLETE",
+    "R005_SET_INCONSISTENT",
+    "R005_DISCOVERY_STALE",
+    "R005_DEPENDENCY_STALE",
+    "R005_AUTHORIZATION_INVALID",
+    "R005_AUTHORIZATION_REQUIRED"
+  ],
+  "verification": {
+    "deterministicArtifacts": true,
+    "jsonParsed": true,
+    "rfc6902PatchesApplied": 45,
+    "rfc6902PatchesFailed": 0,
+    "caseIdsUnique": true,
+    "clausesValidated": true,
+    "expectedReasonClassesValidatedAgainstPrecedence": true,
+    "allR004ScenariosMapped": true,
+    "trackedDiffSha256Before": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+    "trackedDiffSha256After": "45694df31f64b9bb22572c73f3e30a9bcaf23f5b1f1b6194aa4ac9ae8363c995",
+    "trackedDiffUnchanged": true,
+    "intendedNewRepoPaths": [
+      "docs/experiments/R-005-conformance-matrix.json",
+      "docs/experiments/R-005-current-state-inventory.md",
+      "docs/experiments/R-005-fixtures/README.md",
+      "docs/experiments/R-005-fixtures/base.json",
+      "docs/experiments/R-005-fixtures/cases.json",
+      "docs/experiments/R-005-manifest.json",
+      "docs/experiments/R-005-verification-contract.md"
+    ],
+    "preExistingTrackedDiffPreserved": true
+  },
+  "sourceReferences": [
+    {
+      "path": "docs/experiments/R-004-decision-state-report.md",
+      "role": "R-004 baseline report",
+      "sha256": "042bb399d56b6b903effb642058347c6e44ce126f5f35bf5d82f35c4cd0de0b7"
+    },
+    {
+      "path": "docs/experiments/R-004-manifest.json",
+      "role": "R-004 baseline manifest",
+      "sha256": "9664c78fd3ddd2e1570a6e60c529f353526b1d0b6258f94665187439a7e32bbd"
+    },
+    {
+      "path": "docs/experiments/R-003-phase01-report.md",
+      "role": "R-003 Phase 0-1 baseline report",
+      "sha256": "5e1ba534136f41097bfbb8a63be7cd072e064002cb1443e956f51d1f42db6a4d"
+    },
+    {
+      "path": "migrations/000011_customization_brief.sql",
+      "role": "brief revision schema baseline",
+      "sha256": "23dd8ece5ab561080beef31dd980d3151265b40eff23607ac0af4353b21fb40c"
+    },
+    {
+      "path": "migrations/000013_brief_visual_direction.sql",
+      "role": "visual direction schema baseline",
+      "sha256": "9efb913ff83a123d9e1295e14d19491a50ec989fff1157f824aaa02506ee7ae7"
+    },
+    {
+      "path": "migrations/000018_spec_contract.sql",
+      "role": "spec contract schema baseline",
+      "sha256": "1cdc7cfee8b6acbbb533403317fafeaf77bac2a1f91b623f8d1860eaac45bd66"
+    }
+  ],
+  "preservedBoundaries": [
+    "R-004 verdict not_supported remains baseline; R-005 does not claim current implementation conforms.",
+    "R-004 admitted_validly controls and synthetic resolutions are gate-behavior evidence, not legitimate authorization.",
+    "Production carry-forward via saveBlueprintAction and saveSetupAction remains not_evaluated.",
+    "Discovery understanding, decision authorization, and execution fidelity remain separate concepts.",
+    "Phase 2 and downstream generation remain deferred and not authorized.",
+    "No production files, migrations, gates, tests, or executable validator code were changed by R-005."
+  ]
+}

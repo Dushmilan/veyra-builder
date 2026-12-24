@@ -1,7 +1,7 @@
 # R-006 Deployment Readiness and Activation Authorization Proposal
 
 **Date:** 2026-12-25  
-**Status:** DRAFT — awaits owner decision; this proposal does not authorize deployment, enforcement activation, or production changes  
+**Status:** AUTHORIZED — Option B (operational readiness work only) recorded by owner Dushmilan 2026-12-25; production deployment, enforcement activation, migration/backfill, promotion, pushes, and model calls remain separate authorization  
 **Decision owner:** Dushmilan  
 **Baseline:** R-006 M0–M6 implemented and independently validated 2026-12-25 (`docs/experiments/R-006-final-independent-conformance-re-review.md`; manifest status `implementation_complete_m0_m6_independently_validated`)  
 **Implementation commit:** `5b38728` — Add R-006 conformance, research runs, and worker pipeline updates  
@@ -61,3 +61,12 @@ Owner response to record (example wording):
 - **Defer:** "Keep R-006 enforcement inactive for now."
 
 Until a decision is recorded, no deployment, activation, migration/backfill, promotion, push, or model call is authorized.
+
+## 6. Recorded decision (2026-12-25)
+
+Owner Dushmilan responded `do` to the recommended next step; recorded as **Option B — Authorize R-006 operational readiness work only**.
+
+- **Authorized:** operator bootstrap/session CLI, shadow-diagnostic runner, enforcement status/readiness/backlog operator CLI, deployment/activation runbook, and supporting tests/docs.
+- **Not authorized:** production deployment, enforcement activation, production database migration/backfill, shadow-to-enforce promotion, pushes, and model calls.
+- **Default state:** all enforcement scopes remain `inactive`; production carry-forward remains `not_evaluated`.
+- **Evidence:** `docs/experiments/R-006-operational-readiness-report.md` and `docs/experiments/R-006-deployment-and-activation-runbook.md`.

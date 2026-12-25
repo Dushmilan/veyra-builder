@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "researchId": "R-007",
+  "stage": "Stage 1 reference and baseline freeze",
+  "frozenAt": "2026-12-26",
+  "author": {
+    "role": "reference_architect",
+    "identity": "OpenCode R-007 Stage 1 reference authoring session",
+    "independence": "Reference architectures were authored from the frozen briefs, frozen baseline inventory, and R-007 reference schema only. No VEYRA planner/implementer prompts, internal schemas, or candidate outputs were visible. Same model family as the planned generating role is a disclosed limitation; reference authoring and generation should use separate sessions/runs."
+  },
+  "baseline": {
+    "sourceRef": "feat/builder-prereqs",
+    "commit": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "inventoryPath": "docs/experiments/R-007/baseline-inventory.json",
+    "inventorySha256": "56bfe783c7ce27233576cac4708800de1c679bf9477a791717b37e2cbca7a216"
+  },
+  "references": [
+    {
+      "businessId": "bk-01",
+      "businessName": "Northwind Mobile Physiotherapy",
+      "path": "docs/experiments/R-007/reference/bk-01.reference.json",
+      "sha256": "9305048eaa50b448d0804290f29ba08c4720046e650861518814703d050a19c4",
+      "bytes": 17169,
+      "sourceBriefSha256": "adf3c33a67cce82fb3159e32e2cdaad60677996c883c66d010c768725102e660"
+    },
+    {
+      "businessId": "bk-02",
+      "businessName": "Sentinel Fire & Safety",
+      "path": "docs/experiments/R-007/reference/bk-02.reference.json",
+      "sha256": "1abd196d6c8066615c446677a373367c24a4ef5b14b0aa1e906615726e7f0824",
+      "bytes": 19976,
+      "sourceBriefSha256": "991dc7fd9f6dcb21ddc873e64bb291a1b89575d4db9366a69e5b6c10e6749ce4"
+    },
+    {
+      "businessId": "bk-03",
+      "businessName": "Oak & Iron Custom Joinery",
+      "path": "docs/experiments/R-007/reference/bk-03.reference.json",
+      "sha256": "b584973030b029a3f6d2973af7a33c27650c1f2f73dd21492630ff0c70a1f7af",
+      "bytes": 19513,
+      "sourceBriefSha256": "7d88dc085f88d40cf2c580cbbf73cc01bc1c975491cdedb16bbd2b5aba219cac"
+    }
+  ],
+  "freezeRule": "No reference file may be edited after any VEYRA run starts for that business. Any correction requires a new reference revision recorded before scoring and disclosed in the report.",
+  "gate": "Stage 2 VEYRA generation runs require owner selection of model/config and fresh org per business using the same baseline commit. Do not feed reference files or their content into any org, brief revision, or prompt."
+}

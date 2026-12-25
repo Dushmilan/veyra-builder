@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "researchId": "R-007",
+  "status": "frozen_briefs_pending_reference_architecture",
+  "frozenAt": "2026-12-26",
+  "notes": "Frozen before reference architecture authoring and before any VEYRA run. Editing a brief after freeze invalidates that business's R-007 run. Visual directions are excluded from R-007 architecture scoring.",
+  "selectionCriteria": [
+    "Operating models differ structurally, not only by industry or branding.",
+    "The three businesses are distinct from the benchmark wholesale demo and from the R-001/R-002 research briefs.",
+    "Each brief describes operations in domain language and does not prescribe internal entity, field, workflow, or page schemas.",
+    "Each brief is expressible as a Builder organization profile (businessName, businessType, tagline, businessDescription, visualDirection)."
+  ],
+  "businesses": [
+    {
+      "id": "bk-01",
+      "slug": "bk-01-mobile-physio",
+      "name": "Northwind Mobile Physiotherapy",
+      "businessType": "services",
+      "tagline": "Physiotherapy that comes to you",
+      "operatingModel": "Capacity-constrained appointment scheduling for mobile clinicians",
+      "businessDescription": "Northwind Mobile Physiotherapy is a small clinic of five physiotherapists who travel to clients' homes. We need one app to run the practice day to day. Keep a record for each client (full name, phone, email, home address, date of birth, notes) and each physiotherapist (name, phone, weekly visit capacity, areas they cover). Every appointment belongs to a client and a physiotherapist, with date and time, duration, visit address, reason for visit, and a status that moves from requested to scheduled to in progress to completed, or cancelled, or no-show. A physiotherapist cannot have two overlapping appointments. A client should not be double-booked either. From an appointment we write a short treatment note after the visit. The clinic works from the calendar: staff need a calendar view of appointments by physiotherapist and a list of today's visits. Also track follow-up visits that are recommended but not yet booked. Dashboard should show today's scheduled visits, appointments waiting to be scheduled, no-shows and cancellations this month, and each clinician's booked load for the week. Client and physiotherapist lists as tables. Setup form loads existing clients and physiotherapists. No invoicing, no online payments and no patient self-booking.",
+      "visualDirection": "Calm clinical palette; deep teal, warm white, clear typography.",
+      "architectureRelevance": "Tests resource-time scheduling, dual overlap constraints (clinician and client), calendar-first navigation, post-visit notes, and follow-up obligations."
+    },
+    {
+      "id": "bk-02",
+      "slug": "bk-02-fire-compliance",
+      "name": "Sentinel Fire & Safety",
+      "businessType": "services",
+      "tagline": "Commercial fire safety inspections and compliance",
+      "operatingModel": "Recurring asset compliance with inspections, certificates and defects",
+      "businessDescription": "Sentinel Fire & Safety inspects and services fire safety equipment for commercial buildings. We need an app that tracks the compliance side of the business. Clients are property management companies or building owners (company name, primary contact, phone, email, billing address). Each client has one or more sites (site name, street address, building type, access notes, site contact). Each site has equipment (asset type such as extinguisher, alarm panel or emergency light, asset tag, location in building, install date, last inspected date, next inspection due date, active or retired status). Inspections are scheduled visits to a site by an engineer (engineer name, phone, certification level) covering one or more equipment items; an inspection has a scheduled date, completed date, status planned/in progress/completed, and a certificate number once completed. During an inspection each item gets a result (pass, fail, not present) and any defects found are logged with description, severity (minor, major, critical), status open/resolved and target fix date. Rules: an equipment item cannot be inspected twice on the same day; a defect marked resolved needs a resolved date; when an inspection completes for an item, update its last inspected date and set the next due date to one year later. The main dashboard should show inspections due in the next 30 days, overdue inspections, open critical defects, and sites with equipment whose next inspection date has passed. Engineers work from a site visit list and a calendar of planned inspections. Setup form loads existing clients, sites, equipment and engineers. No invoicing, no purchasing and no customer portal.",
+      "visualDirection": "Industrial safety palette; slate, safety red and warm grey.",
+      "architectureRelevance": "Tests multi-level client/site/asset hierarchy, inspection covering multiple assets, certificates, defect lifecycle, and date-driven due/overdue obligations including date arithmetic the platform may not express."
+    },
+    {
+      "id": "bk-03",
+      "slug": "bk-03-custom-joinery",
+      "name": "Oak & Iron Custom Joinery",
+      "businessType": "agency",
+      "tagline": "Bespoke furniture and joinery commissions",
+      "operatingModel": "Project-based bespoke fabrication with staged approvals and change orders",
+      "businessDescription": "Oak & Iron designs and builds one-off furniture and fitted joinery for homes and restaurants. We need an app to track commissions from enquiry to delivery. Keep clients (name, email, phone, billing address) and each commission (title, client, brief description, site address, quoted price, deposit received yes/no, target delivery date, status). A commission moves through stages: enquiry, design, awaiting approval, in build, finishing, ready for delivery, delivered, or cancelled. Each stage has a target date and we record when it was actually completed. A commission can be put on hold if it is not cancelled. When a client asks for a change after design approval, log a change request linked to the commission with description, price adjustment, status requested/approved/declined, and requested date; only approved change requests may change a commission's quoted price. Log payments against a commission (date, amount, method, note) and show the balance owing. The workshop needs a board view of commissions grouped by stage, a list of commissions waiting on client approval, and a commission detail showing change requests and payments. Dashboard: active commissions by stage, commissions overdue against their current stage target date, change requests awaiting approval, total outstanding balance. Setup form loads current clients and open commissions. No stock control of timber, no payroll and no supplier purchasing.",
+      "visualDirection": "Craft workshop palette; charcoal, oak brown and off-white.",
+      "architectureRelevance": "Tests staged project workflow with target/actual dates, approval-gated price changes, payments ledger and computed balance, board and detail composition, and hold state."
+    }
+  ]
+}

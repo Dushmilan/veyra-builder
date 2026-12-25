@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "r008-oracle-version-1",
+  "researchId": "R-008",
+  "frozenAt": "2026-12-26",
+  "author": {
+    "role": "oracle_implementer",
+    "identity": "OpenCode R-008 Phase 2 session",
+    "independenceNote": "Oracle implementation is deterministic research-harness code only; it calls no model and is not part of the VEYRA production app or worker pipeline."
+  },
+  "implementation": {
+    "path": "scripts/r008-oracle.ts",
+    "sha256": "857281ba6d8f8f2320ce067771224007f744a018e2433c5a151d716654747cec",
+    "bytes": 21521
+  },
+  "dossierSchemaVersion": "r008-dossier-1",
+  "dossiers": [
+    {
+      "businessId": "bk-01",
+      "path": "docs/experiments/R-008/dossiers/bk-01.dossier.json",
+      "sha256": "48ce5d84f174a22779cc8075cff3c168a2c9469e875d9604a673ff3e52e90aaa",
+      "bytes": 12195
+    },
+    {
+      "businessId": "bk-02",
+      "path": "docs/experiments/R-008/dossiers/bk-02.dossier.json",
+      "sha256": "c75caa24ef32bfbcac08782b4e9a0713462c296f27828c845622c7f69a3a21e2",
+      "bytes": 12368
+    },
+    {
+      "businessId": "bk-03",
+      "path": "docs/experiments/R-008/dossiers/bk-03.dossier.json",
+      "sha256": "8bcef90278521d0e223a315d82316f4991c5c1c981a3f01abe7adaa0a44056cb",
+      "bytes": 12736
+    }
+  ],
+  "matching": {
+    "normalization": "lowercase; underscores, hyphens, and slashes to spaces; punctuation stripped; whitespace collapsed; leading question words stripped",
+    "exactMatch": "normalized question equals normalized dossier topic or alias",
+    "tokenOverlapThreshold": 0.6,
+    "tokenOverlapScore": "hits / query tokens after stop-word removal; entry tokens are topic plus aliases",
+    "maxQuestionMatches": 2,
+    "tieBreak": "dossier entry order",
+    "decisionMatching": "exact normalized topic or alias match only; fuzzy matching is not allowed for recommendations or change requests"
+  },
+  "decisionPolicyClauseSyntax": {
+    "touch:<flag>": "matches when recommendation/change-request touches contains <flag>",
+    "contains:<phrase>": "matches when normalized request text contains <phrase>",
+    "option:<text>": "same as contains:<text>, referring to a dossier option",
+    "top-ranked-option": "matches when request text contains the entry preferenceRanking[0] text or covers at least 60% of its tokens",
+    "fallback": "any other clause is treated as contains:<clause>",
+    "evaluationOrder": "constraints (matched = violation -> reject) then rejectIf then modifyTo.when (all clauses required) then acceptIf then fail-closed unknown_requires_confirmation"
+  },
+  "operations": [
+    "answer_question",
+    "respond_to_recommendation",
+    "respond_to_change_request"
+  ],
+  "determinism": "Pure function of (operation, normalized input, dossier file bytes). No randomness, no model calls, no timestamps in response payloads; timestamps appear only in interaction log entries.",
+  "logging": "CLI flag --log <path> appends one JSONL record per interaction containing runId, arm, operation, rawRequest, normalizedKey, matchMethod, matchedEntryIds, response, dossierSha256, loggedAt.",
+  "oracleVersion": "1.1.0",
+  "policyEvaluation": "v2-negation-aware: contains/option/top-ranked clauses in constraints and rejectIf do not fire when every occurrence of the matched phrase is directly preceded within four tokens by a negation marker (not, no, never, without, cannot, avoid, etc.)."
+}

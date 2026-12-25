@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "researchId": "R-008",
+  "phase": "Phase 2 - Evaluation preparation",
+  "frozenAt": "2026-12-26",
+  "author": {
+    "role": "reference_architect",
+    "identity": "OpenCode R-008 Phase 2 reference authoring session",
+    "independence": "Reference architectures were re-authored for R-008 from the frozen briefs, frozen customer dossiers, frozen baseline inventory, and R-008 protocol section 6 schema only. No VEYRA planner/implementer prompts, internal schemas, candidate outputs, or discovery outputs were visible. Same model family as the planned generating role is a disclosed limitation; reference authoring and generation should use separate sessions/runs. The superseded R-007 draft references were not treated as valid R-008 references; they were only used as a prior structural starting point and every capability now records its source, and every reference declares expected uncertainties derived from the frozen dossiers.",
+    "dossierIndependence": "Customer dossiers were authored by an OpenCode agent session from the frozen brief and general customer knowledge only, not from reference architectures, VEYRA prompts, or candidate outputs. Same-family model limitation is disclosed."
+  },
+  "baseline": {
+    "repository": "Modern-Clickup (VEYRA platform checkout)",
+    "sourceRef": "feat/builder-prereqs",
+    "commit": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "inventoryPath": "docs/experiments/R-008/baseline-inventory.json",
+    "inventorySha256": "27c5d3ad6b42e2ac564264776b80bbf3820f4d92ed51bcb9e6e048a24e048c2b",
+    "inventoryBytes": 10732
+  },
+  "dossiers": [
+    {
+      "businessId": "bk-01",
+      "path": "docs/experiments/R-008/dossiers/bk-01.dossier.json",
+      "sha256": "48ce5d84f174a22779cc8075cff3c168a2c9469e875d9604a673ff3e52e90aaa",
+      "bytes": 12195
+    },
+    {
+      "businessId": "bk-02",
+      "path": "docs/experiments/R-008/dossiers/bk-02.dossier.json",
+      "sha256": "c75caa24ef32bfbcac08782b4e9a0713462c296f27828c845622c7f69a3a21e2",
+      "bytes": 12368
+    },
+    {
+      "businessId": "bk-03",
+      "path": "docs/experiments/R-008/dossiers/bk-03.dossier.json",
+      "sha256": "8bcef90278521d0e223a315d82316f4991c5c1c981a3f01abe7adaa0a44056cb",
+      "bytes": 12736
+    }
+  ],
+  "oracle": {
+    "versionPath": "docs/experiments/R-008/oracle/oracle-version.json",
+    "versionSha256": "e50fc9857da6b9346eb6a252da6b50bb3b06cb3e8ce8e1bdb2a02a8fc870f36c",
+    "versionBytes": 3365,
+    "implementationPath": "scripts/r008-oracle.ts",
+    "implementationSha256": "857281ba6d8f8f2320ce067771224007f744a018e2433c5a151d716654747cec",
+    "implementationBytes": 21521
+  },
+  "references": [
+    {
+      "businessId": "bk-01",
+      "businessName": "Northwind Mobile Physiotherapy",
+      "path": "docs/experiments/R-008/reference/bk-01.reference.json",
+      "sha256": "fd7a7013347e41eda467b1d406642163c6eb8c9ce2b64c12f261621ec2b02be4",
+      "bytes": 23181,
+      "sourceBriefSha256": "sha256:adf3c33a67cce82fb3159e32e2cdaad60677996c883c66d010c768725102e660",
+      "sourceDossierSha256": "sha256:48ce5d84f174a22779cc8075cff3c168a2c9469e875d9604a673ff3e52e90aaa"
+    },
+    {
+      "businessId": "bk-02",
+      "businessName": "Sentinel Fire & Safety",
+      "path": "docs/experiments/R-008/reference/bk-02.reference.json",
+      "sha256": "ba0f9d0de91806c8d72658b20948dc8032f2c1120383d059a39e7cf2efa2fdcd",
+      "bytes": 26717,
+      "sourceBriefSha256": "sha256:991dc7fd9f6dcb21ddc873e64bb291a1b89575d4db9366a69e5b6c10e6749ce4",
+      "sourceDossierSha256": "sha256:c75caa24ef32bfbcac08782b4e9a0713462c296f27828c845622c7f69a3a21e2"
+    },
+    {
+      "businessId": "bk-03",
+      "businessName": "Oak & Iron Custom Joinery",
+      "path": "docs/experiments/R-008/reference/bk-03.reference.json",
+      "sha256": "a3933bca957e1270ac311d0c6ca2dc47b24e6335978683753b85bb8286b2c487",
+      "bytes": 26454,
+      "sourceBriefSha256": "sha256:7d88dc085f88d40cf2c580cbbf73cc01bc1c975491cdedb16bbd2b5aba219cac",
+      "sourceDossierSha256": "sha256:8bcef90278521d0e223a315d82316f4991c5c1c981a3f01abe7adaa0a44056cb"
+    }
+  ],
+  "digestFormat": "File sha256 fields in this freeze record are 64-character lowercase hex SHA-256 of file bytes. In-file digest fields (sourceBriefSha256, sourceDossierSha256) use the R-005 canonical digest string form sha256:<64 lowercase hex>. sourceBriefSha256 is the SHA-256 of the businessDescription string in docs/experiments/R-008-businesses.json. sourceDossierSha256 is the SHA-256 of the dossier file bytes.",
+  "freezeRule": "No reference, dossier, baseline inventory, or oracle version file may be edited after any VEYRA run starts for that business. Any correction requires a new revision recorded and disclosed before scoring; silent edits invalidate the comparison.",
+  "gate": "Owner review of the frozen baseline inventory, dossiers, oracle version, and reference architectures before any VEYRA run. Phase 4 requires owner selection of model/configuration and fresh org per business per arm using the same baseline commit. Reference files and their content must never be fed into any org, brief revision, or prompt; dossier content is reachable only through the frozen deterministic oracle in arms B and C."
+}

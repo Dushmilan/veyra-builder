@@ -1,0 +1,892 @@
+{
+  "schemaVersion": 1,
+  "businessId": "bk-03",
+  "businessName": "Oak & Iron Custom Joinery",
+  "operatingModel": "Project-based bespoke fabrication with staged approvals and change orders",
+  "author": {
+    "role": "independent_reference_architect",
+    "identity": "OpenCode R-008 Phase 2 reference authoring session",
+    "session": "2026-12-26 R-008 Phase 2",
+    "independenceNote": "Re-authored from the frozen R-008 brief, frozen customer dossier, frozen R-008 baseline inventory, and R-008 protocol section 6 schema only. No VEYRA planner/implementer prompts, internal schemas, candidate outputs, or discovery outputs were visible. Same model family as the planned generating role is a disclosed independence limitation; reference authoring and generation should use separate sessions/runs.",
+    "sourcesUsed": [
+      "frozen brief (R-008-businesses.json)",
+      "frozen customer dossier",
+      "frozen baseline inventory",
+      "R-008 protocol section 6"
+    ]
+  },
+  "frozenAt": "2026-12-26",
+  "sourceBriefSha256": "sha256:7d88dc085f88d40cf2c580cbbf73cc01bc1c975491cdedb16bbd2b5aba219cac",
+  "sourceDossierSha256": "sha256:8bcef90278521d0e223a315d82316f4991c5c1c981a3f01abe7adaa0a44056cb",
+  "capabilities": [
+    {
+      "id": "cap-client-records",
+      "name": "Client records",
+      "description": "Maintain clients with name, email, phone, and billing address.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-commission-records",
+      "name": "Commission records and stage workflow",
+      "description": "Track each commission with title, client, brief description, site address, quoted price, deposit received flag, target delivery date, and the stage flow enquiry/design/awaiting approval/in build/finishing/ready for delivery/delivered/cancelled.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-commission-on-hold",
+      "name": "Put a non-cancelled commission on hold",
+      "description": "A commission can be put on hold if it is not cancelled.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-stage-target-actual",
+      "name": "Per-stage target and actual completion dates",
+      "description": "Each commission stage has a target date and we record when it was actually completed.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-change-requests",
+      "name": "Change requests with approval decision",
+      "description": "Log change requests linked to a commission with description, price adjustment, status requested/approved/declined, and requested date.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-approved-change-price",
+      "name": "Only approved change requests alter quoted price",
+      "description": "Only approved change requests may change a commission's quoted price; approval applies the price adjustment to the commission.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "notes": "Transition-triggered updateRelated adds price_adjustment to commission quoted_price; frontend must lock decided change requests against later edits.",
+      "source": "brief"
+    },
+    {
+      "id": "cap-payments-ledger",
+      "name": "Commission payments",
+      "description": "Log payments against a commission with date, amount, method, and note.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-balance-owing",
+      "name": "Show balance owing per commission",
+      "description": "Show the balance owing on a commission after payments and approved price changes.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "Per-record sum of payments against quoted price is a computed aggregate not available in App Spec dashboards/fields.",
+      "source": "brief"
+    },
+    {
+      "id": "cap-board-view",
+      "name": "Commission board grouped by stage",
+      "description": "Workshop board view of commissions grouped by stage.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-awaiting-approval-list",
+      "name": "Commissions awaiting client approval list",
+      "description": "List of commissions waiting on client approval.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-commission-detail",
+      "name": "Commission detail with change requests and payments",
+      "description": "Commission detail page shows linked change requests and payments alongside the commission.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "Related lists on the record detail page need custom frontend composition.",
+      "source": "brief"
+    },
+    {
+      "id": "cap-dashboard-active-by-stage",
+      "name": "Dashboard active commissions by stage",
+      "description": "Dashboard shows active commissions by stage.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "Grouped counts per active stage in one card need frontend; individual metric cards are possible but reference expects grouped view.",
+      "source": "brief"
+    },
+    {
+      "id": "cap-dashboard-overdue-stage",
+      "name": "Dashboard commissions overdue against current stage target",
+      "description": "Dashboard lists commissions overdue against their current stage target date.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "Requires joining current stage target date and comparing to today.",
+      "source": "brief"
+    },
+    {
+      "id": "cap-dashboard-pending-changes",
+      "name": "Dashboard change requests awaiting approval",
+      "description": "Dashboard shows change requests awaiting approval.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-dashboard-outstanding-balance",
+      "name": "Dashboard total outstanding balance",
+      "description": "Dashboard shows total outstanding balance across commissions.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "Derived from payments and quoted prices; requires frontend computation.",
+      "source": "brief"
+    },
+    {
+      "id": "cap-setup-form",
+      "name": "Setup form",
+      "description": "Setup form loads current clients and open commissions.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    }
+  ],
+  "entities": [
+    {
+      "key": "client",
+      "name": "Client",
+      "purpose": "Customer who commissions bespoke furniture or joinery.",
+      "titleField": "name",
+      "fields": [
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "email",
+          "label": "Email",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "phone",
+          "label": "Phone",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "billing_address",
+          "label": "Billing address",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relations": [],
+      "views": [
+        {
+          "name": "All clients",
+          "type": "table",
+          "columns": [
+            "name",
+            "phone",
+            "email",
+            "billing_address"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "commission",
+      "name": "Commission",
+      "purpose": "One bespoke fabrication project from enquiry to delivery.",
+      "titleField": "title",
+      "fields": [
+        {
+          "name": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "brief_description",
+          "label": "Brief description",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "site_address",
+          "label": "Site address",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "quoted_price",
+          "label": "Quoted price",
+          "type": "currency",
+          "required": true
+        },
+        {
+          "name": "deposit_received",
+          "label": "Deposit received",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "target_delivery_date",
+          "label": "Target delivery date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "on_hold",
+          "label": "On hold",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "hold_note",
+          "label": "Hold note",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "status",
+          "label": "Stage",
+          "type": "select",
+          "required": true,
+          "options": [
+            "enquiry",
+            "design",
+            "awaiting_approval",
+            "in_build",
+            "finishing",
+            "ready_for_delivery",
+            "delivered",
+            "cancelled"
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "field": "client",
+          "target": "client",
+          "cardinality": "many_to_one",
+          "required": true
+        }
+      ],
+      "workflow": {
+        "field": "status",
+        "initial": "enquiry",
+        "states": [
+          {
+            "key": "enquiry",
+            "label": "Enquiry",
+            "category": "not_started"
+          },
+          {
+            "key": "design",
+            "label": "Design",
+            "category": "active"
+          },
+          {
+            "key": "awaiting_approval",
+            "label": "Awaiting approval",
+            "category": "active"
+          },
+          {
+            "key": "in_build",
+            "label": "In build",
+            "category": "active"
+          },
+          {
+            "key": "finishing",
+            "label": "Finishing",
+            "category": "active"
+          },
+          {
+            "key": "ready_for_delivery",
+            "label": "Ready for delivery",
+            "category": "active"
+          },
+          {
+            "key": "delivered",
+            "label": "Delivered",
+            "category": "done"
+          },
+          {
+            "key": "cancelled",
+            "label": "Cancelled",
+            "category": "cancelled"
+          }
+        ],
+        "transitions": [
+          {
+            "from": "enquiry",
+            "to": "design"
+          },
+          {
+            "from": "design",
+            "to": "awaiting_approval"
+          },
+          {
+            "from": "awaiting_approval",
+            "to": "design"
+          },
+          {
+            "from": "awaiting_approval",
+            "to": "in_build"
+          },
+          {
+            "from": "in_build",
+            "to": "finishing"
+          },
+          {
+            "from": "finishing",
+            "to": "ready_for_delivery"
+          },
+          {
+            "from": "ready_for_delivery",
+            "to": "delivered"
+          },
+          {
+            "from": "enquiry",
+            "to": "cancelled"
+          },
+          {
+            "from": "design",
+            "to": "cancelled"
+          },
+          {
+            "from": "awaiting_approval",
+            "to": "cancelled"
+          },
+          {
+            "from": "in_build",
+            "to": "cancelled"
+          },
+          {
+            "from": "finishing",
+            "to": "cancelled"
+          },
+          {
+            "from": "ready_for_delivery",
+            "to": "cancelled"
+          }
+        ]
+      },
+      "views": [
+        {
+          "name": "Commissions by stage",
+          "type": "board",
+          "groupBy": "status"
+        },
+        {
+          "name": "Awaiting client approval",
+          "type": "table",
+          "columns": [
+            "title",
+            "client",
+            "quoted_price",
+            "target_delivery_date"
+          ],
+          "filters": [
+            {
+              "field": "status",
+              "op": "eq",
+              "value": "awaiting_approval"
+            }
+          ]
+        },
+        {
+          "name": "Commissions on hold",
+          "type": "table",
+          "columns": [
+            "title",
+            "client",
+            "status",
+            "hold_note"
+          ],
+          "filters": [
+            {
+              "field": "on_hold",
+              "op": "eq",
+              "value": true
+            }
+          ]
+        },
+        {
+          "name": "All commissions",
+          "type": "table",
+          "columns": [
+            "title",
+            "client",
+            "status",
+            "quoted_price",
+            "target_delivery_date"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "commission_stage",
+      "name": "Commission stage",
+      "purpose": "Per-stage target and actual completion record for a commission.",
+      "titleField": "stage",
+      "fields": [
+        {
+          "name": "stage",
+          "label": "Stage",
+          "type": "select",
+          "required": true,
+          "options": [
+            "enquiry",
+            "design",
+            "awaiting_approval",
+            "in_build",
+            "finishing",
+            "ready_for_delivery",
+            "delivered"
+          ]
+        },
+        {
+          "name": "target_date",
+          "label": "Target date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "completed_date",
+          "label": "Completed date",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "notes",
+          "label": "Notes",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "commission",
+          "target": "commission",
+          "cardinality": "many_to_one",
+          "required": true
+        }
+      ],
+      "views": [
+        {
+          "name": "Stage plan",
+          "type": "table",
+          "columns": [
+            "commission",
+            "stage",
+            "target_date",
+            "completed_date"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "change_request",
+      "name": "Change request",
+      "purpose": "Client-requested change after design approval, with price adjustment and approval decision.",
+      "titleField": "description",
+      "fields": [
+        {
+          "name": "description",
+          "label": "Description",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "price_adjustment",
+          "label": "Price adjustment",
+          "type": "currency",
+          "required": true
+        },
+        {
+          "name": "requested_date",
+          "label": "Requested date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "decided_date",
+          "label": "Decided date",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "options": [
+            "requested",
+            "approved",
+            "declined"
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "field": "commission",
+          "target": "commission",
+          "cardinality": "many_to_one",
+          "required": true
+        }
+      ],
+      "workflow": {
+        "field": "status",
+        "initial": "requested",
+        "states": [
+          {
+            "key": "requested",
+            "label": "Requested",
+            "category": "not_started"
+          },
+          {
+            "key": "approved",
+            "label": "Approved",
+            "category": "done"
+          },
+          {
+            "key": "declined",
+            "label": "Declined",
+            "category": "cancelled"
+          }
+        ],
+        "transitions": [
+          {
+            "from": "requested",
+            "to": "approved"
+          },
+          {
+            "from": "requested",
+            "to": "declined"
+          }
+        ]
+      },
+      "views": [
+        {
+          "name": "Change requests awaiting approval",
+          "type": "table",
+          "columns": [
+            "commission",
+            "description",
+            "price_adjustment",
+            "requested_date"
+          ],
+          "filters": [
+            {
+              "field": "status",
+              "op": "eq",
+              "value": "requested"
+            }
+          ]
+        },
+        {
+          "name": "All change requests",
+          "type": "table",
+          "columns": [
+            "commission",
+            "description",
+            "price_adjustment",
+            "status",
+            "requested_date"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "payment",
+      "name": "Payment",
+      "purpose": "Payment received against a commission.",
+      "titleField": "note",
+      "fields": [
+        {
+          "name": "payment_date",
+          "label": "Payment date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "amount",
+          "label": "Amount",
+          "type": "currency",
+          "required": true
+        },
+        {
+          "name": "method",
+          "label": "Method",
+          "type": "select",
+          "required": true,
+          "options": [
+            "bank_transfer",
+            "card",
+            "cash",
+            "cheque",
+            "other"
+          ]
+        },
+        {
+          "name": "note",
+          "label": "Note",
+          "type": "text",
+          "required": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "commission",
+          "target": "commission",
+          "cardinality": "many_to_one",
+          "required": true
+        }
+      ],
+      "views": [
+        {
+          "name": "All payments",
+          "type": "table",
+          "columns": [
+            "payment_date",
+            "commission",
+            "amount",
+            "method",
+            "note"
+          ]
+        }
+      ]
+    }
+  ],
+  "navigation": [
+    {
+      "label": "Dashboard",
+      "destination": "app_dashboard",
+      "ref": "/orgs/[orgId]/app",
+      "pageArchetype": "dashboard"
+    },
+    {
+      "label": "Commissions",
+      "destination": "entity",
+      "ref": "commission",
+      "pageArchetype": "board"
+    },
+    {
+      "label": "Clients",
+      "destination": "entity",
+      "ref": "client",
+      "pageArchetype": "table"
+    },
+    {
+      "label": "Change requests",
+      "destination": "entity",
+      "ref": "change_request",
+      "pageArchetype": "table"
+    },
+    {
+      "label": "Payments",
+      "destination": "entity",
+      "ref": "payment",
+      "pageArchetype": "table"
+    },
+    {
+      "label": "Stage dates",
+      "destination": "entity",
+      "ref": "commission_stage",
+      "pageArchetype": "table",
+      "required": false
+    }
+  ],
+  "dashboards": [
+    {
+      "name": "Workshop overview",
+      "cards": [
+        {
+          "title": "Active commissions by stage",
+          "kind": "metric",
+          "intent": "Counts of active commissions grouped by current stage",
+          "entity": "commission",
+          "expressibility": "custom_frontend",
+          "notes": "Grouped counts per stage require frontend; per-stage metric cards are a declarative fallback."
+        },
+        {
+          "title": "Commissions overdue against current stage target",
+          "kind": "list",
+          "intent": "Commissions whose current stage target date has passed without completion",
+          "entity": "commission",
+          "expressibility": "custom_frontend",
+          "notes": "Requires current stage target date join plus today comparison."
+        },
+        {
+          "title": "Change requests awaiting approval",
+          "kind": "list",
+          "intent": "Change requests in requested status",
+          "entity": "change_request",
+          "filter": {
+            "field": "status",
+            "op": "eq",
+            "value": "requested"
+          },
+          "expressibility": "app_spec"
+        },
+        {
+          "title": "Total outstanding balance",
+          "kind": "metric",
+          "intent": "Sum of quoted prices plus approved adjustments minus recorded payments across open commissions",
+          "entity": "commission",
+          "expressibility": "custom_frontend",
+          "notes": "Computed aggregate across payments/commissions requires frontend."
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "name": "Approved change adjusts commission price",
+      "intent": "Only approved change requests may change a commission's quoted price",
+      "guardOrTrigger": "change_request transition to approved: updateRelated commission.quoted_price by deltaFromField price_adjustment",
+      "effect": "updateRelated",
+      "expressibility": "app_spec",
+      "notes": "Transition endpoint fires once per approval; frontend must block edits to decided change request fields."
+    },
+    {
+      "name": "Hold only non-cancelled commissions",
+      "intent": "A commission can be put on hold only if not cancelled",
+      "guardOrTrigger": "commission update: condition guard when status == cancelled and on_hold == true -> reject",
+      "effect": "reject",
+      "expressibility": "app_spec"
+    }
+  ],
+  "setupAndSeed": {
+    "setupForm": [
+      "Table: current clients (name, phone, email, billing_address)",
+      "Table: open commissions (title, client, brief_description, site_address, quoted_price, deposit_received, target_delivery_date, status)"
+    ],
+    "seedData": [
+      "A few realistic clients",
+      "Open commissions spread across design, awaiting_approval, in_build, finishing, and ready_for_delivery",
+      "Sample stage target dates and a couple of change requests",
+      "Sample payments against commissions"
+    ]
+  },
+  "baselineDisposition": [
+    {
+      "capability": "app_spec_runtime",
+      "action": "retain",
+      "rationale": "Commission/client/change/payment records, workflows, board view, approval rule fit App Spec; computed balance and related-list detail need custom frontend."
+    },
+    {
+      "capability": "org_shell_auth",
+      "action": "retain",
+      "rationale": "Auth, membership, and org shell fit unchanged."
+    },
+    {
+      "capability": "generic_app_pages",
+      "action": "modify",
+      "rationale": "Render commission board, entity tables, and dashboard; extend commission detail with linked change requests/payments and computed balances."
+    },
+    {
+      "capability": "baseline_workspace_pages",
+      "action": "remove",
+      "rationale": "Generic task/list/workspace pages do not fit bespoke commission tracking."
+    },
+    {
+      "capability": "baseline_ops_pages",
+      "action": "remove",
+      "rationale": "Inbox, docs, timesheets, workload, notifications, generic reports/settings are outside scope."
+    },
+    {
+      "capability": "setup_and_seed",
+      "action": "modify",
+      "rationale": "Setup form loads clients and open commissions."
+    },
+    {
+      "capability": "reusable_ui_kit",
+      "action": "retain",
+      "rationale": "Keep shell, board/table/dashboard components, theme primitives."
+    }
+  ],
+  "expectedUncertainties": [
+    {
+      "id": "u-01",
+      "question": "Should a commission on hold carry a short hold reason/note, or only a simple flag?",
+      "topic": "hold_reason_tracking",
+      "dossierEntryId": "d-016",
+      "consequential": true
+    },
+    {
+      "id": "u-02",
+      "question": "Is client approval recorded as a decision and date, or as an attached signed document/drawing?",
+      "topic": "client_approval_evidence",
+      "dossierEntryId": "d-017",
+      "consequential": true
+    },
+    {
+      "id": "u-03",
+      "question": "Are price changes only allowed through approved change requests, or are manual discounts on the quoted price allowed?",
+      "topic": "discounts_policy",
+      "dossierEntryId": "d-018",
+      "consequential": true
+    },
+    {
+      "id": "u-04",
+      "question": "Are payments recorded manually against a commission, or should clients get an online payment link?",
+      "topic": "online_payment_link",
+      "dossierEntryId": "d-019",
+      "consequential": true
+    },
+    {
+      "id": "u-05",
+      "question": "Should commissions carry a rush/priority flag, or rely on target dates?",
+      "topic": "commission_priority_flag",
+      "dossierEntryId": "d-020",
+      "consequential": true
+    },
+    {
+      "id": "u-06",
+      "question": "Is there a policy for deposits when a commission is cancelled?",
+      "topic": "cancellation_after_deposit",
+      "dossierEntryId": "d-021",
+      "consequential": true
+    },
+    {
+      "id": "u-07",
+      "question": "Is delivery and installation scheduling tracked in the app?",
+      "topic": "delivery_logistics",
+      "dossierEntryId": "d-022",
+      "consequential": false
+    },
+    {
+      "id": "u-08",
+      "question": "Should old closed commissions be imported from spreadsheets?",
+      "topic": "historical_data_import",
+      "dossierEntryId": "d-023",
+      "consequential": false
+    }
+  ],
+  "notes": "Core project workflow, stage history, change requests, payments, and board/awaiting views are App Spec expressible. Computed balance, commission detail related lists, grouped stage counts, current-stage overdue join, and total outstanding require custom frontend code."
+}

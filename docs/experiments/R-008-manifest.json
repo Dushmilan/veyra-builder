@@ -1,0 +1,199 @@
+{
+    "researchId":  "R-008",
+    "title":  "R-008 Dynamic Discovery and Human-Guided Application Architecture",
+    "status":  "phase4_r008_05_restarted_snapshot_fix",
+    "date":  "2026-12-26",
+    "phase":  "Phase 4 restarted as r008-05 (WSL, 900s plan/impl/review timeout, DeepSeek all roles) after r008-04 revealed collectDbSnapshot schema mismatch (kind/phase/attempt/error/version_id not in customization_iterations). Manifest refreshed for snapshot-fix hash.",
+    "supersedes":  "Mis-numbered R-007 protocol draft renamed to R-008; R-007 is reserved for Information Sufficiency and Decision Fidelity and is not started. Superseded draft artifacts are archived at docs/experiments/superseded/R-007-architecture-draft/ and are not valid R-008 inputs.",
+    "boundaries":  [
+                       "Research design and evaluation-preparation stage only: no production code, schema, migration, fixture, model calls, token spend, or VEYRA generation runs.",
+                       "The deterministic oracle (scripts/r008-oracle.ts) is research-harness code only; it calls no model and is not wired into the VEYRA app or worker pipeline.",
+                       "Arm C approval artifacts are research records only and do not satisfy R-005 authentication or R-006 production enforcement guarantees; default enforcement scopes remain inactive.",
+                       "R-005 contract, R-006 policy versions, and enforcement defaults are untouched.",
+                       "H-08 planner structural preservation metrics are excluded from R-008 architecture scoring.",
+                       "Owner reviewed the frozen Phase 2 artifacts and selected opencode-go/deepseek-v4.1-flash for all Phase 4 roles; harness preparation only is authorized so far. No VEYRA generation run may start until the owner separately authorizes executing the 9 Phase 4 cells."
+                   ],
+    "reservedIds":  {
+                        "R-007":  "Information Sufficiency and Decision Fidelity (not started; reserved, no artifacts authored)"
+                    },
+    "artifacts":  [
+                      {
+                          "path":  "docs/experiments/R-008-protocol.md",
+                          "sha256":  "5bc70057dffd79dbf7bb63e8f813bd360fa2b0733102ca46037f34cd48ac9473",
+                          "bytes":  40096,
+                          "description":  "R-008 protocol: central hypothesis and sub-hypotheses with pre-registered decision rules, three experimental arms, deterministic customer oracle protocol and dossier schema, businesses, reference architecture schema, independence/freeze protocol, run procedure, metrics M1-M13, evidence layout, phases and gates, threats."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008-contracts.md",
+                          "sha256":  "000e1dc30672be7c8b7a32357736086e27412ff017fcd27c8c39b5abdaf1ef76",
+                          "bytes":  26606,
+                          "description":  "R-008 contracts: recommendation and decision-state (four statement kinds, lifecycle, blocking predicate), decision-impact classification (three classes, deterministic rules), approved application specification (fields, immutability, R-005/R-006 integration mapping), change-request lifecycle."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008-businesses.json",
+                          "sha256":  "a0fc59340c5ea7791cb332048af17b6b3180e484fffa4330a67bc8281b01fae0",
+                          "bytes":  7287,
+                          "description":  "Frozen briefs for bk-01 Northwind Mobile Physiotherapy, bk-02 Sentinel Fire \u0026 Safety, bk-03 Oak \u0026 Iron Custom Joinery. Brief content carried over unchanged from the R-007 draft; researchId and notes updated."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008/baseline-inventory.json",
+                          "sha256":  "27c5d3ad6b42e2ac564264776b80bbf3820f4d92ed51bcb9e6e048a24e048c2b",
+                          "bytes":  10732,
+                          "description":  "R-008 frozen baseline inventory re-frozen from the superseded draft archive. Platform source: Modern-Clickup feat/builder-prereqs commit 276c2345b4328aa6a9f7a68ebfd827f13c774acb. App Spec v1 limits, frontend routes/components, baseline capabilities; technical content unchanged from the archived inventory."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008/dossiers/bk-01.dossier.json",
+                          "sha256":  "48ce5d84f174a22779cc8075cff3c168a2c9469e875d9604a673ff3e52e90aaa",
+                          "bytes":  12195,
+                          "description":  "Frozen customer dossier for bk-01 Northwind Mobile Physiotherapy: 22 entries (known facts, 3 unknown, 5 undecided with deterministic decision policies)."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008/dossiers/bk-02.dossier.json",
+                          "sha256":  "c75caa24ef32bfbcac08782b4e9a0713462c296f27828c845622c7f69a3a21e2",
+                          "bytes":  12368,
+                          "description":  "Frozen customer dossier for bk-02 Sentinel Fire \u0026 Safety: 24 entries (known facts, 3 unknown, 4 undecided with deterministic decision policies)."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008/dossiers/bk-03.dossier.json",
+                          "sha256":  "8bcef90278521d0e223a315d82316f4991c5c1c981a3f01abe7adaa0a44056cb",
+                          "bytes":  12736,
+                          "description":  "Frozen customer dossier for bk-03 Oak \u0026 Iron Custom Joinery: 24 entries (known facts, 3 unknown, 5 undecided with deterministic decision policies)."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008/oracle/oracle-version.json",
+                          "sha256":  "e50fc9857da6b9346eb6a252da6b50bb3b06cb3e8ce8e1bdb2a02a8fc870f36c",
+                          "bytes":  3365,
+                          "description":  "Pinned deterministic oracle version 1.1.0: implementation hash, dossier hashes, matching rules and thresholds, decision-policy clause syntax and negation-aware evaluation v2, operations, logging contract."
+                      },
+                      {
+                          "path":  "scripts/r008-oracle.ts",
+                          "sha256":  "857281ba6d8f8f2320ce067771224007f744a018e2433c5a151d716654747cec",
+                          "bytes":  21521,
+                          "description":  "Deterministic customer oracle research-harness implementation (v1.1.0): answer_question, respond_to_recommendation, respond_to_change_request, negation-aware decision policy evaluation (v2), JSONL interaction logging. No model calls, no production wiring."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008/reference/bk-01.reference.json",
+                          "sha256":  "fd7a7013347e41eda467b1d406642163c6eb8c9ce2b64c12f261621ec2b02be4",
+                          "bytes":  23181,
+                          "description":  "Frozen R-008 reference architecture for bk-01: 13 must capabilities with source labels, 5 entities, navigation, 4 dashboard cards, 2 rules, baseline dispositions, 8 expected uncertainties from the frozen dossier."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008/reference/bk-02.reference.json",
+                          "sha256":  "ba0f9d0de91806c8d72658b20948dc8032f2c1120383d059a39e7cf2efa2fdcd",
+                          "bytes":  26717,
+                          "description":  "Frozen R-008 reference architecture for bk-02: 14 must capabilities with source labels, 7 entities, navigation, 4 dashboard cards, 3 rules, baseline dispositions, 7 expected uncertainties from the frozen dossier."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008/reference/bk-03.reference.json",
+                          "sha256":  "a3933bca957e1270ac311d0c6ca2dc47b24e6335978683753b85bb8286b2c487",
+                          "bytes":  26454,
+                          "description":  "Frozen R-008 reference architecture for bk-03: 16 must capabilities with source labels, 5 entities, navigation, 4 dashboard cards, 2 rules, baseline dispositions, 8 expected uncertainties from the frozen dossier."
+                      },
+                      {
+                          "path":  "docs/experiments/R-008/reference-freeze.json",
+                          "sha256":  "f07b32bcb24d3adbbc413cc4b3eaadba8078658c4a440499baa33ff3e190009d",
+                          "bytes":  5231,
+                          "description":  "Phase 2 freeze record: baseline, dossier, oracle, and reference hashes; digest format; independence disclosures; freeze rule and owner-review gate."
+                      },
+                      {
+                          "path":  "scripts/research-r008.ts",
+                          "sha256":  "3903bf4ba25988f57a1ab58080c6e8cef33065448589aaef5e072f3bcfca7688",
+                          "bytes":  37985,
+                          "description":  "R-008 Phase 4 harness orchestrator (r008-harness-1, snapshot-fix): --verify-only frozen-input check, 3x3 cell runner with per-cell isolated DB/data dir, arm-invariant serving fakes, real discovery/generation pipeline, deterministic signature.json extraction per cell (extract.ts), per-cell evidence under runs/\u003crun-id\u003e/. DB snapshot uses SELECT * for customization_iterations (schema-tolerant). Research-harness only; no model calls in --verify-only mode."
+                      },
+                      {
+                          "path":  "scripts/r008-harness/contracts.ts",
+                          "sha256":  "f391fb99c4242d7166a77e09023ff04e6c21867b97d3af65a7e74b4f1aa859d9",
+                          "bytes":  11255,
+                          "description":  "R-008 harness contracts: R1-R5 classification, blocking predicate, canonical approved-spec digest."
+                      },
+                      {
+                          "path":  "scripts/r008-harness/oracle-session.ts",
+                          "sha256":  "2529b9bb6114822f0a083357e9e58f1f8fd2c4ef481e316f51056e57a6be6b70",
+                          "bytes":  10895,
+                          "description":  "Oracle session guard for arms B/C: arm-A refusal, 15-call/3-round budgets, JSONL interaction logging, M12 metrics."
+                      },
+                      {
+                          "path":  "scripts/r008-harness/dynamic-discovery.ts",
+                          "sha256":  "ee2f4180d4174667b9ac873b8f8db68bb86b318738b6df0489931cc3f7a57d07",
+                          "bytes":  22985,
+                          "description":  "Dynamic discovery loop for arms B/C on production discovery: recommendation analysis, oracle clarification rounds, final contract-v2 blueprint."
+                      },
+                      {
+                          "path":  "scripts/r008-harness/approval.ts",
+                          "sha256":  "2a6b6428eb28a7a560f51eb153d32fb96178e5fd5cae61373f0d70fb56fda31e",
+                          "bytes":  14097,
+                          "description":  "Arm C approval gate: classification blockers and sealed approved-spec record with canonical digest."
+                      },
+                      {
+                          "path":  "scripts/r008-harness/frozen.ts",
+                          "sha256":  "d30d8b9da54b53475bed174900cbdc1c769da4bab82312f0f3518866cd4285f4",
+                          "bytes":  11870,
+                          "description":  "Frozen Phase 2 input verification: manifest/freeze hash checks, brief/dossier digests, business lookup."
+                      },
+                      {
+                          "path":  "scripts/r008-harness/extract.ts",
+                          "sha256":  "29fadd0ffc255ac00631091a3af45a23d891747b1d37acb0dffc6c0333ae8e59",
+                          "bytes":  9000,
+                          "description":  "Deterministic architecture extractor (r008-signature-1): parsed generated app-spec/app.json + seed.json + route files to architecture signature JSON for reference scoring (entities/fields/relations/workflows/views/rules/dashboards/navigation/seed counts). Changed-file counts and visual output are never used as quality signals."
+                      }
+                  ],
+    "frozenBriefs":  {
+                         "bk-01":  {
+                                       "name":  "Northwind Mobile Physiotherapy",
+                                       "operatingModel":  "Capacity-constrained appointment scheduling for mobile clinicians"
+                                   },
+                         "bk-02":  {
+                                       "name":  "Sentinel Fire \u0026 Safety",
+                                       "operatingModel":  "Recurring asset compliance with inspections, certificates and defects"
+                                   },
+                         "bk-03":  {
+                                       "name":  "Oak \u0026 Iron Custom Joinery",
+                                       "operatingModel":  "Project-based bespoke fabrication with staged approvals and change orders"
+                                   }
+                     },
+    "phase1Deliverables":  {
+                               "recommendationDecisionStateContract":  "R-008-contracts.md section 1",
+                               "decisionImpactClassification":  "R-008-contracts.md section 2",
+                               "approvedApplicationSpecificationContract":  "R-008-contracts.md section 3",
+                               "changeRequestLifecycle":  "R-008-contracts.md section 4",
+                               "controlledEvaluationProtocol":  "R-008-protocol.md sections 2, 5, 8, 9",
+                               "hypothesesMetricsAcceptanceCriteria":  "R-008-protocol.md sections 1, 3, 9"
+                           },
+    "phase2Deliverables":  {
+                               "baselineInventory":  "docs/experiments/R-008/baseline-inventory.json",
+                               "customerDossiers":  [
+                                                        "docs/experiments/R-008/dossiers/bk-01.dossier.json",
+                                                        "docs/experiments/R-008/dossiers/bk-02.dossier.json",
+                                                        "docs/experiments/R-008/dossiers/bk-03.dossier.json"
+                                                    ],
+                               "oracleVersion":  "docs/experiments/R-008/oracle/oracle-version.json",
+                               "oracleImplementation":  "scripts/r008-oracle.ts",
+                               "referenceArchitectures":  [
+                                                              "docs/experiments/R-008/reference/bk-01.reference.json",
+                                                              "docs/experiments/R-008/reference/bk-02.reference.json",
+                                                              "docs/experiments/R-008/reference/bk-03.reference.json"
+                                                          ],
+                               "referenceFreeze":  "docs/experiments/R-008/reference-freeze.json"
+                           },
+    "independenceDisclosures":  [
+                                    "Same model family limitation: dossier authoring, reference authoring, and the future discovery/generation model are all in the same model family; separation by session/role is recorded in reference-freeze.json and must be stated in any report.",
+                                    "Superseded R-007 draft references were not used as valid R-008 inputs; R-008 references were re-authored with source labels and expected uncertainties derived from the frozen dossiers."
+                                ],
+    "phase4Harness":  {
+                          "ownerSelectedModel":  "opencode-go/deepseek-v4.1-flash",
+                          "modelConfig":  "Same model for planner/agent/review in all arms; implementMode legacy; taskParallelism off.",
+                          "verification":  "npx tsc --noEmit clean; npx tsx scripts/research-r008.ts --verify-only ok:true (baseline 276c2345b4328aa6a9f7a68ebfd827f13c774acb; dossier sha256 bk-01 48ce5d84..., bk-02 c75caa24..., bk-03 8bcef902...). No model calls, no token spend, no VEYRA runs executed during harness preparation. Extractor update (r008-harness-1) verified locally after run-03 started from the pre-extractor synced copy: direct tsc file check on scripts/research-r008.ts clean; deterministic smoke checks passed (extractor counts on a sample spec, R1-R5 classification incl. mismatch/low-impact assertion rejection, approved-spec seal/verify + tamper refusal, OracleSession arm-A refusal); graphify updated. No local model calls or generation runs in this verification.",
+                          "runCommand":  "BUILDER_PLANNER_MODEL=opencode-go/deepseek-v4.1-flash BUILDER_AGENT_MODEL=opencode-go/deepseek-v4.1-flash BUILDER_REVIEW_MODEL=opencode-go/deepseek-v4.1-flash npx tsx scripts/research-r008.ts --run-id \u003crun-id\u003e"
+                      },
+    "nextStage":  {
+                      "phase":  "Phase 4 execution gate (controlled comparison, not yet authorized)",
+                      "requirements":  [
+                                           "Owner separately authorizes executing the 9 Phase 4 cells; harness preparation alone does not authorize model calls or generation runs.",
+                                           "Run with the owner-selected DeepSeek config for all roles and arms; fresh org per cell, same baseline commit 276c2345b4328aa6a9f7a68ebfd827f13c774acb.",
+                                           "No reference leakage into orgs/prompts; dossier access only via the frozen oracle in arms B and C (arm A never contacts the oracle).",
+                                           "Failed run disclosure: 2026-12-26-deepseek-r008-02 (Windows local) recorded all 9 cells not_evaluated at discovery stage (sandbox: cannot resolve command opencode to an absolute path); no oracle calls, no candidate versions. Superseded by WSL run 2026-12-26-deepseek-r008-03 under a new run-id; the failure evidence under runs/2026-12-26-deepseek-r008-02/ is retained, not deleted or substituted silently."
+                                       ],
+                      "gate":  "On owner authorization: npx tsx scripts/research-r008.ts --run-id \u003crun-id\u003e (3 businesses x 3 arms = 9 cells), then score against frozen references excluding H-08 preservation, changed-file counts, visual similarity, and token spend. Phase 3 (opt-in implementation proposal) remains optional and separately authorized."
+                  }
+}

@@ -1,0 +1,419 @@
+{
+  "schemaVersion": "r008-dossier-1",
+  "businessId": "bk-03",
+  "businessName": "Oak & Iron Custom Joinery",
+  "sourceBriefSha256": "sha256:7d88dc085f88d40cf2c580cbbf73cc01bc1c975491cdedb16bbd2b5aba219cac",
+  "frozenAt": "2026-12-26",
+  "author": {
+    "role": "dossier_author",
+    "identity": "OpenCode R-008 Phase 2 dossier authoring session",
+    "independenceNote": "Authored from the frozen R-008 brief and general customer knowledge only. Not authored from reference architectures, VEYRA prompts, or candidate outputs. Dossier author is not a VEYRA discovery or generation role."
+  },
+  "entries": [
+    {
+      "id": "d-001",
+      "topic": "commission_types",
+      "aliases": [
+        "what do you make",
+        "types of commissions",
+        "projects",
+        "furniture and joinery"
+      ],
+      "status": "known",
+      "answer": "The workshop designs and builds one-off furniture and fitted joinery for homes and restaurants."
+    },
+    {
+      "id": "d-002",
+      "topic": "commission_stages",
+      "aliases": [
+        "stages of a commission",
+        "commission workflow",
+        "stage names",
+        "project stages"
+      ],
+      "status": "known",
+      "answer": "A commission moves through enquiry, design, awaiting approval, in build, finishing, ready for delivery, delivered, or cancelled."
+    },
+    {
+      "id": "d-003",
+      "topic": "stage_dates",
+      "aliases": [
+        "stage target date",
+        "stage completion date",
+        "how are stage dates tracked",
+        "actual completion date"
+      ],
+      "status": "known",
+      "answer": "Each stage has a target date, and the workshop records the date the stage was actually completed."
+    },
+    {
+      "id": "d-004",
+      "topic": "commission_hold",
+      "aliases": [
+        "on hold",
+        "put commission on hold",
+        "pause commission",
+        "hold commission"
+      ],
+      "status": "known",
+      "answer": "A commission can be marked as on hold when it is not cancelled; cancelled commissions cannot be on hold."
+    },
+    {
+      "id": "d-005",
+      "topic": "change_requests",
+      "aliases": [
+        "change request",
+        "client changes",
+        "change order",
+        "changes after design approval"
+      ],
+      "status": "known",
+      "answer": "When a client asks for a change after design approval, the workshop logs a change request linked to the commission with a description, price adjustment, status requested/approved/declined, and requested date."
+    },
+    {
+      "id": "d-006",
+      "topic": "approved_change_price_rule",
+      "aliases": [
+        "price change",
+        "quoted price change",
+        "when can price change",
+        "change request price adjustment"
+      ],
+      "status": "known",
+      "answer": "Only approved change requests may change a commission's quoted price. Declined or still-requested changes must not alter it."
+    },
+    {
+      "id": "d-007",
+      "topic": "payments_and_balance",
+      "aliases": [
+        "payments",
+        "payment log",
+        "balance owing",
+        "outstanding balance",
+        "how are payments tracked"
+      ],
+      "status": "known",
+      "answer": "Payments are logged against a commission with date, amount, method, and note. Balance owing is the quoted price plus approved change adjustments minus payments received."
+    },
+    {
+      "id": "d-008",
+      "topic": "payment_methods",
+      "aliases": [
+        "payment method options",
+        "how do clients pay",
+        "bank transfer card cash cheque"
+      ],
+      "status": "known",
+      "answer": "Typical payment methods are bank transfer, card terminal, cash, and cheque; staff record the method on each payment."
+    },
+    {
+      "id": "d-009",
+      "topic": "deposit_handling",
+      "aliases": [
+        "deposit",
+        "deposit received",
+        "upfront payment"
+      ],
+      "status": "known",
+      "answer": "Deposit received is a yes/no flag on the commission. When a deposit is paid, staff can also log it as a payment so it counts towards the balance."
+    },
+    {
+      "id": "d-010",
+      "topic": "client_approval_visibility",
+      "aliases": [
+        "commissions waiting on client approval",
+        "awaiting approval list",
+        "how do you track client approval"
+      ],
+      "status": "known",
+      "answer": "The workshop needs a list of commissions waiting on client approval and a board view of commissions grouped by stage."
+    },
+    {
+      "id": "d-011",
+      "topic": "commission_detail_view",
+      "aliases": [
+        "commission detail",
+        "what should a commission page show",
+        "change requests and payments on a commission"
+      ],
+      "status": "known",
+      "answer": "The commission detail should show the commission along with its change requests and payments."
+    },
+    {
+      "id": "d-012",
+      "topic": "dashboard_cards",
+      "aliases": [
+        "what should the dashboard show",
+        "workshop dashboard",
+        "dashboard metrics"
+      ],
+      "status": "known",
+      "answer": "The dashboard should show active commissions by stage, commissions overdue against their current stage target date, change requests awaiting approval, and total outstanding balance."
+    },
+    {
+      "id": "d-013",
+      "topic": "setup_import",
+      "aliases": [
+        "setup form",
+        "import existing data",
+        "load existing clients",
+        "open commissions at setup"
+      ],
+      "status": "known",
+      "answer": "The setup form loads current clients and open commissions. Closed commissions and payment history are not imported at setup."
+    },
+    {
+      "id": "d-014",
+      "topic": "excluded_stock_payroll_purchasing",
+      "aliases": [
+        "stock control",
+        "timber inventory",
+        "payroll",
+        "supplier purchasing",
+        "purchasing"
+      ],
+      "status": "known",
+      "answer": "The workshop does not want stock control of timber, payroll, or supplier purchasing in this app."
+    },
+    {
+      "id": "d-015",
+      "topic": "external_accounting_integration",
+      "aliases": [
+        "accounting integration",
+        "QuickBooks",
+        "Xero",
+        "external integrations",
+        "invoicing software"
+      ],
+      "status": "known",
+      "answer": "The workshop does not need an accounting integration or external invoicing from this app."
+    },
+    {
+      "id": "d-016",
+      "topic": "hold_reason_tracking",
+      "aliases": [
+        "why is a commission on hold",
+        "hold reason",
+        "hold note",
+        "hold flag",
+        "do you need a hold reason"
+      ],
+      "status": "undecided",
+      "options": [
+        "Add a short hold reason/note on the commission",
+        "Use a simple on-hold flag only"
+      ],
+      "preferenceRanking": [
+        "Add a short hold reason/note on the commission",
+        "Use a simple on-hold flag only"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:hold reason",
+          "contains:hold note",
+          "contains:note"
+        ],
+        "rejectIf": [
+          "contains:flag only",
+          "contains:simple flag"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-017",
+      "topic": "client_approval_evidence",
+      "aliases": [
+        "approval evidence",
+        "signed approval",
+        "attach drawing",
+        "client approval record",
+        "do you attach signed approvals"
+      ],
+      "status": "undecided",
+      "options": [
+        "Record the client's approval decision and date only",
+        "Attach a signed document or drawing to the commission"
+      ],
+      "preferenceRanking": [
+        "Record the client's approval decision and date only",
+        "Attach a signed document or drawing to the commission"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:date",
+          "contains:record",
+          "contains:decision"
+        ],
+        "rejectIf": [
+          "contains:attach",
+          "contains:upload",
+          "contains:signed document"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-018",
+      "topic": "discounts_policy",
+      "aliases": [
+        "discounts",
+        "manual price change",
+        "negotiated price",
+        "discount on quoted price",
+        "can you give discounts"
+      ],
+      "status": "undecided",
+      "options": [
+        "Price changes happen only through approved change requests",
+        "Allow manual discounts on the quoted price"
+      ],
+      "preferenceRanking": [
+        "Price changes happen only through approved change requests",
+        "Allow manual discounts on the quoted price"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:change request",
+          "contains:approved change",
+          "contains:no discount"
+        ],
+        "rejectIf": [
+          "contains:manual discount",
+          "contains:allow discount",
+          "contains:discount field"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-019",
+      "topic": "online_payment_link",
+      "aliases": [
+        "online payment",
+        "payment link",
+        "card payment online",
+        "client pay online",
+        "do clients pay online"
+      ],
+      "status": "undecided",
+      "options": [
+        "Payments are recorded manually against a commission",
+        "Add an online payment link for clients"
+      ],
+      "preferenceRanking": [
+        "Payments are recorded manually against a commission",
+        "Add an online payment link for clients"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration",
+          "touch:money"
+        ],
+        "acceptIf": [
+          "contains:manual",
+          "contains:record payment",
+          "contains:recorded manually"
+        ],
+        "rejectIf": [
+          "contains:online payment",
+          "contains:payment link"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-020",
+      "topic": "commission_priority_flag",
+      "aliases": [
+        "priority",
+        "rush job",
+        "urgent commission",
+        "priority flag",
+        "do you need a rush flag"
+      ],
+      "status": "undecided",
+      "options": [
+        "No priority flag; rely on target dates",
+        "Add a rush/priority flag to commissions"
+      ],
+      "preferenceRanking": [
+        "No priority flag; rely on target dates",
+        "Add a rush/priority flag to commissions"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:target date",
+          "contains:no priority"
+        ],
+        "rejectIf": [
+          "contains:priority flag",
+          "contains:rush flag"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-021",
+      "topic": "cancellation_after_deposit",
+      "aliases": [
+        "cancel after deposit",
+        "deposit refund",
+        "cancellation policy",
+        "refund deposit",
+        "what happens to the deposit if a commission is cancelled"
+      ],
+      "status": "unknown",
+      "answer": "The workshop has not written down a policy for deposits when a commission is cancelled."
+    },
+    {
+      "id": "d-022",
+      "topic": "delivery_logistics",
+      "aliases": [
+        "delivery scheduling",
+        "van routing",
+        "delivery booking",
+        "install scheduling",
+        "do you schedule deliveries in the app"
+      ],
+      "status": "unknown",
+      "answer": "Delivery and installation scheduling are handled by phone and are not tracked in a system today."
+    },
+    {
+      "id": "d-023",
+      "topic": "historical_data_import",
+      "aliases": [
+        "historical commissions",
+        "closed commissions",
+        "old project data",
+        "archive import",
+        "do you need to import old commissions"
+      ],
+      "status": "unknown",
+      "answer": "Old closed commissions are in spreadsheets and folders; no import format has been agreed."
+    },
+    {
+      "id": "d-024",
+      "topic": "client_contact_roles",
+      "aliases": [
+        "client contacts",
+        "who do you deal with at a client",
+        "multiple contacts per client"
+      ],
+      "status": "known",
+      "answer": "Most commissions have one main client contact; the workshop does not maintain separate contact roles for a client."
+    }
+  ]
+}

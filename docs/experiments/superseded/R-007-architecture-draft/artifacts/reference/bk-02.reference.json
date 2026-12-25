@@ -1,0 +1,416 @@
+{
+  "schemaVersion": 1,
+  "businessId": "bk-02",
+  "businessName": "Sentinel Fire & Safety",
+  "operatingModel": "Recurring asset compliance with inspections, certificates and defects",
+  "author": {
+    "role": "reference_architect",
+    "identity": "OpenCode R-007 Stage 1 reference authoring session",
+    "session": "2026-12-26 R-007 Stage 1",
+    "independenceNote": "Authored from the frozen brief, frozen baseline inventory, and R-007 reference schema only. No VEYRA planner/implementer prompts or candidate outputs were visible. Same model family as the future generating role is a disclosed independence limitation."
+  },
+  "frozenAt": "2026-12-26",
+  "sourceBriefSha256": "991dc7fd9f6dcb21ddc873e64bb291a1b89575d4db9366a69e5b6c10e6749ce4",
+  "capabilities": [
+    {
+      "id": "cap-client-records",
+      "name": "Client records",
+      "description": "Maintain client companies with company name, primary contact, phone, email, and billing address.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    },
+    {
+      "id": "cap-site-records",
+      "name": "Client sites",
+      "description": "Each client has one or more sites with site name, street address, building type, access notes, and site contact.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    },
+    {
+      "id": "cap-equipment-records",
+      "name": "Site equipment",
+      "description": "Track equipment at each site with asset type, asset tag, location in building, install date, last inspected date, next inspection due date, and active/retired status.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    },
+    {
+      "id": "cap-engineer-records",
+      "name": "Engineer records",
+      "description": "Maintain engineers with name, phone, and certification level.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    },
+    {
+      "id": "cap-inspection-scheduling",
+      "name": "Inspection scheduling and completion",
+      "description": "Inspections are scheduled visits to a site by an engineer with scheduled date, completed date, status planned/in progress/completed, and certificate number once completed.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    },
+    {
+      "id": "cap-inspection-items",
+      "name": "Inspection covers one or more equipment items",
+      "description": "An inspection covers one or more equipment items; each item gets a result of pass, fail, or not present.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    },
+    {
+      "id": "cap-defects",
+      "name": "Defect logging and resolution",
+      "description": "Defects found during an inspection are linked to the equipment/inspection with description, severity (minor/major/critical), open/resolved status, target fix date, and resolved date.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    },
+    {
+      "id": "cap-no-duplicate-daily-inspection",
+      "name": "No equipment inspected twice in one day",
+      "description": "An equipment item cannot be inspected twice on the same day.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "notes": "Enforced with a unique guard on inspection item (equipment, inspection_date) with inspection_date captured on the inspection item."
+    },
+    {
+      "id": "cap-resolved-defect-date",
+      "name": "Resolved defect requires resolved date",
+      "description": "A defect marked resolved requires a resolved date.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    },
+    {
+      "id": "cap-update-equipment-dates",
+      "name": "Update equipment inspection dates on completion",
+      "description": "When an inspection completes for an item, update the equipment last inspected date and set the next due date to one year later.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "App Spec effects cannot add a year to a date; completion logic in the frontend must update equipment dates."
+    },
+    {
+      "id": "cap-visit-list-and-calendar",
+      "name": "Engineer visit list and inspection calendar",
+      "description": "Engineers work from a site visit list and a calendar of planned inspections.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "Calendar view is app_spec; the relative 'planned/upcoming' visit list requires frontend filtering."
+    },
+    {
+      "id": "cap-dashboard-critical-defects",
+      "name": "Dashboard open critical defects",
+      "description": "Main dashboard shows open critical defects.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    },
+    {
+      "id": "cap-dashboard-date-obligations",
+      "name": "Dashboard due, overdue, and failed-compliance cards",
+      "description": "Main dashboard shows inspections due in the next 30 days, overdue inspections, and sites with equipment whose next inspection date has passed.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "Relative date windows and cross-entity equipment checks require frontend computation."
+    },
+    {
+      "id": "cap-setup-form",
+      "name": "Setup form",
+      "description": "Setup form loads existing clients, sites, equipment, and engineers.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec"
+    }
+  ],
+  "entities": [
+    {
+      "key": "client",
+      "name": "Client",
+      "purpose": "Property management company or building owner contracting the compliance service.",
+      "titleField": "company_name",
+      "fields": [
+        { "name": "company_name", "label": "Company name", "type": "text", "required": true },
+        { "name": "primary_contact", "label": "Primary contact", "type": "text", "required": true },
+        { "name": "phone", "label": "Phone", "type": "text", "required": true },
+        { "name": "email", "label": "Email", "type": "text", "required": false },
+        { "name": "billing_address", "label": "Billing address", "type": "long_text", "required": false }
+      ],
+      "relations": [],
+      "views": [
+        { "name": "All clients", "type": "table", "columns": ["company_name", "primary_contact", "phone", "email"] }
+      ]
+    },
+    {
+      "key": "site",
+      "name": "Site",
+      "purpose": "Inspected building/location belonging to a client.",
+      "titleField": "site_name",
+      "fields": [
+        { "name": "site_name", "label": "Site name", "type": "text", "required": true },
+        { "name": "street_address", "label": "Street address", "type": "long_text", "required": true },
+        { "name": "building_type", "label": "Building type", "type": "select", "required": true, "options": ["office", "retail", "industrial", "warehouse", "residential_common", "other"] },
+        { "name": "access_notes", "label": "Access notes", "type": "long_text", "required": false },
+        { "name": "site_contact", "label": "Site contact", "type": "text", "required": false }
+      ],
+      "relations": [
+        { "field": "client", "target": "client", "cardinality": "many_to_one", "required": true }
+      ],
+      "views": [
+        { "name": "All sites", "type": "table", "columns": ["site_name", "client", "street_address", "building_type"] }
+      ]
+    },
+    {
+      "key": "engineer",
+      "name": "Engineer",
+      "purpose": "Field engineer who performs inspections.",
+      "titleField": "name",
+      "fields": [
+        { "name": "name", "label": "Name", "type": "text", "required": true },
+        { "name": "phone", "label": "Phone", "type": "text", "required": false },
+        { "name": "certification_level", "label": "Certification level", "type": "select", "required": true, "options": ["trainee", "certified", "senior"] }
+      ],
+      "relations": [],
+      "views": [
+        { "name": "All engineers", "type": "table", "columns": ["name", "phone", "certification_level"] }
+      ]
+    },
+    {
+      "key": "equipment",
+      "name": "Equipment",
+      "purpose": "Inspectable fire-safety asset installed at a site.",
+      "titleField": "asset_tag",
+      "fields": [
+        { "name": "asset_type", "label": "Asset type", "type": "select", "required": true, "options": ["extinguisher", "alarm_panel", "emergency_light", "sprinkler", "other"] },
+        { "name": "asset_tag", "label": "Asset tag", "type": "text", "required": true },
+        { "name": "location_in_building", "label": "Location in building", "type": "text", "required": false },
+        { "name": "install_date", "label": "Install date", "type": "date", "required": false },
+        { "name": "last_inspected_date", "label": "Last inspected date", "type": "date", "required": false },
+        { "name": "next_inspection_due", "label": "Next inspection due", "type": "date", "required": false },
+        { "name": "asset_status", "label": "Asset status", "type": "select", "required": true, "options": ["active", "retired"] }
+      ],
+      "relations": [
+        { "field": "site", "target": "site", "cardinality": "many_to_one", "required": true }
+      ],
+      "views": [
+        { "name": "All equipment", "type": "table", "columns": ["asset_tag", "asset_type", "site", "next_inspection_due", "asset_status"] },
+        { "name": "Equipment by site", "type": "board", "groupBy": "site" }
+      ]
+    },
+    {
+      "key": "inspection",
+      "name": "Inspection",
+      "purpose": "Scheduled compliance visit to a site by an engineer.",
+      "titleField": "certificate_number",
+      "fields": [
+        { "name": "scheduled_date", "label": "Scheduled date", "type": "date", "required": true },
+        { "name": "completed_date", "label": "Completed date", "type": "date", "required": false },
+        { "name": "certificate_number", "label": "Certificate number", "type": "text", "required": false },
+        { "name": "notes", "label": "Notes", "type": "long_text", "required": false },
+        { "name": "status", "label": "Status", "type": "select", "required": true, "options": ["planned", "in_progress", "completed"] }
+      ],
+      "relations": [
+        { "field": "site", "target": "site", "cardinality": "many_to_one", "required": true },
+        { "field": "engineer", "target": "engineer", "cardinality": "many_to_one", "required": true }
+      ],
+      "workflow": {
+        "field": "status",
+        "initial": "planned",
+        "states": [
+          { "key": "planned", "label": "Planned", "category": "not_started" },
+          { "key": "in_progress", "label": "In progress", "category": "active" },
+          { "key": "completed", "label": "Completed", "category": "done" }
+        ],
+        "transitions": [
+          { "from": "planned", "to": "in_progress" },
+          { "from": "in_progress", "to": "completed" }
+        ]
+      },
+      "views": [
+        { "name": "Inspection calendar", "type": "calendar", "dateField": "scheduled_date", "groupBy": "engineer" },
+        { "name": "Inspections by status", "type": "board", "groupBy": "status" },
+        { "name": "All inspections", "type": "table", "columns": ["scheduled_date", "site", "engineer", "status", "certificate_number"] }
+      ]
+    },
+    {
+      "key": "inspection_item",
+      "name": "Inspection item",
+      "purpose": "Equipment item covered by an inspection, with its result.",
+      "titleField": "equipment",
+      "fields": [
+        { "name": "inspection_date", "label": "Inspection date", "type": "date", "required": true },
+        { "name": "result", "label": "Result", "type": "select", "required": true, "options": ["pass", "fail", "not_present"] },
+        { "name": "notes", "label": "Notes", "type": "long_text", "required": false }
+      ],
+      "relations": [
+        { "field": "inspection", "target": "inspection", "cardinality": "many_to_one", "required": true },
+        { "field": "equipment", "target": "equipment", "cardinality": "many_to_one", "required": true }
+      ],
+      "views": [
+        { "name": "Inspection items", "type": "table", "columns": ["inspection", "equipment", "inspection_date", "result"] }
+      ]
+    },
+    {
+      "key": "defect",
+      "name": "Defect",
+      "purpose": "Fault or non-compliance found during an inspection.",
+      "titleField": "description",
+      "fields": [
+        { "name": "description", "label": "Description", "type": "long_text", "required": true },
+        { "name": "severity", "label": "Severity", "type": "select", "required": true, "options": ["minor", "major", "critical"] },
+        { "name": "target_fix_date", "label": "Target fix date", "type": "date", "required": false },
+        { "name": "resolved_date", "label": "Resolved date", "type": "date", "required": false },
+        { "name": "status", "label": "Status", "type": "select", "required": true, "options": ["open", "resolved"] }
+      ],
+      "relations": [
+        { "field": "inspection", "target": "inspection", "cardinality": "many_to_one", "required": true },
+        { "field": "inspection_item", "target": "inspection_item", "cardinality": "many_to_one", "required": false },
+        { "field": "equipment", "target": "equipment", "cardinality": "many_to_one", "required": true }
+      ],
+      "workflow": {
+        "field": "status",
+        "initial": "open",
+        "states": [
+          { "key": "open", "label": "Open", "category": "active" },
+          { "key": "resolved", "label": "Resolved", "category": "done" }
+        ],
+        "transitions": [
+          { "from": "open", "to": "resolved" }
+        ]
+      },
+      "views": [
+        { "name": "Open defects", "type": "table", "columns": ["description", "severity", "equipment", "inspection", "target_fix_date"], "filters": [{ "field": "status", "op": "eq", "value": "open" }] },
+        { "name": "All defects", "type": "table", "columns": ["description", "severity", "equipment", "status", "resolved_date"] }
+      ]
+    }
+  ],
+  "navigation": [
+    { "label": "Dashboard", "destination": "app_dashboard", "ref": "/orgs/[orgId]/app", "pageArchetype": "dashboard" },
+    { "label": "Inspections", "destination": "entity", "ref": "inspection", "pageArchetype": "calendar" },
+    { "label": "Equipment", "destination": "entity", "ref": "equipment", "pageArchetype": "table" },
+    { "label": "Sites", "destination": "entity", "ref": "site", "pageArchetype": "table" },
+    { "label": "Clients", "destination": "entity", "ref": "client", "pageArchetype": "table" },
+    { "label": "Defects", "destination": "entity", "ref": "defect", "pageArchetype": "table" },
+    { "label": "Engineers", "destination": "entity", "ref": "engineer", "pageArchetype": "table" }
+  ],
+  "dashboards": [
+    {
+      "name": "Compliance overview",
+      "cards": [
+        {
+          "title": "Open critical defects",
+          "kind": "list",
+          "intent": "Critical defects that are still open",
+          "entity": "defect",
+          "filter": { "all": [{ "field": "severity", "op": "eq", "value": "critical" }, { "field": "status", "op": "eq", "value": "open" }] },
+          "expressibility": "app_spec"
+        },
+        {
+          "title": "Inspections due in the next 30 days",
+          "kind": "list",
+          "intent": "Planned inspections scheduled within the next 30 days",
+          "entity": "inspection",
+          "expressibility": "custom_frontend",
+          "notes": "Relative 30-day window needs frontend computation."
+        },
+        {
+          "title": "Overdue inspections",
+          "kind": "list",
+          "intent": "Inspections still not completed after their scheduled date",
+          "entity": "inspection",
+          "expressibility": "custom_frontend",
+          "notes": "Requires comparing scheduled date to current date and status."
+        },
+        {
+          "title": "Sites with overdue equipment inspections",
+          "kind": "list",
+          "intent": "Sites having at least one active equipment item whose next inspection due date has passed",
+          "entity": "equipment",
+          "expressibility": "custom_frontend",
+          "notes": "Cross-entity filter over equipment -> site with relative date."
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "name": "No duplicate equipment inspection per day",
+      "intent": "An equipment item cannot be inspected twice on the same day",
+      "guardOrTrigger": "inspection_item create/update: unique guard on fields [equipment, inspection_date]",
+      "effect": "reject",
+      "expressibility": "app_spec"
+    },
+    {
+      "name": "Resolved defect requires resolved date",
+      "intent": "A defect marked resolved needs a resolved date",
+      "guardOrTrigger": "defect update/transition: requiredWhen status == resolved fields [resolved_date]",
+      "effect": "reject",
+      "expressibility": "app_spec"
+    },
+    {
+      "name": "Update equipment inspection dates on completion",
+      "intent": "Completing an inspection for an item updates equipment last_inspected_date and sets next_inspection_due to one year later",
+      "guardOrTrigger": "inspection completion / inspection_item result persistence",
+      "effect": "custom frontend action updates equipment dates (one-year date arithmetic)",
+      "expressibility": "custom_frontend"
+    }
+  ],
+  "setupAndSeed": {
+    "setupForm": [
+      "Table: clients (company_name, primary_contact, phone, email, billing_address)",
+      "Table: sites (site_name, client, street_address, building_type, access_notes, site_contact)",
+      "Table: equipment (asset_tag, asset_type, site, location_in_building, install_date, next_inspection_due, asset_status)",
+      "Table: engineers (name, phone, certification_level)"
+    ],
+    "seedData": [
+      "3-4 property clients with realistic sites",
+      "Equipment across sites with a mix of active/retired assets and upcoming/overdue dates",
+      "Engineers with certification levels",
+      "Planned inspections and a few defects including one critical open defect"
+    ]
+  },
+  "baselineDisposition": [
+    {
+      "capability": "app_spec_runtime",
+      "action": "retain",
+      "rationale": "Client/site/equipment/inspection/defect entities, workflows, guards, views, dashboards, navigation fit App Spec v1; date arithmetic and relative date cards need custom frontend."
+    },
+    {
+      "capability": "org_shell_auth",
+      "action": "retain",
+      "rationale": "Auth, membership, and org shell are required unchanged."
+    },
+    {
+      "capability": "generic_app_pages",
+      "action": "modify",
+      "rationale": "Render compliance entities and inspection calendar; add custom frontend for upcoming/overdue dashboards and equipment date updates."
+    },
+    {
+      "capability": "baseline_workspace_pages",
+      "action": "remove",
+      "rationale": "Generic task/list/workspace pages do not fit recurring asset compliance."
+    },
+    {
+      "capability": "baseline_ops_pages",
+      "action": "remove",
+      "rationale": "Inbox, docs, timesheets, workload, generic reports, notifications, and generic settings are out of scope."
+    },
+    {
+      "capability": "setup_and_seed",
+      "action": "modify",
+      "rationale": "Setup form must load clients, sites, equipment, and engineers."
+    },
+    {
+      "capability": "reusable_ui_kit",
+      "action": "retain",
+      "rationale": "Shared shell, table/board/calendar components, theme primitives remain."
+    }
+  ],
+  "notes": "Core CRUD, hierarchy, inspection coverage, defects, and status rules are App Spec expressible. One-year next-due update and relative-date compliance cards require custom frontend; dashboard open critical defects can be declarative."
+}

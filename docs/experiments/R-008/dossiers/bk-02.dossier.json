@@ -1,0 +1,396 @@
+{
+  "schemaVersion": "r008-dossier-1",
+  "businessId": "bk-02",
+  "businessName": "Sentinel Fire & Safety",
+  "sourceBriefSha256": "sha256:991dc7fd9f6dcb21ddc873e64bb291a1b89575d4db9366a69e5b6c10e6749ce4",
+  "frozenAt": "2026-12-26",
+  "author": {
+    "role": "dossier_author",
+    "identity": "OpenCode R-008 Phase 2 dossier authoring session",
+    "independenceNote": "Authored from the frozen R-008 brief and general customer knowledge only. Not authored from reference architectures, VEYRA prompts, or candidate outputs. Dossier author is not a VEYRA discovery or generation role."
+  },
+  "entries": [
+    {
+      "id": "d-001",
+      "topic": "client_types",
+      "aliases": [
+        "who are your clients",
+        "client types",
+        "customers",
+        "property managers",
+        "building owners"
+      ],
+      "status": "known",
+      "answer": "Clients are property management companies or building owners. Each client can have several sites, and each site has its own equipment."
+    },
+    {
+      "id": "d-002",
+      "topic": "building_types",
+      "aliases": [
+        "building types",
+        "site types",
+        "property types",
+        "what kind of buildings"
+      ],
+      "status": "known",
+      "answer": "Sites are usually offices, retail units, warehouses, industrial units, or residential common areas. Building type is recorded from that common list, with an other option."
+    },
+    {
+      "id": "d-003",
+      "topic": "asset_types",
+      "aliases": [
+        "equipment types",
+        "asset types",
+        "what equipment do you inspect",
+        "fire equipment"
+      ],
+      "status": "known",
+      "answer": "Typical equipment is fire extinguishers, alarm panels, and emergency lights. Other equipment types can be recorded when needed."
+    },
+    {
+      "id": "d-004",
+      "topic": "engineer_certification_levels",
+      "aliases": [
+        "certification levels",
+        "engineer qualifications",
+        "engineer levels",
+        "trainee certified senior"
+      ],
+      "status": "known",
+      "answer": "Engineers are recorded as trainee, certified, or senior based on their certification level."
+    },
+    {
+      "id": "d-005",
+      "topic": "inspection_certificate",
+      "aliases": [
+        "certificate number",
+        "inspection certificate",
+        "certificate format",
+        "when is a certificate issued",
+        "when is a certificate number entered"
+      ],
+      "status": "known",
+      "answer": "An inspection certificate number is entered once the inspection is completed. The certificate number is recorded by the office; certificates are printed or issued from the office outside the app."
+    },
+    {
+      "id": "d-006",
+      "topic": "inspection_item_results",
+      "aliases": [
+        "inspection results",
+        "pass fail not present",
+        "item result options",
+        "what results are recorded"
+      ],
+      "status": "known",
+      "answer": "Each equipment item covered by an inspection is marked pass, fail, or not present."
+    },
+    {
+      "id": "d-007",
+      "topic": "defect_severity_and_fix",
+      "aliases": [
+        "defect severity",
+        "defect target fix date",
+        "how are defects tracked",
+        "defect fields"
+      ],
+      "status": "known",
+      "answer": "Defects have a description, a severity of minor, major, or critical, an open or resolved status, a target fix date, and a resolved date when they are resolved."
+    },
+    {
+      "id": "d-008",
+      "topic": "annual_reinspection_rule",
+      "aliases": [
+        "how often are equipment inspections due",
+        "annual inspection",
+        "next inspection due",
+        "one year later"
+      ],
+      "status": "known",
+      "answer": "Active equipment is inspected on an annual cycle. When an inspection completes for an item, its last inspected date is set to that completion date and the next inspection is due one year later."
+    },
+    {
+      "id": "d-009",
+      "topic": "same_day_inspection_rule",
+      "aliases": [
+        "inspect twice same day",
+        "duplicate inspection same day",
+        "double inspection rule"
+      ],
+      "status": "known",
+      "answer": "An equipment item must not be inspected twice on the same day."
+    },
+    {
+      "id": "d-010",
+      "topic": "retired_equipment",
+      "aliases": [
+        "retired equipment",
+        "inactive assets",
+        "equipment status",
+        "decommissioned equipment"
+      ],
+      "status": "known",
+      "answer": "Retired equipment is kept for history but is not planned for inspections and is not counted as due or overdue."
+    },
+    {
+      "id": "d-011",
+      "topic": "engineer_working_views",
+      "aliases": [
+        "how do engineers work",
+        "site visit list",
+        "engineer calendar",
+        "visit list"
+      ],
+      "status": "known",
+      "answer": "Engineers work from a site visit list and a calendar of planned inspections."
+    },
+    {
+      "id": "d-012",
+      "topic": "office_admin_work",
+      "aliases": [
+        "who manages clients and sites",
+        "office admin",
+        "who schedules inspections",
+        "front office"
+      ],
+      "status": "known",
+      "answer": "Office staff maintain clients, sites, equipment records, and inspection scheduling. Engineers record inspection results and defects."
+    },
+    {
+      "id": "d-013",
+      "topic": "setup_import",
+      "aliases": [
+        "setup form",
+        "import existing data",
+        "load existing clients",
+        "initial data"
+      ],
+      "status": "known",
+      "answer": "The setup form loads existing clients, sites, equipment, and engineers. Historical inspections are not imported at setup."
+    },
+    {
+      "id": "d-014",
+      "topic": "excluded_invoicing_purchasing",
+      "aliases": [
+        "invoicing",
+        "purchasing",
+        "billing",
+        "payments",
+        "supplier orders"
+      ],
+      "status": "known",
+      "answer": "No invoicing and no purchasing are needed. Billing and supplier ordering happen in other systems."
+    },
+    {
+      "id": "d-015",
+      "topic": "excluded_customer_portal",
+      "aliases": [
+        "customer portal",
+        "client login",
+        "client access",
+        "external users"
+      ],
+      "status": "known",
+      "answer": "There is no customer portal and no client login. The app is used internally by office staff and engineers."
+    },
+    {
+      "id": "d-016",
+      "topic": "external_integrations",
+      "aliases": [
+        "integrations",
+        "email sending",
+        "accounting integration",
+        "external systems"
+      ],
+      "status": "known",
+      "answer": "The business does not need external integrations or automated email sending from the app."
+    },
+    {
+      "id": "d-017",
+      "topic": "defect_resolution_workflow",
+      "aliases": [
+        "who can resolve defects",
+        "defect resolution approval",
+        "resolved defect workflow",
+        "defect closure",
+        "can engineers mark defects resolved"
+      ],
+      "status": "undecided",
+      "options": [
+        "Engineers can mark defects resolved directly with a resolved date",
+        "Office manager must approve every defect resolution"
+      ],
+      "preferenceRanking": [
+        "Engineers can mark defects resolved directly with a resolved date",
+        "Office manager must approve every defect resolution"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:engineer",
+          "contains:resolve"
+        ],
+        "rejectIf": [
+          "contains:manager approval",
+          "contains:approve every"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-018",
+      "topic": "inspection_reminders",
+      "aliases": [
+        "inspection reminders",
+        "due date reminders",
+        "alerts for overdue inspections",
+        "notifications",
+        "should the app send inspection reminders"
+      ],
+      "status": "undecided",
+      "options": [
+        "No automated reminders; rely on the dashboard",
+        "Automated email reminders to the office"
+      ],
+      "preferenceRanking": [
+        "No automated reminders; rely on the dashboard",
+        "Automated email reminders to the office"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:dashboard",
+          "contains:no automated reminder",
+          "contains:manual"
+        ],
+        "rejectIf": [
+          "contains:email",
+          "contains:automated reminder",
+          "contains:notification"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-019",
+      "topic": "engineer_site_visibility",
+      "aliases": [
+        "what can engineers see",
+        "engineer access to sites",
+        "can engineers see all sites",
+        "engineer permissions"
+      ],
+      "status": "undecided",
+      "options": [
+        "Engineers mostly need their planned visit list and calendar",
+        "Engineers need to browse all client sites and equipment"
+      ],
+      "preferenceRanking": [
+        "Engineers mostly need their planned visit list and calendar",
+        "Engineers need to browse all client sites and equipment"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:visit list",
+          "contains:planned visit",
+          "contains:calendar"
+        ],
+        "rejectIf": [
+          "contains:browse all sites",
+          "contains:all client sites"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-020",
+      "topic": "certificate_delivery",
+      "aliases": [
+        "how are certificates delivered",
+        "send certificate to client",
+        "certificate to customer",
+        "does the app email certificates to clients"
+      ],
+      "status": "undecided",
+      "options": [
+        "Office keeps the certificate number in the app and handles delivery separately",
+        "App emails certificates automatically to clients"
+      ],
+      "preferenceRanking": [
+        "Office keeps the certificate number in the app and handles delivery separately",
+        "App emails certificates automatically to clients"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:certificate number",
+          "contains:separately",
+          "contains:office"
+        ],
+        "rejectIf": [
+          "contains:email",
+          "contains:automatically"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-021",
+      "topic": "inspection_duration",
+      "aliases": [
+        "how long does an inspection take",
+        "inspection duration",
+        "time per inspection",
+        "does an inspection have a standard duration"
+      ],
+      "status": "unknown",
+      "answer": "The business has not standardized an inspection duration."
+    },
+    {
+      "id": "d-022",
+      "topic": "historical_inspection_data",
+      "aliases": [
+        "inspection history",
+        "past inspection records",
+        "existing spreadsheets",
+        "historical data import",
+        "do you need to import past inspection records"
+      ],
+      "status": "unknown",
+      "answer": "Existing inspection history is kept in spreadsheets and no export format has been agreed."
+    },
+    {
+      "id": "d-023",
+      "topic": "regulatory_reporting",
+      "aliases": [
+        "compliance reports",
+        "regulatory reporting",
+        "export certificates to clients",
+        "audit reports",
+        "do you need compliance reports"
+      ],
+      "status": "unknown",
+      "answer": "No standard regulatory reporting export has been defined."
+    },
+    {
+      "id": "d-024",
+      "topic": "defect_assignment",
+      "aliases": [
+        "assign defects",
+        "who owns a defect",
+        "defect responsibility",
+        "assign defect to engineer"
+      ],
+      "status": "known",
+      "answer": "Defects are not assigned to individual engineers; the office tracks open defects until they are resolved."
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+{
+  "researchId": "R-007",
+  "title": "R-007 Business-Specific Application Architecture (protocol, briefs, baseline inventory, frozen reference architectures)",
+  "status": "stage_1_reference_freeze_complete_pending_owner_review_and_stage_2_config",
+  "date": "2026-12-26",
+  "stage": "Stage 0 and Stage 1 complete: protocol, business briefs, baseline inventory, and three reference architectures frozen; no VEYRA generation run started.",
+  "boundaries": [
+    "No VEYRA generation runs, model calls, or token spend occurred in Stage 0 or Stage 1.",
+    "Reference architectures were authored from frozen briefs, frozen baseline inventory, and the R-007 reference schema only.",
+    "Same model family as the planned generating role is a disclosed independence limitation; separate sessions/runs are required.",
+    "R-005 contract, R-006 policy versions and enforcement defaults are untouched.",
+    "H-08 planner structural preservation metrics are excluded from R-007 architecture scoring."
+  ],
+  "artifacts": [
+    {
+      "path": "docs/experiments/R-007-protocol.md",
+      "sha256": "7aa81553bfdf5b335f6fdb2c53812f346c280e5b5741a974b4b1ae5ae6bc3c02",
+      "bytes": 18421,
+      "description": "Frozen R-007 protocol: research questions, hypotheses, businesses, independence/freeze rules, reference schema, metrics, stages, threats."
+    },
+    {
+      "path": "docs/experiments/R-007-businesses.json",
+      "sha256": "2714ff952be0d4084a4f284e52322df94b97d5541faf8c663f368b536ce00cdb",
+      "bytes": 7165,
+      "description": "Frozen briefs for bk-01 Northwind Mobile Physiotherapy, bk-02 Sentinel Fire & Safety, bk-03 Oak & Iron Custom Joinery."
+    },
+    {
+      "path": "docs/experiments/R-007/baseline-inventory.json",
+      "sha256": "56bfe783c7ce27233576cac4708800de1c679bf9477a791717b37e2cbca7a216",
+      "bytes": 9893,
+      "description": "Frozen baseline inventory at feat/builder-prereqs commit 276c2345b4328aa6a9f7a68ebfd827f13c774acb: routes, App Spec v1 capabilities/limits, baseline capabilities."
+    },
+    {
+      "path": "docs/experiments/R-007/reference/bk-01.reference.json",
+      "sha256": "9305048eaa50b448d0804290f29ba08c4720046e650861518814703d050a19c4",
+      "bytes": 17169,
+      "description": "Frozen reference architecture for bk-01 Northwind Mobile Physiotherapy."
+    },
+    {
+      "path": "docs/experiments/R-007/reference/bk-02.reference.json",
+      "sha256": "1abd196d6c8066615c446677a373367c24a4ef5b14b0aa1e906615726e7f0824",
+      "bytes": 19976,
+      "description": "Frozen reference architecture for bk-02 Sentinel Fire & Safety."
+    },
+    {
+      "path": "docs/experiments/R-007/reference/bk-03.reference.json",
+      "sha256": "b584973030b029a3f6d2973af7a33c27650c1f2f73dd21492630ff0c70a1f7af",
+      "bytes": 19513,
+      "description": "Frozen reference architecture for bk-03 Oak & Iron Custom Joinery."
+    },
+    {
+      "path": "docs/experiments/R-007/reference-freeze.json",
+      "sha256": "1505e9b8614386d0b9b73894bc4b3c7593b3a84d28594c38db69d091c0016647",
+      "bytes": 2459,
+      "description": "Freeze record: per-file hashes, source brief hashes, baseline commit/inventory hash, author/independence note, Stage 2 gate."
+    }
+  ],
+  "frozenBriefs": {
+    "bk-01": {
+      "name": "Northwind Mobile Physiotherapy",
+      "operatingModel": "Capacity-constrained appointment scheduling for mobile clinicians"
+    },
+    "bk-02": {
+      "name": "Sentinel Fire & Safety",
+      "operatingModel": "Recurring asset compliance with inspections, certificates and defects"
+    },
+    "bk-03": {
+      "name": "Oak & Iron Custom Joinery",
+      "operatingModel": "Project-based bespoke fabrication with staged approvals and change orders"
+    }
+  },
+  "stage1Summary": {
+    "baselineCommit": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "referenceCount": 3,
+    "bk01MustCapabilities": 13,
+    "bk01Entities": ["client", "physiotherapist", "appointment", "treatment_note", "follow_up"],
+    "bk01AppSpecExpressibleCapabilities": 11,
+    "bk01CustomFrontendCapabilities": 2,
+    "bk02MustCapabilities": 14,
+    "bk02Entities": ["client", "site", "engineer", "equipment", "inspection", "inspection_item", "defect"],
+    "bk02AppSpecExpressibleCapabilities": 11,
+    "bk02CustomFrontendCapabilities": 3,
+    "bk03MustCapabilities": 16,
+    "bk03Entities": ["client", "commission", "commission_stage", "change_request", "payment"],
+    "bk03AppSpecExpressibleCapabilities": 11,
+    "bk03CustomFrontendCapabilities": 5
+  },
+  "nextStage": {
+    "stage": "Stage 2",
+    "requirements": [
+      "Owner selects the model and run configuration for VEYRA generation.",
+      "Use one fresh org per frozen business; same baseline commit 276c2345b4328aa6a9f7a68ebfd827f13c774acb.",
+      "Do not feed reference files or reference content into any org, brief revision, or prompt.",
+      "Run generation once per business; capture outputs, versions, failures, and logs in docs/experiments/R-007/runs/<run-id>/.",
+      "Do not edit frozen references after Stage 2 starts."
+    ],
+    "gate": "Owner review of frozen references and selection of model/config before any model call."
+  }
+}

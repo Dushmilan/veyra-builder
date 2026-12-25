@@ -1,0 +1,406 @@
+{
+  "schemaVersion": "r008-dossier-1",
+  "businessId": "bk-01",
+  "businessName": "Northwind Mobile Physiotherapy",
+  "sourceBriefSha256": "sha256:adf3c33a67cce82fb3159e32e2cdaad60677996c883c66d010c768725102e660",
+  "frozenAt": "2026-12-26",
+  "author": {
+    "role": "dossier_author",
+    "identity": "OpenCode R-008 Phase 2 dossier authoring session",
+    "independenceNote": "Authored from the frozen R-008 brief and general customer knowledge only. Not authored from reference architectures, VEYRA prompts, or candidate outputs. Dossier author is not a VEYRA discovery or generation role."
+  },
+  "entries": [
+    {
+      "id": "d-001",
+      "topic": "business_hours",
+      "aliases": [
+        "opening hours",
+        "operating hours",
+        "when are you open",
+        "working days",
+        "business hours"
+      ],
+      "status": "known",
+      "answer": "The clinic takes bookings Monday to Friday, 8am to 6pm, with Saturday morning visits by arrangement."
+    },
+    {
+      "id": "d-002",
+      "topic": "team_size",
+      "aliases": [
+        "number of physiotherapists",
+        "clinic size",
+        "how many clinicians",
+        "doctors",
+        "staff"
+      ],
+      "status": "known",
+      "answer": "Five physiotherapists work for the clinic; a small front-desk team takes booking requests and coordinates the day."
+    },
+    {
+      "id": "d-003",
+      "topic": "appointment_duration",
+      "aliases": [
+        "visit length",
+        "default appointment duration",
+        "how long are appointments",
+        "duration default"
+      ],
+      "status": "known",
+      "answer": "Most visits are scheduled for 45 minutes by default, but the duration can be changed per appointment."
+    },
+    {
+      "id": "d-004",
+      "topic": "appointment_request_intake",
+      "aliases": [
+        "how are appointments requested",
+        "who takes bookings",
+        "booking process",
+        "requested appointments"
+      ],
+      "status": "known",
+      "answer": "Clients phone or email the front desk. Front desk staff record each request as requested, then schedule a physiotherapist and time."
+    },
+    {
+      "id": "d-005",
+      "topic": "cancellation_policy",
+      "aliases": [
+        "cancellation window",
+        "late cancellation",
+        "cancel appointment",
+        "cancellation rules"
+      ],
+      "status": "known",
+      "answer": "Clients can cancel up to 12 hours before a visit. Late cancellations and no-shows are noted but no fee is charged."
+    },
+    {
+      "id": "d-006",
+      "topic": "cancellation_fee",
+      "aliases": [
+        "no-show fee",
+        "late cancellation fee",
+        "charge for missed appointment"
+      ],
+      "status": "known",
+      "answer": "The clinic does not charge fees for late cancellations or no-shows."
+    },
+    {
+      "id": "d-007",
+      "topic": "areas_covered",
+      "aliases": [
+        "service areas",
+        "coverage areas",
+        "where do you travel",
+        "suburbs covered",
+        "what areas do you cover"
+      ],
+      "status": "known",
+      "answer": "The clinic covers the Northside, Riverside, and Hillcrest suburbs. Each physiotherapist records the areas they cover."
+    },
+    {
+      "id": "d-008",
+      "topic": "treatment_note_content",
+      "aliases": [
+        "what goes in a treatment note",
+        "visit notes",
+        "clinical notes",
+        "treatment notes"
+      ],
+      "status": "known",
+      "answer": "After a visit the treating physiotherapist writes a short free-text note covering what was done and any follow-up recommendation."
+    },
+    {
+      "id": "d-009",
+      "topic": "follow_up_process",
+      "aliases": [
+        "follow-up visits",
+        "follow up recommendations",
+        "recommended follow-ups",
+        "how do follow-ups work"
+      ],
+      "status": "known",
+      "answer": "A physiotherapist may recommend a follow-up visit that is not booked yet. Front desk staff see recommended follow-ups and call the client to book one."
+    },
+    {
+      "id": "d-010",
+      "topic": "calendar_view_preference",
+      "aliases": [
+        "calendar view",
+        "how should the calendar work",
+        "schedule view",
+        "calendar by physiotherapist",
+        "how should staff view the calendar"
+      ],
+      "status": "known",
+      "answer": "The clinic works from the calendar. Staff need a calendar of appointments by physiotherapist and a list of today's visits."
+    },
+    {
+      "id": "d-011",
+      "topic": "setup_import",
+      "aliases": [
+        "setup form",
+        "import existing data",
+        "load existing clients",
+        "initial data",
+        "what should the setup form load"
+      ],
+      "status": "known",
+      "answer": "The setup form should load existing clients and physiotherapists. No other data is imported at setup."
+    },
+    {
+      "id": "d-012",
+      "topic": "excluded_payments_invoicing",
+      "aliases": [
+        "invoicing",
+        "payments",
+        "billing",
+        "patient payments",
+        "online payment",
+        "payment processing"
+      ],
+      "status": "known",
+      "answer": "No invoicing, no payments, and no online payments are needed. Billing is handled outside the app."
+    },
+    {
+      "id": "d-013",
+      "topic": "excluded_patient_self_booking",
+      "aliases": [
+        "patient self-booking",
+        "online booking",
+        "patient portal",
+        "client login",
+        "booking portal"
+      ],
+      "status": "known",
+      "answer": "There is no patient self-booking and no client-facing portal or login. Staff manage all bookings."
+    },
+    {
+      "id": "d-014",
+      "topic": "external_calendar_sync",
+      "aliases": [
+        "calendar sync",
+        "Google Calendar",
+        "Outlook",
+        "external calendars",
+        "integrations",
+        "do you need calendar sync"
+      ],
+      "status": "known",
+      "answer": "The clinic does not need calendar sync with Google or Outlook, and no external integrations are required."
+    },
+    {
+      "id": "d-015",
+      "topic": "treatment_note_visibility",
+      "aliases": [
+        "who can read treatment notes",
+        "clinical note access",
+        "treatment note privacy",
+        "who sees notes",
+        "who can see treatment notes"
+      ],
+      "status": "undecided",
+      "options": [
+        "Clinicians and the practice manager see treatment notes",
+        "All staff including front desk see treatment notes"
+      ],
+      "preferenceRanking": [
+        "Clinicians and the practice manager see treatment notes",
+        "All staff including front desk see treatment notes"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:clinician",
+          "contains:practice manager",
+          "contains:restricted"
+        ],
+        "rejectIf": [
+          "contains:all staff",
+          "contains:front desk see"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-016",
+      "topic": "appointment_cancellation_workflow",
+      "aliases": [
+        "cancellation workflow",
+        "who can cancel appointments",
+        "cancel appointment in app",
+        "cancellation approval",
+        "do cancellations need approval"
+      ],
+      "status": "undecided",
+      "options": [
+        "Front desk staff can cancel appointments directly",
+        "Cancellations require practice manager approval"
+      ],
+      "preferenceRanking": [
+        "Front desk staff can cancel appointments directly",
+        "Cancellations require practice manager approval"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration",
+          "touch:money"
+        ],
+        "acceptIf": [
+          "contains:cancel"
+        ],
+        "rejectIf": [
+          "contains:manager approval",
+          "contains:requires approval"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-017",
+      "topic": "appointment_status_updates",
+      "aliases": [
+        "who updates appointment status",
+        "clinician status changes",
+        "in progress completed status",
+        "staff permissions",
+        "who can change appointment status"
+      ],
+      "status": "undecided",
+      "options": [
+        "Clinicians and front desk can move appointments through their statuses",
+        "Only front desk can update appointment statuses"
+      ],
+      "preferenceRanking": [
+        "Clinicians and front desk can move appointments through their statuses",
+        "Only front desk can update appointment statuses"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:clinician",
+          "contains:physiotherapist"
+        ],
+        "rejectIf": [
+          "contains:only front desk"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-018",
+      "topic": "reminder_preferences",
+      "aliases": [
+        "appointment reminders",
+        "SMS reminders",
+        "email reminders",
+        "text reminders",
+        "remind clients",
+        "do you send reminders to clients"
+      ],
+      "status": "undecided",
+      "options": [
+        "No automated reminders for now",
+        "Email reminders",
+        "SMS reminders"
+      ],
+      "preferenceRanking": [
+        "No automated reminders for now",
+        "Email reminders",
+        "SMS reminders"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:no automated reminder",
+          "contains:no reminder"
+        ],
+        "rejectIf": [
+          "contains:sms",
+          "contains:text message",
+          "contains:email reminder"
+        ],
+        "modifyTo": null
+      }
+    },
+    {
+      "id": "d-019",
+      "topic": "follow_up_expiry",
+      "aliases": [
+        "when does a follow-up expire",
+        "follow-up dismissal",
+        "how long do follow-ups stay open",
+        "do follow-ups expire",
+        "when should follow-ups be dismissed"
+      ],
+      "status": "unknown",
+      "answer": "The clinic does not have a rule for when an unbooked follow-up should expire or be dismissed."
+    },
+    {
+      "id": "d-020",
+      "topic": "cancellation_history",
+      "aliases": [
+        "cancellation history",
+        "cancel rate",
+        "how often clients cancel",
+        "no-show history",
+        "does the clinic track cancellation history"
+      ],
+      "status": "unknown",
+      "answer": "The clinic does not currently track cancellation history or cancellation rates."
+    },
+    {
+      "id": "d-021",
+      "topic": "client_duplicate_checking",
+      "aliases": [
+        "duplicate clients",
+        "same client twice",
+        "duplicate patient records",
+        "how do you detect duplicate clients",
+        "duplicate client records"
+      ],
+      "status": "unknown",
+      "answer": "The clinic has no documented rule for detecting duplicate client records; staff check by name."
+    },
+    {
+      "id": "d-022",
+      "topic": "treatment_note_templates",
+      "aliases": [
+        "note templates",
+        "structured treatment note",
+        "note fields",
+        "clinical template",
+        "do you use treatment note templates"
+      ],
+      "status": "undecided",
+      "options": [
+        "Keep treatment notes as one short free-text note",
+        "Split treatment notes into structured sections"
+      ],
+      "preferenceRanking": [
+        "Keep treatment notes as one short free-text note",
+        "Split treatment notes into structured sections"
+      ],
+      "decisionPolicy": {
+        "constraints": [
+          "touch:external_integration"
+        ],
+        "acceptIf": [
+          "contains:free-text",
+          "contains:free text",
+          "contains:one note",
+          "contains:short note"
+        ],
+        "rejectIf": [
+          "contains:structured sections",
+          "contains:multiple fields"
+        ],
+        "modifyTo": null
+      }
+    }
+  ]
+}

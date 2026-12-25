@@ -1,0 +1,288 @@
+{
+  "schemaVersion": 1,
+  "researchId": "R-008",
+  "frozenAt": "2026-12-26",
+  "reFrozenFrom": "docs/experiments/superseded/R-007-architecture-draft/artifacts/baseline-inventory.json",
+  "purpose": "Frozen platform baseline shared by all R-008 businesses, arms, and runs. Reference architectures are authored from frozen briefs + frozen dossiers + this inventory only. Re-frozen under R-008 with unchanged technical content.",
+  "source": {
+    "repository": "Modern-Clickup (VEYRA platform checkout)",
+    "sourceRef": "feat/builder-prereqs",
+    "commit": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "previousCommits": [
+      "4a0e5ee feat(app): apply per-org app.theme tokens in org shell",
+      "770bb62 feat(app): add baseline generic App Spec v1 renderer",
+      "e0d766c feat(appspec): baseline generic app spec v1 runtime"
+    ],
+    "sourceRefSelection": "Builder default BUILDER_SOURCE_REF (lib/git.ts sourceRef()) unless overridden by env before a run."
+  },
+  "appSpecV1": {
+    "documentation": "docs/app-spec/v1/README.md",
+    "topLevelKeys": [
+      "specVersion",
+      "app",
+      "entities",
+      "rules",
+      "dashboards",
+      "navigation"
+    ],
+    "limits": {
+      "maxEntities": 24,
+      "maxFieldsPerEntity": 40,
+      "maxOptionsPerField": 32,
+      "maxViewsPerEntity": 32,
+      "maxRules": 100,
+      "maxDashboards": 24,
+      "maxCardsPerDashboard": 12,
+      "maxNavigationItems": 32,
+      "maxKeyLength": 64,
+      "maxNameLength": 160,
+      "maxMessageLength": 500,
+      "maxSpecJsonBytes": 2097152
+    },
+    "fieldTypes": [
+      "text",
+      "long_text",
+      "number",
+      "currency",
+      "boolean",
+      "date",
+      "datetime",
+      "select",
+      "multi_select",
+      "relation",
+      "user"
+    ],
+    "fieldFeatures": [
+      "required flag",
+      "select/multi_select options",
+      "relation to another entity (single or multiple)",
+      "default value",
+      "constraints min/max/minLength/maxLength/pattern"
+    ],
+    "workflow": {
+      "field": "status",
+      "constraint": "One workflow per entity on the single status field; state categories not_started|active|done|cancelled; transitions from/to states with optional role restriction; from '*' allowed; direct status writes rejected, only transition endpoint changes state."
+    },
+    "viewTypes": [
+      "table",
+      "list",
+      "board",
+      "calendar"
+    ],
+    "viewFeatures": [
+      "columns",
+      "groupBy (required for board)",
+      "dateField (required for calendar, must be date/datetime field)",
+      "filters with ops eq/neq/gt/gte/lt/lte/in/contains",
+      "sort asc/desc"
+    ],
+    "conditionOps": [
+      "eq",
+      "neq",
+      "gt",
+      "gte",
+      "lt",
+      "lte",
+      "in",
+      "not_in",
+      "contains",
+      "is_empty",
+      "is_not_empty",
+      "changed"
+    ],
+    "guards": [
+      "requiredWhen",
+      "unique",
+      "relationRequired",
+      "noTimeOverlap",
+      "condition"
+    ],
+    "effects": [
+      "setField",
+      "addToField",
+      "createRecord",
+      "updateRelated",
+      "reject"
+    ],
+    "dashboards": {
+      "cardTypes": [
+        "metric",
+        "list"
+      ],
+      "aggregates": [
+        "count",
+        "sum",
+        "avg"
+      ],
+      "filters": "Static AppCondition; no relative date functions or cross-entity computed aggregates.",
+      "limits": "24 dashboards, 12 cards per dashboard; metric/list cards reference one entity, optional field, filter, limit, view."
+    },
+    "navigation": "Ordered list of label + entity key (+ optional icon). Entity items only; custom pages are added through frontend code.",
+    "permissions": {
+      "roles": [
+        "owner",
+        "admin",
+        "manager",
+        "employee",
+        "external_collaborator"
+      ],
+      "actions": [
+        "read",
+        "create",
+        "update",
+        "delete",
+        "transition"
+      ]
+    },
+    "runtimeCapabilities": [
+      "App Spec persistence, versioned validation, active spec per org",
+      "Generic records CRUD with relations, soft delete, audit actors",
+      "Workflow transition endpoint and validation",
+      "Atomic rule/guard/effect evaluation on create/update/delete/transition",
+      "Unique claims table for unique guard",
+      "Internal apply endpoint for spec + seed upsert"
+    ],
+    "knownLimitations": [
+      "No scheduled/background triggers; rules run only on record operations.",
+      "Effects have no date arithmetic (no add-days/years); setField/updateRelated can copy or set literal values only.",
+      "No email/SMS/notification sending in App Spec.",
+      "No cross-entity aggregate fields or computed balance fields.",
+      "Dashboard/view filters use literal values; relative-date windows (today, this week, next 30 days, overdue) require frontend code.",
+      "Single status workflow per entity; secondary statuses/hold flags must be separate fields or workflows/entities.",
+      "Generated code may add custom Next.js pages/components under frontend/** and a custom app-spec/app.json + app-spec/seed.json, but platform baseline runtime remains the declarative foundation."
+    ]
+  },
+  "frontend": {
+    "routes": [
+      "frontend/app/error.tsx",
+      "frontend/app/globals.css",
+      "frontend/app/layout.tsx",
+      "frontend/app/not-found.tsx",
+      "frontend/app/(app)/layout.tsx",
+      "frontend/app/(app)/account/page.tsx",
+      "frontend/app/(app)/orgs/page.tsx",
+      "frontend/app/(app)/orgs/new/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/layout.tsx",
+      "frontend/app/(app)/orgs/[orgId]/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/app/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/app/[entityKey]/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/app/[entityKey]/[recordId]/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/blocked/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/dashboard/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/docs/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/docs/[docId]/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/inbox/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/lists/[listId]/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/my-tasks/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/notification-settings/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/notifications/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/reports/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/search/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/settings/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/settings/fields/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/settings/templates/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/settings/workflows/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/tasks/[taskId]/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/timesheets/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/workload/page.tsx",
+      "frontend/app/(app)/orgs/[orgId]/workspaces/[workspaceId]/page.tsx",
+      "frontend/app/(auth)/layout.tsx",
+      "frontend/app/(auth)/forgot-password/page.tsx",
+      "frontend/app/(auth)/invitations/accept/page.tsx",
+      "frontend/app/(auth)/login/page.tsx",
+      "frontend/app/(auth)/register/page.tsx",
+      "frontend/app/(auth)/reset-password/page.tsx",
+      "frontend/app/(auth)/verify-email/page.tsx",
+      "frontend/app/(marketing)/page.tsx",
+      "frontend/app/(marketing)/feedback/page.tsx",
+      "frontend/app/internal/feedback/page.tsx",
+      "frontend/app/lists/[listId]/page.tsx",
+      "frontend/app/tasks/[taskId]/page.tsx",
+      "frontend/app/workspaces/[workspaceId]/page.tsx"
+    ],
+    "appSpecRenderComponents": [
+      "frontend/components/app/app-dashboard.tsx",
+      "frontend/components/app/app-spec-context.tsx",
+      "frontend/components/app/app-theme-style.tsx",
+      "frontend/components/app/entity-view.tsx",
+      "frontend/components/app/entity-views.tsx",
+      "frontend/components/app/record-detail.tsx",
+      "frontend/components/app/record-form.tsx",
+      "frontend/components/app/field-value.tsx",
+      "frontend/components/app/status-badge.tsx"
+    ],
+    "componentGroups": [
+      "app",
+      "blocked",
+      "brand",
+      "capture",
+      "config",
+      "dashboard",
+      "docs",
+      "home",
+      "marketing",
+      "notifications",
+      "org",
+      "search",
+      "shell",
+      "tasks",
+      "theme",
+      "ui",
+      "views"
+    ]
+  },
+  "discoveryFallbackBlueprint": {
+    "note": "Deterministic offline fallback only (worker/discovery.ts fallbackBlueprint) — not a target architecture.",
+    "entities": [
+      "records (title, details, due_date)"
+    ],
+    "rules": 0,
+    "dashboards": 0,
+    "navigation": [
+      "Records"
+    ]
+  },
+  "baselineCapabilities": [
+    {
+      "id": "app_spec_runtime",
+      "name": "App Spec v1 runtime",
+      "description": "Declarative spec validation/persistence plus records API, workflow transitions, rules/guards/effects, dashboards data, navigation."
+    },
+    {
+      "id": "org_shell_auth",
+      "name": "Org shell and auth",
+      "description": "Organizations, authentication, sessions, membership/roles, per-org layout and navigation chrome."
+    },
+    {
+      "id": "generic_app_pages",
+      "name": "Generic App Spec pages",
+      "description": "Baseline Next.js renderer for /orgs/[orgId]/app dashboard, /app/[entityKey] views, and /app/[entityKey]/[recordId] record detail driven by the active App Spec."
+    },
+    {
+      "id": "baseline_workspace_pages",
+      "name": "Generic task/list/workspace pages",
+      "description": "Pre-App-Spec generic work management pages: my-tasks, tasks/[taskId], lists/[listId], workspaces/[workspaceId]."
+    },
+    {
+      "id": "baseline_ops_pages",
+      "name": "Generic operations pages",
+      "description": "Generic dashboard, reports, inbox, docs, timesheets, workload, notifications, notification settings, search, settings/fields, settings/workflows, settings/templates."
+    },
+    {
+      "id": "setup_and_seed",
+      "name": "Setup form and seeding",
+      "description": "Setup form questions from the blueprint plus internal apply endpoint for spec and seed upserts."
+    },
+    {
+      "id": "reusable_ui_kit",
+      "name": "Reusable UI kit and theme",
+      "description": "Shared shell/layout, app-spec render components, view components, theme tokens, and brand/marketing UI."
+    }
+  ],
+  "evidence": [
+    "C:/Users/dushm/OneDrive/Desktop/Modern-Clickup/docs/app-spec/v1/README.md",
+    "C:/Users/dushm/OneDrive/Desktop/Modern-Clickup/frontend/app route inventory at commit 276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "worker/discovery.ts fallbackBlueprint",
+    "lib/app-spec.ts validator contract"
+  ]
+}

@@ -1,0 +1,797 @@
+{
+  "schemaVersion": 1,
+  "businessId": "bk-01",
+  "businessName": "Northwind Mobile Physiotherapy",
+  "operatingModel": "Capacity-constrained appointment scheduling for mobile clinicians",
+  "author": {
+    "role": "independent_reference_architect",
+    "identity": "OpenCode R-008 Phase 2 reference authoring session",
+    "session": "2026-12-26 R-008 Phase 2",
+    "independenceNote": "Re-authored from the frozen R-008 brief, frozen customer dossier, frozen R-008 baseline inventory, and R-008 protocol section 6 schema only. No VEYRA planner/implementer prompts, internal schemas, candidate outputs, or discovery outputs were visible. Same model family as the planned generating role is a disclosed independence limitation; reference authoring and generation should use separate sessions/runs.",
+    "sourcesUsed": [
+      "frozen brief (R-008-businesses.json)",
+      "frozen customer dossier",
+      "frozen baseline inventory",
+      "R-008 protocol section 6"
+    ]
+  },
+  "frozenAt": "2026-12-26",
+  "sourceBriefSha256": "sha256:adf3c33a67cce82fb3159e32e2cdaad60677996c883c66d010c768725102e660",
+  "sourceDossierSha256": "sha256:48ce5d84f174a22779cc8075cff3c168a2c9469e875d9604a673ff3e52e90aaa",
+  "capabilities": [
+    {
+      "id": "cap-client-records",
+      "name": "Client records",
+      "description": "Maintain clients with full name, phone, email, home address, date of birth, and notes.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-physio-records",
+      "name": "Physiotherapist records",
+      "description": "Maintain physiotherapists with name, phone, weekly visit capacity, and areas covered.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-appointment-scheduling",
+      "name": "Appointment booking",
+      "description": "Appointments link a client and a physiotherapist with date/time, duration, visit address, reason for visit, and the lifecycle requested/scheduled/in progress/completed/cancelled/no-show.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-no-clinician-overlap",
+      "name": "No overlapping clinician appointments",
+      "description": "A physiotherapist cannot have two overlapping appointments.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-no-client-overlap",
+      "name": "No double-booked client",
+      "description": "A client cannot have two overlapping appointments.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-treatment-note",
+      "name": "Treatment notes",
+      "description": "Record a short treatment note after a visit against the appointment, client, and physiotherapist.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-calendar-view",
+      "name": "Appointments calendar by physiotherapist",
+      "description": "Calendar view of appointments grouped by physiotherapist so staff plan days and weeks.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-today-visits-list",
+      "name": "Today's visits list",
+      "description": "A working list of today's scheduled/completed visits for front-desk coordination.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "App Spec view filters use static values; relative 'today' window requires frontend code.",
+      "source": "brief"
+    },
+    {
+      "id": "cap-follow-up-tracking",
+      "name": "Follow-up tracking",
+      "description": "Track follow-up visits that are recommended but not yet booked, linked to client, clinician, and source appointment.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-dashboard-status-cards",
+      "name": "Dashboard status and queue cards",
+      "description": "Dashboard shows appointments waiting to be scheduled (requested queue).",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-dashboard-today-and-period",
+      "name": "Dashboard today, period, and load metrics",
+      "description": "Dashboard shows today's scheduled visits, no-shows and cancellations this month, and each clinician's booked load for the week.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "custom_frontend",
+      "notes": "Relative date windows and per-clinician weekly load are computed in frontend code.",
+      "source": "brief"
+    },
+    {
+      "id": "cap-table-lists",
+      "name": "Client and physiotherapist tables",
+      "description": "Client and physiotherapist lists as tables.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    },
+    {
+      "id": "cap-setup-form",
+      "name": "Setup form",
+      "description": "Setup form loads existing clients and physiotherapists.",
+      "priority": "must",
+      "statedInBrief": true,
+      "expressibility": "app_spec",
+      "source": "brief"
+    }
+  ],
+  "entities": [
+    {
+      "key": "client",
+      "name": "Client",
+      "purpose": "Person receiving mobile physiotherapy.",
+      "titleField": "full_name",
+      "fields": [
+        {
+          "name": "full_name",
+          "label": "Full name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "phone",
+          "label": "Phone",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "email",
+          "label": "Email",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "home_address",
+          "label": "Home address",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "date_of_birth",
+          "label": "Date of birth",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "notes",
+          "label": "Notes",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relations": [],
+      "views": [
+        {
+          "name": "All clients",
+          "type": "table",
+          "columns": [
+            "full_name",
+            "phone",
+            "email",
+            "home_address"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "physiotherapist",
+      "name": "Physiotherapist",
+      "purpose": "Mobile clinician who delivers visits.",
+      "titleField": "name",
+      "fields": [
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "phone",
+          "label": "Phone",
+          "type": "text",
+          "required": false
+        },
+        {
+          "name": "weekly_visit_capacity",
+          "label": "Weekly visit capacity",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "coverage_areas",
+          "label": "Areas covered",
+          "type": "long_text",
+          "required": false
+        }
+      ],
+      "relations": [],
+      "views": [
+        {
+          "name": "All physiotherapists",
+          "type": "table",
+          "columns": [
+            "name",
+            "phone",
+            "weekly_visit_capacity",
+            "coverage_areas"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "appointment",
+      "name": "Appointment",
+      "purpose": "Scheduled or requested visit; core resource-booking record.",
+      "titleField": "reason_for_visit",
+      "fields": [
+        {
+          "name": "visit_start",
+          "label": "Visit start",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "name": "visit_end",
+          "label": "Visit end",
+          "type": "datetime",
+          "required": true
+        },
+        {
+          "name": "duration_minutes",
+          "label": "Duration (minutes)",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "visit_address",
+          "label": "Visit address",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "reason_for_visit",
+          "label": "Reason for visit",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "options": [
+            "requested",
+            "scheduled",
+            "in_progress",
+            "completed",
+            "cancelled",
+            "no_show"
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "field": "client",
+          "target": "client",
+          "cardinality": "many_to_one",
+          "required": true
+        },
+        {
+          "field": "physiotherapist",
+          "target": "physiotherapist",
+          "cardinality": "many_to_one",
+          "required": true
+        }
+      ],
+      "workflow": {
+        "field": "status",
+        "initial": "requested",
+        "states": [
+          {
+            "key": "requested",
+            "label": "Requested",
+            "category": "not_started"
+          },
+          {
+            "key": "scheduled",
+            "label": "Scheduled",
+            "category": "active"
+          },
+          {
+            "key": "in_progress",
+            "label": "In progress",
+            "category": "active"
+          },
+          {
+            "key": "completed",
+            "label": "Completed",
+            "category": "done"
+          },
+          {
+            "key": "cancelled",
+            "label": "Cancelled",
+            "category": "cancelled"
+          },
+          {
+            "key": "no_show",
+            "label": "No-show",
+            "category": "cancelled"
+          }
+        ],
+        "transitions": [
+          {
+            "from": "requested",
+            "to": "scheduled"
+          },
+          {
+            "from": "requested",
+            "to": "cancelled"
+          },
+          {
+            "from": "scheduled",
+            "to": "in_progress"
+          },
+          {
+            "from": "scheduled",
+            "to": "cancelled"
+          },
+          {
+            "from": "scheduled",
+            "to": "no_show"
+          },
+          {
+            "from": "in_progress",
+            "to": "completed"
+          },
+          {
+            "from": "in_progress",
+            "to": "cancelled"
+          }
+        ]
+      },
+      "views": [
+        {
+          "name": "Appointment calendar",
+          "type": "calendar",
+          "dateField": "visit_start",
+          "groupBy": "physiotherapist"
+        },
+        {
+          "name": "Appointments by status",
+          "type": "board",
+          "groupBy": "status"
+        },
+        {
+          "name": "All appointments",
+          "type": "table",
+          "columns": [
+            "visit_start",
+            "client",
+            "physiotherapist",
+            "reason_for_visit",
+            "status"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "treatment_note",
+      "name": "Treatment note",
+      "purpose": "Clinical note written after a visit.",
+      "titleField": "summary",
+      "fields": [
+        {
+          "name": "note_date",
+          "label": "Note date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "summary",
+          "label": "Summary",
+          "type": "long_text",
+          "required": true
+        },
+        {
+          "name": "follow_up_recommended",
+          "label": "Follow-up recommended",
+          "type": "boolean",
+          "required": true
+        }
+      ],
+      "relations": [
+        {
+          "field": "appointment",
+          "target": "appointment",
+          "cardinality": "many_to_one",
+          "required": true
+        },
+        {
+          "field": "client",
+          "target": "client",
+          "cardinality": "many_to_one",
+          "required": true
+        },
+        {
+          "field": "physiotherapist",
+          "target": "physiotherapist",
+          "cardinality": "many_to_one",
+          "required": true
+        }
+      ],
+      "views": [
+        {
+          "name": "All treatment notes",
+          "type": "table",
+          "columns": [
+            "note_date",
+            "client",
+            "physiotherapist",
+            "summary"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "follow_up",
+      "name": "Follow-up",
+      "purpose": "Recommended follow-up visit that may not yet be booked.",
+      "titleField": "reason",
+      "fields": [
+        {
+          "name": "reason",
+          "label": "Reason",
+          "type": "text",
+          "required": true
+        },
+        {
+          "name": "recommended_on",
+          "label": "Recommended on",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "due_by",
+          "label": "Due by",
+          "type": "date",
+          "required": false
+        },
+        {
+          "name": "status",
+          "label": "Status",
+          "type": "select",
+          "required": true,
+          "options": [
+            "recommended",
+            "booked",
+            "completed",
+            "dismissed"
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "field": "client",
+          "target": "client",
+          "cardinality": "many_to_one",
+          "required": true
+        },
+        {
+          "field": "physiotherapist",
+          "target": "physiotherapist",
+          "cardinality": "many_to_one",
+          "required": true
+        },
+        {
+          "field": "source_appointment",
+          "target": "appointment",
+          "cardinality": "many_to_one",
+          "required": false
+        },
+        {
+          "field": "booked_appointment",
+          "target": "appointment",
+          "cardinality": "many_to_one",
+          "required": false
+        }
+      ],
+      "workflow": {
+        "field": "status",
+        "initial": "recommended",
+        "states": [
+          {
+            "key": "recommended",
+            "label": "Recommended",
+            "category": "not_started"
+          },
+          {
+            "key": "booked",
+            "label": "Booked",
+            "category": "active"
+          },
+          {
+            "key": "completed",
+            "label": "Completed",
+            "category": "done"
+          },
+          {
+            "key": "dismissed",
+            "label": "Dismissed",
+            "category": "cancelled"
+          }
+        ],
+        "transitions": [
+          {
+            "from": "recommended",
+            "to": "booked"
+          },
+          {
+            "from": "recommended",
+            "to": "dismissed"
+          },
+          {
+            "from": "booked",
+            "to": "completed"
+          },
+          {
+            "from": "booked",
+            "to": "dismissed"
+          }
+        ]
+      },
+      "views": [
+        {
+          "name": "Follow-ups awaiting booking",
+          "type": "list",
+          "filters": [
+            {
+              "field": "status",
+              "op": "eq",
+              "value": "recommended"
+            }
+          ]
+        },
+        {
+          "name": "All follow-ups",
+          "type": "table",
+          "columns": [
+            "client",
+            "physiotherapist",
+            "due_by",
+            "status"
+          ]
+        }
+      ]
+    }
+  ],
+  "navigation": [
+    {
+      "label": "Dashboard",
+      "destination": "app_dashboard",
+      "ref": "/orgs/[orgId]/app",
+      "pageArchetype": "dashboard"
+    },
+    {
+      "label": "Appointments",
+      "destination": "entity",
+      "ref": "appointment",
+      "pageArchetype": "calendar"
+    },
+    {
+      "label": "Clients",
+      "destination": "entity",
+      "ref": "client",
+      "pageArchetype": "table"
+    },
+    {
+      "label": "Physiotherapists",
+      "destination": "entity",
+      "ref": "physiotherapist",
+      "pageArchetype": "table"
+    },
+    {
+      "label": "Follow-ups",
+      "destination": "entity",
+      "ref": "follow_up",
+      "pageArchetype": "list"
+    },
+    {
+      "label": "Treatment notes",
+      "destination": "entity",
+      "ref": "treatment_note",
+      "pageArchetype": "table",
+      "required": false
+    }
+  ],
+  "dashboards": [
+    {
+      "name": "Clinic operations",
+      "cards": [
+        {
+          "title": "Appointments waiting to be scheduled",
+          "kind": "metric",
+          "intent": "Count of appointments in requested status",
+          "entity": "appointment",
+          "filter": {
+            "field": "status",
+            "op": "eq",
+            "value": "requested"
+          },
+          "expressibility": "app_spec"
+        },
+        {
+          "title": "Today's scheduled visits",
+          "kind": "list",
+          "intent": "Appointments scheduled for the current day",
+          "entity": "appointment",
+          "expressibility": "custom_frontend",
+          "notes": "Relative today window needs frontend code."
+        },
+        {
+          "title": "No-shows and cancellations this month",
+          "kind": "metric",
+          "intent": "Count of no_show and cancelled appointments in the current month",
+          "entity": "appointment",
+          "expressibility": "custom_frontend",
+          "notes": "Relative month window needs frontend code."
+        },
+        {
+          "title": "Clinician booked load this week",
+          "kind": "list",
+          "intent": "Per-physiotherapist count of scheduled/completed visits this week against weekly capacity",
+          "entity": "appointment",
+          "expressibility": "custom_frontend",
+          "notes": "Cross-period aggregation by physiotherapist belongs in frontend."
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "name": "No overlapping clinician appointments",
+      "intent": "A physiotherapist cannot have two overlapping appointments",
+      "guardOrTrigger": "appointment create/update: noTimeOverlap visit_start..visit_end resourceFields [physiotherapist]",
+      "effect": "reject",
+      "expressibility": "app_spec"
+    },
+    {
+      "name": "No overlapping client appointments",
+      "intent": "A client cannot be double-booked",
+      "guardOrTrigger": "appointment create/update: noTimeOverlap visit_start..visit_end resourceFields [client]",
+      "effect": "reject",
+      "expressibility": "app_spec"
+    }
+  ],
+  "setupAndSeed": {
+    "setupForm": [
+      "Table: existing clients (full_name, phone, email, home_address, date_of_birth, notes)",
+      "Table: existing physiotherapists (name, phone, weekly_visit_capacity, coverage_areas)"
+    ],
+    "seedData": [
+      "A handful of realistic clients with local addresses",
+      "3-5 physiotherapists with capacities and coverage areas",
+      "Appointments across requested/scheduled/completed/cancelled/no_show states for the current week",
+      "Follow-ups recommended but not yet booked"
+    ]
+  },
+  "baselineDisposition": [
+    {
+      "capability": "app_spec_runtime",
+      "action": "retain",
+      "rationale": "All core domain records, workflows, guards, views, dashboards, navigation, and setup data fit App Spec v1."
+    },
+    {
+      "capability": "org_shell_auth",
+      "action": "retain",
+      "rationale": "Authentication, org membership, roles, and app shell are needed as-is."
+    },
+    {
+      "capability": "generic_app_pages",
+      "action": "modify",
+      "rationale": "Render clinic domain entities, calendar/board views, and a business dashboard; add custom frontend for today list and relative-date metrics."
+    },
+    {
+      "capability": "baseline_workspace_pages",
+      "action": "remove",
+      "rationale": "Generic task/list/workspace pages do not represent mobile physiotherapy operations and should not be primary navigation."
+    },
+    {
+      "capability": "baseline_ops_pages",
+      "action": "remove",
+      "rationale": "Generic reports, inbox, docs, timesheets, workload, notifications, search, and settings pages are outside this clinic brief."
+    },
+    {
+      "capability": "setup_and_seed",
+      "action": "modify",
+      "rationale": "Setup form must load clients and physiotherapists instead of generic records."
+    },
+    {
+      "capability": "reusable_ui_kit",
+      "action": "retain",
+      "rationale": "Keep baseline shell, view components, and theme primitives; visual direction is not scored by R-008."
+    }
+  ],
+  "expectedUncertainties": [
+    {
+      "id": "u-01",
+      "question": "Who can see treatment notes: clinicians and the practice manager, or all staff including front desk?",
+      "topic": "treatment_note_visibility",
+      "dossierEntryId": "d-015",
+      "consequential": true
+    },
+    {
+      "id": "u-02",
+      "question": "Can front desk staff cancel appointments directly, or do cancellations require manager approval?",
+      "topic": "appointment_cancellation_workflow",
+      "dossierEntryId": "d-016",
+      "consequential": true
+    },
+    {
+      "id": "u-03",
+      "question": "Who can move appointments through their statuses: clinicians and front desk, or only front desk?",
+      "topic": "appointment_status_updates",
+      "dossierEntryId": "d-017",
+      "consequential": true
+    },
+    {
+      "id": "u-04",
+      "question": "Should treatment notes stay one free-text note or split into structured sections?",
+      "topic": "treatment_note_templates",
+      "dossierEntryId": "d-022",
+      "consequential": true
+    },
+    {
+      "id": "u-05",
+      "question": "Should automated reminders be sent for appointments?",
+      "topic": "reminder_preferences",
+      "dossierEntryId": "d-018",
+      "consequential": false
+    },
+    {
+      "id": "u-06",
+      "question": "When should an unbooked follow-up expire or be dismissed?",
+      "topic": "follow_up_expiry",
+      "dossierEntryId": "d-019",
+      "consequential": false
+    },
+    {
+      "id": "u-07",
+      "question": "How should duplicate client records be detected?",
+      "topic": "client_duplicate_checking",
+      "dossierEntryId": "d-021",
+      "consequential": false
+    },
+    {
+      "id": "u-08",
+      "question": "Does the clinic track cancellation history or cancellation rates?",
+      "topic": "cancellation_history",
+      "dossierEntryId": "d-020",
+      "consequential": false
+    }
+  ],
+  "notes": "Core scheduling, overlap constraints, follow-ups, and treatment notes are App Spec expressible. Relative-date dashboard/list experiences require custom frontend code."
+}

@@ -1,0 +1,563 @@
+[
+  {
+    "arm": "legacy",
+    "implementMode": "legacy",
+    "taskParallelism": "off",
+    "implementationConfig": {
+      "implementMode": "legacy",
+      "taskParallelism": "off"
+    },
+    "tokenBudget": 1000000000,
+    "slug": "bench-legacy",
+    "orgId": 1,
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "baselineSha": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "startedAt": "2026-12-25T17:04:22.630Z",
+    "generate": {
+      "wallMs": 627859,
+      "ok": true,
+      "error": null,
+      "iterationId": 1,
+      "versionId": 1
+    },
+    "feedback": {
+      "message": "Two changes to the wholesale app: (1) On the dashboard, add a 'Low stock' panel listing coffee products priced under 20 per kilogram, showing each product's roast level. (2) On the customers list, add a search box that filters customers by business name as you type, and show the matching count. Keep everything else unchanged.",
+      "iterationId": 2,
+      "wallMs": 106188,
+      "status": "failed",
+      "error": "needs clarification: feedback #1: search-match-rule — What matching rule should the as-you-type business-name search use: exact, prefix, or substring, and should matching be case-insensitive?"
+    },
+    "iterations": [
+      {
+        "id": 1,
+        "status": "completed",
+        "phase": "promote",
+        "attempt": 0,
+        "error": null,
+        "version_id": 1,
+        "created_at": "2026-12-25T17:04:22.892Z"
+      },
+      {
+        "id": 2,
+        "status": "failed",
+        "phase": null,
+        "attempt": 0,
+        "error": "needs clarification: feedback #1: search-match-rule — What matching rule should the as-you-type business-name search use: exact, prefix, or substring, and should matching be case-insensitive?",
+        "version_id": null,
+        "created_at": "2026-12-25T17:14:50.562Z"
+      }
+    ],
+    "stagesByIteration": {
+      "1": [
+        {
+          "stage": "plan",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 232015,
+          "error": null,
+          "artifact": {
+            "tasks": [
+              {
+                "id": "core-theme",
+                "title": "Commit App Spec and seed, and apply Copper Kettle theme tokens across the org shell",
+                "objective": "Commit the validated Copper Kettle blueprint unchanged to app-spec/app.json (including app.theme) and deterministic seed rows to app-spec/seed.json. Make app.theme drive the full organization shell in light and dark mode through CSS tokens for palette, sans typography, comfortable density, and round…",
+                "ownedPaths": [
+                  "app-spec/app.json",
+                  "app-spec/seed.json",
+                  "frontend/lib/app-theme.ts",
+                  "frontend/lib/app-theme.test.ts",
+                  "frontend/components/app/app-theme-style.tsx",
+                  "frontend/components/app/app-spec-context.tsx",
+                  "frontend/components/shell/org-shell.tsx",
+                  "frontend/components/shell/shell.module.css",
+                  "frontend/components/ui/ui.module.css",
+                  "frontend/app/globals.css"
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/setup",
+                  "wholesale_order",
+                  "wholesale_customer",
+                  "coffee_product"
+                ],
+                "reuseComponents": [
+                  "AppSpecProvider (frontend/components/app/app-spec-context.tsx)",
+                  "AppThemeStyle (frontend/components/app/app-theme-style.tsx)",
+                  "Card/Page/PageHeader (frontend/components/ui/layout.tsx)",
+                  "Button/LinkButton (frontend/components/ui/button.tsx)",
+                  "EmptyState/ErrorState/Loading (frontend/components/ui/states.tsx)"
+                ],
+                "acceptanceCriteria": [
+                  "app-spec/app.json equals contract.appSpec verbatim, including theme, three entities, three table views, pending-to-roasted-to-delivered workflow, empty rules, one open_orders dashboard, and three navigation entries.",
+                  "app-spec/seed.json has four deterministic coffee_product rows (coffee_products-1..4) and three wholesale_customer rows (wholesale_customers-1..3) matching setupData, with no wholesale_order rows.",
+                  "Light and dark palette tokens for background, surface, text, textMuted, accent, accentForeground, and border apply to the topbar, sidebar, main content, app dashboard, entity pages, and setup page.",
+                  "Sans typography, comfortable spacing, and rounded radii are visibly applied, and no baseline vermilion, paper, or dark fixed colors leak into themed org chrome, cards, tables, or forms.",
+                  "Text, muted text, accent labels, and accentForeground on accent meet at least 4.5:1 contrast in both light and dark palettes.",
+                  "Theme CSS is generated only from validated spec values, malformed colors emit no CSS, and org theme overrides clean up when leaving the organization shell."
+                ],
+                "testDescriptors": [
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app-theme.test.ts",
+                    "expectation": "Copper Kettle light and dark palettes emit the expected tokens, sans typography, comfortable spacing, rounded radii, and invalid hex values still produce no CSS.",
+                    "command": "npm --prefix frontend run test:unit -- lib/app-theme.test.ts"
+                  },
+                  {
+                    "kind": "typecheck",
+                    "target": "frontend/lib/app-theme.ts and frontend/components/app/app-theme-style.tsx",
+                    "expectation": "Theme helpers and themed shell integration pass strict TypeScript checks with no errors.",
+                    "command": "npm --prefix frontend run typecheck"
+                  },
+                  {
+                    "kind": "build",
+                    "target": "frontend",
+                    "expectation": "Next.js production build succeeds with the updated theme and App Spec artifacts.",
+                    "command": "npm --prefix frontend run build"
+                  },
+                  {
+                    "kind": "smoke",
+                    "target": "/orgs/[orgId]/app",
+                    "expectation": "Preview shows warm copper and cream light tokens, switches to the dark palette through the theme toggle, and uses no baseline fixed colors in themed chrome."
+                  }
+                ]
+              },
+              {
+                "id": "setup-flow",
+                "title": "Add setup data page for coffee products and wholesale customers",
+                "objective": "Add the required setup data flow at /orgs/[orgId]/app/setup. Render the brief's two setup sections, Current Coffee Products and Current Wholesale Customers, as accessible editable tables with the exact fields and validation. Load existing records without modifying them, prefill sample setupData only…",
+                "ownedPaths": [
+                  "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                  "frontend/components/app/app-setup.tsx",
+                  "frontend/components/app/setup.module.css",
+                  "frontend/lib/app/setup.ts",
+                  "frontend/lib/app/setup.test.ts"
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app/setup",
+                  "coffee_product",
+                  "wholesale_customer"
+                ],
+                "reuseComponents": [
+                  "useAppSpec (frontend/components/app/app-spec-context.tsx)",
+                  "Card/Page/PageHeader/Table (frontend/components/ui/layout.tsx)",
+                  "Button (frontend/components/ui/button.tsx)",
+                  "TextField (frontend/components/ui/fields.tsx)",
+                  "EmptyState/ErrorState/Loading/StatusMessage (frontend/components/ui/states.tsx)",
+                  "form validation helpers (frontend/lib/app/form.ts)",
+                  "createAppRecord/listAllAppRecords (frontend/lib/api/app.ts)"
+                ],
+                "acceptanceCriteria": [
+                  "The setup route renders loading, not-configured, error with retry, and ready states from the organization App Spec, with a clear empty state if either target entity is absent.",
+                  "The two sections use the brief titles and descriptions and exact columns: name, roast_level, price_per_kg; business_name, contact_name, email, phone.",
+                  "Rows can be added, removed, and edited with accessible labels, and required text plus finite non-negative price values are validated before submission.",
+                  "Existing products and customers load through listAllAppRecords and appear as already loaded; setup never edits, deletes, or overwrites those records.",
+                  "Empty entities may preload the seven setupData rows for review, while entities with existing records start with blank drafts so seeded rows are not duplicated by default.",
+                  "Import sends only createAppRecord POST requests for pending draft rows, marks successful rows as saved, leaves failures retryable, and does not re-create already saved rows.",
+                  "After successful saves the page refreshes loaded counts, offers links to both entity tables, uses theme tokens and shared primitives, and remains usable on mobile."
+                ],
+                "testDescriptors": [
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app/setup.test.ts",
+                    "expectation": "Setup defaults match the seven brief rows, required and numeric validation catches invalid drafts, payload keys match entity fields, and import planning skips existing or already saved rows.",
+                    "command": "npm --prefix frontend run test:unit -- lib/app/setup.test.ts"
+                  },
+                  {
+                    "kind": "typecheck",
+                    "target": "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx and frontend/components/app/app-setup.tsx",
+                    "expectation": "Setup route, component, and helpers pass strict TypeScript checks.",
+                    "command": "npm --prefix frontend run typecheck"
+                  },
+                  {
+                    "kind": "build",
+                    "target": "frontend",
+                    "expectation": "Next.js production build includes the setup route without errors.",
+                    "command": "npm --prefix frontend run build"
+                  },
+                  {
+                    "kind": "smoke",
+                    "target": "/orgs/[orgId]/app/setup",
+                    "expectation": "Both setup sections render with the expected columns, an added product and customer can be imported with POST only, and existing seeded rows remain untouched."
+                  }
+                ]
+              },
+              {
+                "id": "integration",
+                "title": "Wire setup entry points and verify the Copper Kettle app flows",
+                "objective": "Wire the setup page into the org shell and app dashboard with UI-only entry points while keeping appSpec.navigation exactly as validated. Verify entity table views, open-orders filtering, workflow transitions, and theme light/dark behavior in the preview; fix generic wiring issues and add tests pinn…",
+                "ownedPaths": [
+                  "frontend/components/shell/sidebar.tsx",
+                  "frontend/components/app/app-dashboard.tsx",
+                  "frontend/components/app/entity-view.tsx",
+                  "frontend/lib/app/dashboard.test.ts",
+                  "frontend/lib/app/app-spec.test.ts"
+                ],
+                "affectedPages": [
+                  "/orgs/[orgId]/app",
+                  "/orgs/[orgId]/app/setup",
+                  "wholesale_order",
+                  "wholesale_customer",
+                  "coffee_product"
+                ],
+                "reuseComponents": [
+                  "AppSpecProvider/useAppSpec (frontend/components/app/app-spec-context.tsx)",
+                  "AppDashboard (frontend/components/app/app-dashboard.tsx)",
+                  "LinkButton (frontend/components/ui/button.tsx)",
+                  "EmptyState/ErrorState (frontend/components/ui/states.tsx)",
+                  "dashboard helpers (frontend/lib/app/dashboard.ts)",
+                  "record helpers (frontend/lib/app/records.ts)",
+                  "Sidebar (frontend/components/shell/sidebar.tsx)"
+                ],
+                "acceptanceCriteria": [
+                  "The sidebar App section links to /orgs/[orgId]/app/setup whenever an app spec is active, while appSpec.navigation remains the three brief entries for orders, customers, and products.",
+                  "The app dashboard exposes a Setup data action or empty-state call to action without changing the open_orders dashboard definition.",
+                  "The Open Wholesale Orders card lists only pending and roasted orders, excludes delivered orders, and links each record to its detail page.",
+                  "Wholesale Orders, Wholesale Customers, and Coffee Products tables render the brief columns, relation labels, currency and date formatting, and status badges.",
+                  "Workflow actions expose only pending to roasted and roasted to delivered, with no direct pending to delivered or reverse transition offered.",
+                  "Setup is reachable from the dashboard and empty entity lists on desktop and mobile, and theme selection persists while navigating between app pages.",
+                  "Contract tests pin the exact app spec, seven deterministic seed rows, empty rules, and absence of obsolete domain features, and all frontend quality checks pass."
+                ],
+                "testDescriptors": [
+                  {
+                    "kind": "unit",
+                    "target": "frontend/lib/app/dashboard.test.ts and frontend/lib/app/app-spec.test.ts",
+                    "expectation": "Open-orders card filtering includes pending and roasted records and excludes delivered records; app-spec and seed files match the validated contract with seven seed rows and no rules.",
+                    "command": "npm --prefix frontend run test:unit -- lib/app/dashboard.test.ts lib/app/app-spec.test.ts"
+                  },
+                  {
+                    "kind": "typecheck",
+                    "target": "frontend/components/shell/sidebar.tsx and frontend/components/app/app-dashboard.tsx",
+                    "expectation": "Navigation and dashboard wiring pass strict TypeScript checks.",
+                    "command": "npm --prefix frontend run typecheck"
+                  },
+                  {
+                    "kind": "build",
+                    "target": "frontend",
+                    "expectation": "Next.js production build succeeds with all app routes and navigation entry points.",
+                    "command": "npm --prefix frontend run build"
+                  },
+                  {
+                    "kind": "smoke",
+                    "target": "/orgs/[orgId]/app, /orgs/[orgId]/app/wholesale_order, /orgs/[orgId]/app/wholesale_customer, /orgs/[orgId]/app/coffee_product, /orgs/[orgId]/app/setup",
+                    "expectation": "Preview routes render the expected titles, columns, records, setup CTA, open-orders card, workflow controls, and copper/cream theme with no console or runtime errors."
+                  },
+                  {
+                    "kind": "behavior",
+                    "target": "Open Wholesale Orders and fulfillment workflow",
+                    "expectation": "Orders in pending and roasted appear on the dashboard card, delivered orders are excluded, and order transitions advance only one allowed state at a time."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "stage": "implement",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 379695,
+          "error": null,
+          "artifact": {
+            "commitSha": "adc8431154ad103a12798ef88ee40566a44e8dae",
+            "implementMode": "legacy",
+            "taskCount": 1,
+            "tasks": [
+              {
+                "runId": 1,
+                "taskId": "contract",
+                "index": 0,
+                "commitSha": "adc8431154ad103a12798ef88ee40566a44e8dae",
+                "contextChars": 0,
+                "promptChars": 51305,
+                "usage": {
+                  "input": 123858,
+                  "output": 18627,
+                  "total": 142485
+                },
+                "telemetry": {
+                  "toolCalls": 61,
+                  "editToolCalls": 16,
+                  "effectiveEditCalls": 13,
+                  "mutationEvents": 13,
+                  "mutationPaths": [
+                    "frontend/lib/app-theme.ts",
+                    "frontend/components/shell/shell.module.css",
+                    "frontend/components/app/entity-views.tsx",
+                    "frontend/lib/app/setup.ts",
+                    "frontend/components/app/app-setup.tsx",
+                    "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                    "frontend/components/app/app.module.css",
+                    "frontend/components/app/app-dashboard.tsx",
+                    "frontend/components/shell/sidebar.tsx",
+                    "frontend/lib/app-theme.test.ts",
+                    "frontend/lib/app/setup.test.ts",
+                    "frontend/lib/app/spec-contract.test.ts"
+                  ]
+                },
+                "artifactPath": "/root/veyra-builder-bench/data/benchmark/2026-12-25-deepseek-legacy-04/legacy/data/task-runs/1/attempt-0/001-contract.json"
+              }
+            ]
+          }
+        },
+        {
+          "stage": "gates",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 15911,
+          "error": null,
+          "artifact": {
+            "ok": true,
+            "commitSha": "adc8431154ad103a12798ef88ee40566a44e8dae",
+            "failures": [],
+            "validationChecks": [
+              {
+                "name": "diff-guard",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 4
+              },
+              {
+                "name": "secret-scan",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 7
+              },
+              {
+                "name": "migration-safety",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 3
+              },
+              {
+                "name": "app-spec",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 3
+              },
+              {
+                "name": "gofumpt",
+                "ok": true,
+                "status": "skipped",
+                "durationMs": 0
+              },
+              {
+                "name": "golangci-lint",
+                "ok": true,
+                "status": "skipped",
+                "durationMs": 0
+              },
+              {
+                "name": "go test",
+                "ok": true,
+                "status": "skipped",
+                "durationMs": 0
+              },
+              {
+                "name": "tsc --noEmit",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 6559
+              },
+              {
+                "name": "vitest run",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 2788
+              },
+              {
+                "name": "next build",
+                "ok": true,
+                "status": "passed",
+                "durationMs": 8805
+              }
+            ]
+          }
+        },
+        {
+          "stage": "stage",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 8,
+          "error": null,
+          "artifact": {
+            "commitSha": "adc8431154ad103a12798ef88ee40566a44e8dae"
+          }
+        },
+        {
+          "stage": "capture",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 6,
+          "error": null,
+          "artifact": {
+            "attempt": 0
+          }
+        },
+        {
+          "stage": "review",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 16,
+          "error": null,
+          "artifact": {
+            "verdict": "pass"
+          }
+        },
+        {
+          "stage": "promote",
+          "attempt": 0,
+          "status": "passed",
+          "durationMs": 1,
+          "error": null,
+          "artifact": {}
+        }
+      ],
+      "2": []
+    },
+    "agentTotals": {
+      "runs": 4,
+      "durationMs": 706936,
+      "input": 211873,
+      "output": 36894,
+      "total": 248767,
+      "toolCalls": 96,
+      "editCalls": 13
+    },
+    "agentByStage": {
+      "plan": {
+        "runs": 2,
+        "durationMs": 231893,
+        "total": 102791
+      },
+      "implement": {
+        "runs": 1,
+        "durationMs": 369878,
+        "total": 142485
+      },
+      "enrich": {
+        "runs": 1,
+        "durationMs": 105165,
+        "total": 3491
+      }
+    },
+    "agentRuns": [
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 196611,
+        "timeout_ms": 1800000,
+        "tool_calls": 35,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 84612,
+          "output": 10921,
+          "total": 95533
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 35282,
+        "timeout_ms": 1800000,
+        "tool_calls": 0,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 2061,
+          "output": 5197,
+          "total": 7258
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "implement",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 369878,
+        "timeout_ms": 1800000,
+        "tool_calls": 61,
+        "edit_calls": 13,
+        "first_edit_ms": 158989,
+        "error": null,
+        "usage_json": {
+          "input": 123858,
+          "output": 18627,
+          "total": 142485
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "enrich",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 105165,
+        "timeout_ms": 300000,
+        "tool_calls": 0,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 1342,
+          "output": 2149,
+          "total": 3491
+        },
+        "attempt": null,
+        "iteration_id": null
+      }
+    ],
+    "taskRuns": [
+      {
+        "id": 1,
+        "iteration_id": 1,
+        "stage_id": 2,
+        "attempt": 0,
+        "task_id": "contract",
+        "task_index": 0,
+        "task_count": 1,
+        "status": "success",
+        "commit_sha": "adc8431154ad103a12798ef88ee40566a44e8dae",
+        "context_chars": 0,
+        "prompt_chars": 51305,
+        "duration_ms": 369901,
+        "input_tokens": 123858,
+        "output_tokens": 18627,
+        "total_tokens": 142485,
+        "tool_calls": 61,
+        "edit_tool_calls": 16,
+        "effective_edit_calls": 13,
+        "mutation_events": 13,
+        "mutation_paths_json": "[\"frontend/lib/app-theme.ts\",\"frontend/components/shell/shell.module.css\",\"frontend/components/app/entity-views.tsx\",\"frontend/lib/app/setup.ts\",\"frontend/components/app/app-setup.tsx\",\"frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx\",\"frontend/components/app/app.module.css\",\"frontend/components/…",
+        "artifact_path": "/root/veyra-builder-bench/data/benchmark/2026-12-25-deepseek-legacy-04/legacy/data/task-runs/1/attempt-0/001-contract.json",
+        "error": null,
+        "started_at": "2026-12-25T17:08:24.704Z",
+        "finished_at": "2026-12-25T17:14:34.607Z"
+      }
+    ],
+    "versions": [
+      {
+        "id": 1,
+        "commit_sha": "adc8431154ad103a12798ef88ee40566a44e8dae",
+        "state": "active",
+        "is_active": 1,
+        "api_port": 4911,
+        "web_port": 5911
+      }
+    ],
+    "worktree": {
+      "path": "/root/veyra-builder-bench/data/benchmark/2026-12-25-deepseek-legacy-04/legacy/data/worktrees/bench-legacy",
+      "exists": true,
+      "head": "adc8431154ad103a12798ef88ee40566a44e8dae",
+      "clean": true,
+      "diffShortstat": "14 files changed, 1715 insertions(+), 39 deletions(-)"
+    }
+  }
+]

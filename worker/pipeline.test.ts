@@ -20,6 +20,7 @@ import {
   overrideEscalation,
   retryEscalated,
   resumeIteration,
+  resolveImplementMode,
   resolveTaskParallelism,
   runPipeline,
   type PipelineAppApplyInput,
@@ -35,7 +36,13 @@ import { readContextDedupRecords } from "./context-dedup";
 import type { ToolchainPreflightResult } from "../lib/toolchain-preflight";
 import { checkpointRefFor } from "../lib/checkpoints";
 import { listTaskRuns } from "../lib/task-runs";
-import type { PlannedTask } from "../lib/task-plan";
+import {
+  MAX_PLAN_TASKS,
+  MAX_TASK_ACCEPTANCE_CRITERION_LENGTH,
+  MAX_TASK_REUSE_COMPONENTS,
+  type PlannedTask,
+} from "../lib/task-plan";
+import { readPlanContractStabilitySamples } from "../lib/plan-contract-stability";
 
 // Isolated sqlite + data root (same pattern as worker/iterations.test.ts).
 process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-pipeline-${process.pid}.db`);
@@ -591,14 +598,14 @@ describe("pipeline corrections and escalation", () => {
     expect(versionCount("scope-org")).toBe(2);
   });
 
-  test("plan schema failure retries once, then pauses when exhausted", async () => {
+  test("plan schema failure retries twice, then pauses when exhausted", async () => {
     const { feedbackIds } = await seedOrg("schema-org");
     const h = harness({ planTexts: ["not json", "{still broken"] });
     const iterationId = createIteration("schema-org", feedbackIds);
     await runPipeline({ iterationId, slug: "schema-org", kind: "iteration", feedbackIds, deps: h.deps });
 
     expect(iterationRow(iterationId).status).toBe("paused");
-    expect(h.calls.plan.length).toBe(2); // initial + one schema retry
+    expect(h.calls.plan.length).toBe(3); // initial + two bounded schema retries
     expect(h.calls.implement.length).toBe(0);
     expect(getFeedback(feedbackIds[0])!.status).toBe("pending");
   });
@@ -970,7 +977,7 @@ describe("pipeline capture/review wiring", () => {
     await runPipeline({ iterationId, slug: "skip-org", kind: "iteration", feedbackIds, deps: h.deps });
 
     expect(iterationRow(iterationId).status).toBe("paused");
-    expect(h.calls.plan.length).toBe(2);
+    expect(h.calls.plan.length).toBe(3);
     expect(h.calls.implement).toEqual([]);
     expect(h.calls.capture).toEqual([]);
     expect(iterationRow(iterationId).error).toMatch(/bogus-page/);
@@ -2284,8 +2291,23 @@ describe("plan-stage review-target validation", () => {
         },
       ],
     });
+    const fixedTask = contractFixture({
+      affectedPages: ["dashboard"],
+      tasks: [
+        {
+          id: "task-one",
+          title: "Task one",
+          objective: "Do the task",
+          ownedPaths: ["frontend/app/pricing/page.tsx"],
+          affectedPages: ["dashboard"],
+          reuseComponents: [],
+          acceptanceCriteria: [],
+          testDescriptors: [],
+        },
+      ],
+    });
     const h = harness({
-      planTexts: [JSON.stringify(invalidTask), JSON.stringify(contractFixture())],
+      planTexts: [JSON.stringify(invalidTask), JSON.stringify(fixedTask)],
     });
     const iterationId = createIteration(slug, feedbackIds);
     await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
@@ -2311,6 +2333,282 @@ describe("plan-stage review-target validation", () => {
     expect(iterationRow(iterationId).status).toBe("completed");
     expect(h.calls.capture.length).toBe(1);
     expect(h.calls.capture[0]!.targets).toContain("setup");
+  });
+
+  test("planner prompt renders validator limits and typed affectedPages vocabulary", async () => {
+    const slug = "plan-prompt-parity-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness();
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    const prompt = h.calls.plan[0]!.prompt;
+    expect(prompt).toContain(`at most ${MAX_PLAN_TASKS} tasks`);
+    expect(prompt).toContain(`max ${MAX_TASK_REUSE_COMPONENTS} entries`);
+    expect(prompt).toContain(`max ${MAX_TASK_ACCEPTANCE_CRITERION_LENGTH} chars`);
+    expect(prompt).toContain(
+      "canonical page keys: dashboard, my-tasks, reports, first-list, settings"
+    );
+    expect(prompt).toContain("pipeline-generated app routes: setup");
+    expect(prompt).toContain("Do NOT use App Spec dashboards[].key or dashboard card keys");
+    expect(prompt).toContain("open_orders");
+  });
+
+  test("schema correction lists every error and preserves the previous contract for repair", async () => {
+    const slug = "plan-correction-preserve-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const invalid = contractFixture({
+      objective: "Original objective must be preserved",
+      affectedPages: ["dashboard"],
+      tasks: [
+        {
+          id: "core-theme",
+          title: "Core theme",
+          objective: "Keep this task objective",
+          ownedPaths: ["frontend/app/pricing/page.tsx"],
+          affectedPages: ["dashboard"],
+          reuseComponents: Array.from(
+            { length: MAX_TASK_REUSE_COMPONENTS + 1 },
+            (_, index) => `Component${index}`
+          ),
+          acceptanceCriteria: [
+            "x".repeat(MAX_TASK_ACCEPTANCE_CRITERION_LENGTH + 5),
+          ],
+          testDescriptors: [],
+        },
+      ],
+    });
+    const fixed = contractFixture({
+      objective: "Original objective must be preserved",
+      affectedPages: ["dashboard"],
+      tasks: [
+        {
+          id: "core-theme",
+          title: "Core theme",
+          objective: "Keep this task objective",
+          ownedPaths: ["frontend/app/pricing/page.tsx"],
+          affectedPages: ["dashboard"],
+          reuseComponents: ["Hero"],
+          acceptanceCriteria: ["Fits the schema"],
+          testDescriptors: [],
+        },
+      ],
+    });
+    const h = harness({ planTexts: [JSON.stringify(invalid), JSON.stringify(fixed)] });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.plan.length).toBe(2);
+    const correctionPrompt = h.calls.plan[1]!.prompt;
+    expect(correctionPrompt).toContain(
+      `must have at most ${MAX_TASK_REUSE_COMPONENTS} entries`
+    );
+    expect(correctionPrompt).toContain(
+      `must be at most ${MAX_TASK_ACCEPTANCE_CRITERION_LENGTH} chars`
+    );
+    expect(correctionPrompt).toContain("Original objective must be preserved");
+    expect(correctionPrompt).toContain("Keep this task objective");
+    expect(correctionPrompt).toContain("Current contract:");
+    expect(correctionPrompt).toContain(
+      "The harness locks every field not named in the errors and keeps its current value."
+    );
+  });
+
+  test("correction cannot change fields outside the error cells", async () => {
+    const slug = "plan-enforced-merge-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const invalid = contractFixture({
+      objective: "Original objective must be preserved",
+      affectedPages: ["dashboard"],
+      tasks: [
+        {
+          id: "core-theme",
+          title: "Core title must be preserved",
+          objective: "Keep this task objective",
+          ownedPaths: ["frontend/app/pricing/page.tsx"],
+          affectedPages: ["dashboard"],
+          reuseComponents: ["Hero"],
+          acceptanceCriteria: ["z".repeat(MAX_TASK_ACCEPTANCE_CRITERION_LENGTH + 5)],
+          testDescriptors: [],
+        },
+      ],
+    });
+    const hijackedReply = contractFixture({
+      objective: "HIJACKED objective",
+      affectedPages: ["dashboard", "open_orders"],
+      reuseComponents: ["Hijacked"],
+      allowedPaths: ["frontend/**", "backend/**"],
+      tasks: [
+        {
+          id: "hijacked-id",
+          title: "HIJACKED title",
+          objective: "HIJACKED task objective",
+          ownedPaths: ["frontend/app/other/page.tsx"],
+          affectedPages: ["open_orders"],
+          reuseComponents: ["Hijacked"],
+          acceptanceCriteria: ["Repaired acceptance criterion"],
+          testDescriptors: [],
+        },
+      ],
+    });
+    const h = harness({
+      planTexts: [JSON.stringify(invalid), JSON.stringify(hijackedReply)],
+    });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.plan.length).toBe(2);
+    const stored = JSON.parse(iterationRow(iterationId).planner_spec_json!) as TaskContract;
+    expect(stored.objective).toBe("Original objective must be preserved");
+    expect(stored.affectedPages).toEqual(["dashboard"]);
+    expect(stored.reuseComponents).toEqual(["Hero"]);
+    expect(stored.allowedPaths).toEqual(["frontend/**"]);
+    expect(stored.tasks).toHaveLength(1);
+    expect(stored.tasks![0]!.id).toBe("core-theme");
+    expect(stored.tasks![0]!.title).toBe("Core title must be preserved");
+    expect(stored.tasks![0]!.objective).toBe("Keep this task objective");
+    expect(stored.tasks![0]!.ownedPaths).toEqual(["frontend/app/pricing/page.tsx"]);
+    expect(stored.tasks![0]!.acceptanceCriteria).toEqual([
+      "Repaired acceptance criterion",
+    ]);
+
+    const samples = readPlanContractStabilitySamples(
+      join(process.env.BUILDER_DATA_DIR as string, "experiments", "plan-contract-stability.jsonl")
+    );
+    const sample = [...samples].reverse().find((entry) => entry.iterationId === iterationId);
+    expect(sample).toBeDefined();
+    expect(sample!.schemaVersion).toBe(3);
+    expect(sample!.preservationEvaluable).toBe(true);
+    expect(sample!.requiredFieldChanges).toEqual([
+      "tasks[0].acceptanceCriteria",
+    ]);
+    expect(sample!.collateralFieldChanges).toEqual([]);
+    expect(sample!.structuralPreservation).toBe(true);
+    expect(sample!.decisionsLostOrAltered).toBe(0);
+    expect(sample!.rawAttempt0Sha256).not.toBeNull();
+    expect(sample!.attemptedCollateralChanges).toEqual(
+      expect.arrayContaining([
+        "objective",
+        "affectedPages",
+        "reuseComponents",
+        "allowedPaths",
+        "tasks[0].id",
+        "tasks[0].title",
+        "tasks[0].objective",
+        "tasks[0].ownedPaths",
+        "tasks[0].affectedPages",
+        "tasks[0].reuseComponents",
+      ])
+    );
+    expect(sample!.attemptedCollateralChanges).not.toContain(
+      "tasks[0].acceptanceCriteria"
+    );
+    expect(sample!.attempts[0]!.errorFields).toEqual([
+      "tasks[0].acceptanceCriteria",
+    ]);
+    expect(sample!.attempts[1]!.mergeEnforced).toBe(true);
+    expect(sample!.attempts[1]!.repairFields).toEqual([
+      "tasks[0].acceptanceCriteria",
+    ]);
+    expect(sample!.attempts[1]!.attemptedOutsideAllowedChanges).toEqual(
+      sample!.attemptedCollateralChanges
+    );
+    expect(sample!.attempts[1]!.mergedVsRepairBaseChanges).toEqual([
+      "tasks[0].acceptanceCriteria",
+    ]);
+    expect(sample!.attempts[1]!.rawReplySha256).not.toBeNull();
+    expect(sample!.attempts[1]!.mergedCandidateSha256).not.toBeNull();
+    expect(sample!.attempts[1]!.effectiveContractSha256).not.toBeNull();
+  });
+
+  test("second correction recovers a target error exposed after schema repair", async () => {
+    const slug = "plan-second-correction-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const firstBadSchemaAndTarget = contractFixture({
+      objective: "Copper Kettle wholesale preview",
+      affectedPages: ["dashboard", "open_orders"],
+      tasks: [
+        {
+          id: "core-theme",
+          title: "Core theme",
+          objective: "Apply the customer palette through shared tokens.",
+          ownedPaths: ["frontend/app/pricing/page.tsx"],
+          affectedPages: ["dashboard"],
+          reuseComponents: ["Hero"],
+          acceptanceCriteria: [
+            "y".repeat(MAX_TASK_ACCEPTANCE_CRITERION_LENGTH + 10),
+          ],
+          testDescriptors: [],
+        },
+      ],
+    });
+    const fixSchemaOnly = contractFixture({
+      objective: "HIJACKED objective ignored by merge",
+      affectedPages: ["dashboard"],
+      tasks: [
+        {
+          id: "core-theme",
+          title: "Core theme",
+          objective: "Apply the customer palette through shared tokens.",
+          ownedPaths: ["frontend/app/pricing/page.tsx"],
+          affectedPages: ["dashboard"],
+          reuseComponents: ["Hero"],
+          acceptanceCriteria: ["Fits the schema now"],
+          testDescriptors: [],
+        },
+      ],
+    });
+    const fixTarget = contractFixture({
+      objective: "Copper Kettle wholesale preview",
+      affectedPages: ["dashboard", "/orgs/[orgId]/app"],
+    });
+    const h = harness({
+      planTexts: [
+        JSON.stringify(firstBadSchemaAndTarget),
+        JSON.stringify(fixSchemaOnly),
+        JSON.stringify(fixTarget),
+      ],
+    });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.plan.length).toBe(3);
+    const secondCorrection = h.calls.plan[2]!.prompt;
+    expect(secondCorrection).toContain("open_orders");
+    expect(secondCorrection).toContain(
+      "App Spec dashboards[].key and dashboard card keys are not page targets"
+    );
+    expect(secondCorrection).toContain("Current contract:");
+    expect(secondCorrection).toContain("Copper Kettle wholesale preview");
+
+    const stored = JSON.parse(iterationRow(iterationId).planner_spec_json!) as TaskContract;
+    expect(stored.objective).toBe("Copper Kettle wholesale preview");
+    expect(stored.affectedPages).toEqual(["dashboard", "/orgs/[orgId]/app"]);
+    expect(stored.tasks![0]!.acceptanceCriteria).toEqual(["Fits the schema now"]);
+
+    const samples = readPlanContractStabilitySamples(
+      join(process.env.BUILDER_DATA_DIR as string, "experiments", "plan-contract-stability.jsonl")
+    );
+    const sample = [...samples].reverse().find((entry) => entry.iterationId === iterationId);
+    expect(sample).toBeDefined();
+    expect(sample!.firstAttemptAccepted).toBe(false);
+    expect(sample!.finalAccepted).toBe(true);
+    expect(sample!.correctionCount).toBe(2);
+    expect(sample!.attempts.map((entry) => entry.accepted)).toEqual([false, false, true]);
+    expect(sample!.attempts[0]!.errorClasses).toContain("schema");
+    expect(sample!.attempts[1]!.errorClasses).toContain("review_targets");
+    expect(sample!.attempts[1]!.mergeEnforced).toBe(true);
+    expect(sample!.attempts[2]!.mergeEnforced).toBe(true);
+    expect(sample!.requiredFieldChanges).toEqual([
+      "affectedPages",
+      "tasks[0].acceptanceCriteria",
+    ]);
+    expect(sample!.collateralFieldChanges).toEqual([]);
+    expect(sample!.structuralPreservation).toBe(true);
+    expect(sample!.decisionsLostOrAltered).toBe(0);
   });
 });
 
@@ -3890,6 +4188,7 @@ describe("P1 task decomposition, task-scoped context, and task telemetry", () =>
     const slug = "p1-decomposed-org";
     const { feedbackIds } = await seedOrg(slug);
     const h = harness({ contract: decomposedContract(), implementShas: [SHA_B, SHA_C, SHA_D] });
+    h.deps.implementMode = "tasks";
     const packetCalls: Array<{ taskId: string; maxChars?: number }> = [];
     h.deps.taskContext = (input) => {
       packetCalls.push({ taskId: input.task.id, maxChars: input.maxChars });
@@ -4031,6 +4330,7 @@ describe("P1 task decomposition, task-scoped context, and task telemetry", () =>
     const slug = "p1-task-fail-org";
     const { feedbackIds } = await seedOrg(slug);
     const h = harness({ contract: decomposedContract(), implementShas: [SHA_B] });
+    h.deps.implementMode = "tasks";
     h.deps.taskContext = (input) => `PACKET ${input.task.id}`;
     const origRun = h.deps.runAgent!;
     let implCalls = 0;
@@ -4145,6 +4445,14 @@ describe("P2 parallel task worktrees", () => {
     return match[1]!;
   }
 
+  test("resolveImplementMode defaults to legacy and honors tasks opt-in", () => {
+    expect(resolveImplementMode({})).toBe("legacy");
+    expect(resolveImplementMode({ BUILDER_IMPLEMENT_MODE: "legacy" })).toBe("legacy");
+    expect(resolveImplementMode({ BUILDER_IMPLEMENT_MODE: "tasks" })).toBe("tasks");
+    expect(resolveImplementMode({ BUILDER_IMPLEMENT_MODE: "tasks" }, "legacy")).toBe("legacy");
+    expect(resolveImplementMode({}, "tasks")).toBe("tasks");
+  });
+
   test("resolveTaskParallelism defaults off and honors env/override", () => {
     expect(resolveTaskParallelism({})).toBe("off");
     expect(resolveTaskParallelism({ BUILDER_TASK_PARALLEL: "on" })).toBe("on");
@@ -4159,6 +4467,7 @@ describe("P2 parallel task worktrees", () => {
     const { feedbackIds } = await seedOrg(slug);
     pointOrgAtRealBase(slug, baseSha);
     const h = harness({ contract: parallelContract(), implementShas: [SHA_B] });
+    h.deps.implementMode = "tasks";
     h.deps.taskParallelism = "on";
 
     const contextWorktrees: string[] = [];
@@ -4296,6 +4605,7 @@ describe("P2 parallel task worktrees", () => {
     const { feedbackIds } = await seedOrg(slug, []);
     const brief = p2Brief();
     const h = harness({ contract: parallelContract() });
+    h.deps.implementMode = "tasks";
     h.deps.taskParallelism = "on";
     h.deps.applyAppSpec = async () => ({
       specVersion: 1,
@@ -4379,6 +4689,7 @@ describe("P2 parallel task worktrees", () => {
     writeFileSync(join(wt, "app.txt"), "user uncommitted baseline\n");
     writeFileSync(join(wt, "user-note.txt"), "keep me\n");
     const h = harness({ contract: parallelContract(), implementShas: [SHA_B, SHA_C, SHA_D] });
+    h.deps.implementMode = "tasks";
     h.deps.taskParallelism = "on";
     const iterationId = createIteration(slug, feedbackIds);
 
@@ -4409,6 +4720,7 @@ describe("P2 parallel task worktrees", () => {
     const { feedbackIds } = await seedOrg(slug);
     pointOrgAtRealBase(slug, baseSha);
     const h = harness({ contract: parallelContract(), implementShas: [SHA_B] });
+    h.deps.implementMode = "tasks";
     h.deps.taskParallelism = "on";
     const worktreesSeen: string[] = [];
     const origRun = h.deps.runAgent!;

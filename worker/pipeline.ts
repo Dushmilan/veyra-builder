@@ -13,6 +13,7 @@ import {
 import {
   checkContractScope,
   clampTaskContract,
+  inspectTaskContract,
   validateTaskContract,
   type TaskContract,
 } from "../lib/contracts";
@@ -80,11 +81,39 @@ import {
 import { fenceUntrustedJson } from "./discovery-audit";
 import type { AcceptanceFailure } from "../lib/acceptance-checks";
 import {
+  MAX_PLAN_TASKS,
+  MAX_TASKS_TEST_DESCRIPTORS,
+  MAX_TASK_ACCEPTANCE_CRITERIA,
+  MAX_TASK_ACCEPTANCE_CRITERION_LENGTH,
+  MAX_TASK_AFFECTED_PAGES,
+  MAX_TASK_AFFECTED_PAGE_LENGTH,
+  MAX_TASK_ID_LENGTH,
+  MAX_TASK_OBJECTIVE_LENGTH,
+  MAX_TASK_OWNED_PATHS,
+  MAX_TASK_PATH_LENGTH,
+  MAX_TASK_REUSE_COMPONENTS,
+  MAX_TASK_REUSE_COMPONENT_LENGTH,
+  MAX_TASK_TITLE_LENGTH,
+  MAX_TEST_DESCRIPTOR_COMMAND_LENGTH,
+  MAX_TEST_DESCRIPTOR_EXPECTATION_LENGTH,
+  MAX_TEST_DESCRIPTOR_TARGET_LENGTH,
+  TEST_DESCRIPTOR_KINDS,
   formatTaskPromptBlock,
   legacyTaskForContract,
   resolveImplementTasks,
   type PlannedTask,
 } from "../lib/task-plan";
+import {
+  buildPlanContractStabilitySample,
+  recordPlanContractStabilitySample,
+  type PlanAttemptInput,
+  type PlanContractErrorClass,
+} from "../lib/plan-contract-stability";
+import {
+  applyEnforcedPlanMerge,
+  isPlainJsonObject,
+  normalizeRepairCellPaths,
+} from "../lib/plan-contract-repair";
 import { buildTaskContextPacket, type TaskContextInput } from "../lib/task-context";
 import {
   finishTaskRun,
@@ -229,9 +258,10 @@ export function resolveTaskParallelism(
 }
 
 /**
- * Resolve the implement dispatch mode. `tasks` (default) runs decomposed
- * task turns when the planner emitted `contract.tasks`; `legacy` forces the
- * original single-call implementer for the benchmark control arm.
+ * Resolve the implement dispatch mode. `legacy` (default) runs the original
+ * single-call implementer; `tasks` runs decomposed task turns when the planner
+ * emitted `contract.tasks`, opt-in via BUILDER_IMPLEMENT_MODE=tasks for
+ * experiments.
  */
 export function resolveImplementMode(
   env: Partial<NodeJS.ProcessEnv> = process.env,
@@ -239,7 +269,7 @@ export function resolveImplementMode(
 ): ImplementMode {
   if (override === "tasks" || override === "legacy") return override;
   const raw = String(env.BUILDER_IMPLEMENT_MODE ?? "").trim().toLowerCase();
-  return raw === "legacy" || raw === "single" || raw === "control" ? "legacy" : "tasks";
+  return raw === "tasks" ? "tasks" : "legacy";
 }
 
 export interface PipelineDeps {
@@ -451,18 +481,28 @@ export function parseDiffStat(text: string): FileChangeStat[] {
   return out;
 }
 
-const CONTRACT_SCHEMA_LINES = [
-  "Respond with ONLY a single JSON object (no prose, no markdown fences) matching this task-contract schema:",
-  '{"objective":"string","requirements":["string"],"affectedPages":["string"],"reuseComponents":["string"],"allowedPaths":["string"],"protectedPaths":["string"],"exclusions":["string"],"acceptanceCriteria":["string"],"testRequirements":["string"],"appSpec":{},"tasks":[{"id":"lowercase-slug","title":"string","objective":"string","ownedPaths":["string"],"affectedPages":["string"],"reuseComponents":["string"],"acceptanceCriteria":["string"],"testDescriptors":[{"kind":"typecheck|build|unit|component|integration|e2e|smoke|behavior","target":"string","expectation":"string","command":"optional string"}]}]}',
-  "Rules:",
-  '- tasks: optional ordered decomposition of at most 3 tasks (1-3). For substantive multi-area work emit 3 tasks: "core-theme" (theme/tokens/shared UI and any app-spec changes), "setup-flow" (setup data/form/onboarding), and "integration" (page/API/data wiring). Fold UI ownership into core-theme or integration until disjoint ownership is proven. Each task needs a lowercase slug id, title, objective, 1-12 ownedPaths (must stay inside allowedPaths), optional affectedPages/reuseComponents/acceptanceCriteria, and 0-8 testDescriptors (bounded structured descriptors, never test code).',
-  '- affectedPages: canonical page keys or entity views touched (dashboard, my-tasks, reports, first-list, settings) or App Spec entity keys/routes (e.g. clients, /orgs/[orgId]/app/clients, /orgs/[orgId]/app), or [] when unclear.',
-  '- allowedPaths: paths/patterns the implementer may touch — only under frontend/ or app-spec/ (include "app-spec/app.json", "app-spec/seed.json", and the frontend paths needed for the integration; never protected paths such as Makefile, .github/, deploy/, scripts/, next.config.ts, .opencode/, backend/migrations/).',
-  "- protectedPaths: paths the implementer must never touch.",
-  "- exclusions: explicit out-of-scope items.",
-  "- appSpec: optional validated App Spec v1 document. On generate, carry the brief's validated blueprint spec in contract.appSpec unchanged and require app-spec/app.json and app-spec/seed.json to be committed. On iterations, read the current app-spec/app.json and emit the reconciled updated spec matching the latest brief/feedback: additions, updates, and refactors are allowed, and obsolete generated domain features (entities, fields, views, dashboard cards, rules, workflows, seeds) may be removed or stripped, but never request data wipes/destructive migrations or deletion of persisted records. Keep writes limited to frontend/** and app-spec/** and preserve baseline architecture depth.",
-  "- Preserve baseline architecture depth: declarative App Spec v1 runtime, normal Next.js frontend routes/components/forms/dashboards, seeds/setup data, and tests; never simplify generated implementations to mocks or per-org backend forks.",
-];
+/**
+ * Prompt-side task-contract schema documentation. Every numeric cap and enum
+ * below is rendered from the same constants enforced by validateTaskContract /
+ * inspectPlannedTasks, so planner-visible constraints stay identical to
+ * validator-enforced constraints.
+ */
+function buildContractSchemaLines(): string[] {
+  return [
+    "Respond with ONLY a single JSON object (no prose, no markdown fences) matching this task-contract schema:",
+    `{"objective":"string","requirements":["string"],"affectedPages":["string"],"reuseComponents":["string"],"allowedPaths":["string"],"protectedPaths":["string"],"exclusions":["string"],"acceptanceCriteria":["string"],"testRequirements":["string"],"appSpec":{},"tasks":[{"id":"lowercase-slug","title":"string","objective":"string","ownedPaths":["string"],"affectedPages":["string"],"reuseComponents":["string"],"acceptanceCriteria":["string"],"testDescriptors":[{"kind":"${TEST_DESCRIPTOR_KINDS.join("|")}","target":"string","expectation":"string","command":"optional string"}]}]}`,
+    "Rules:",
+    `- tasks: optional ordered decomposition of at most ${MAX_PLAN_TASKS} tasks (1-${MAX_PLAN_TASKS}). For substantive multi-area work emit 3 tasks: "core-theme" (theme/tokens/shared UI and any app-spec changes), "setup-flow" (setup data/form/onboarding), and "integration" (page/API/data wiring). Fold UI ownership into core-theme or integration until disjoint ownership is proven. Each task needs: id (lowercase slug, max ${MAX_TASK_ID_LENGTH} chars), title (max ${MAX_TASK_TITLE_LENGTH} chars), objective (max ${MAX_TASK_OBJECTIVE_LENGTH} chars), 1-${MAX_TASK_OWNED_PATHS} ownedPaths (each max ${MAX_TASK_PATH_LENGTH} chars; must stay inside allowedPaths), optional affectedPages (max ${MAX_TASK_AFFECTED_PAGES} entries, each max ${MAX_TASK_AFFECTED_PAGE_LENGTH} chars), reuseComponents (max ${MAX_TASK_REUSE_COMPONENTS} entries, each max ${MAX_TASK_REUSE_COMPONENT_LENGTH} chars), acceptanceCriteria (max ${MAX_TASK_ACCEPTANCE_CRITERIA} entries, each max ${MAX_TASK_ACCEPTANCE_CRITERION_LENGTH} chars), and 0-${MAX_TASKS_TEST_DESCRIPTORS} testDescriptors. Each test descriptor has kind (${TEST_DESCRIPTOR_KINDS.join("|")}), target (max ${MAX_TEST_DESCRIPTOR_TARGET_LENGTH} chars), expectation (max ${MAX_TEST_DESCRIPTOR_EXPECTATION_LENGTH} chars), and optional command (max ${MAX_TEST_DESCRIPTOR_COMMAND_LENGTH} chars); never emit test code. Top-level fields are strings or arrays of strings with no additional length cap.`,
+    `- affectedPages: review targets touched by the change, as strings. Use only these typed target forms: (1) canonical page keys: ${DEFAULT_REVIEW_PAGE_KEYS.join(", ")}; (2) App Spec entity identifiers: entity keys (e.g. clients) or entity routes (e.g. /orgs/[orgId]/app/clients); (3) the App Spec landing/dashboard route: /orgs/[orgId]/app; (4) pipeline-generated app routes: ${GENERATED_APP_PAGE_KEYS.join(", ")} (e.g. /orgs/[orgId]/app/setup). Do NOT use App Spec dashboards[].key or dashboard card keys (for example open_orders) as page targets — they are dashboard definitions rendered on /orgs/[orgId]/app, so use /orgs/[orgId]/app or "dashboard" instead. Use [] when unclear.`,
+    '- allowedPaths: paths/patterns the implementer may touch — only under frontend/ or app-spec/ (include "app-spec/app.json", "app-spec/seed.json", and the frontend paths needed for the integration; never protected paths such as Makefile, .github/, deploy/, scripts/, next.config.ts, .opencode/, backend/migrations/).',
+    "- protectedPaths: paths the implementer must never touch.",
+    "- exclusions: explicit out-of-scope items.",
+    "- appSpec: optional validated App Spec v1 document. On generate, carry the brief's validated blueprint spec in contract.appSpec unchanged and require app-spec/app.json and app-spec/seed.json to be committed. On iterations, read the current app-spec/app.json and emit the reconciled updated spec matching the latest brief/feedback: additions, updates, and refactors are allowed, and obsolete generated domain features (entities, fields, views, dashboard cards, rules, workflows, seeds) may be removed or stripped, but never request data wipes/destructive migrations or deletion of persisted records. Keep writes limited to frontend/** and app-spec/** and preserve baseline architecture depth.",
+    "- Preserve baseline architecture depth: declarative App Spec v1 runtime, normal Next.js frontend routes/components/forms/dashboards, seeds/setup data, and tests; never simplify generated implementations to mocks or per-org backend forks.",
+  ];
+}
+
+const CONTRACT_SCHEMA_LINES = buildContractSchemaLines();
 
 /**
  * Customer-approved reconciliation permission shared by planner and
@@ -740,27 +780,38 @@ function planValidationSpec(ctx: ExecContext, contract: TaskContract): AppSpec |
 /**
  * Early capture-contract validation: every declared affectedPages entry (top
  * level and each decomposed task) must resolve under the same review-target
- * vocabulary the capture stage uses. Invalid entries fail the plan schema so
- * the planner can correct them instead of the pipeline pausing at capture.
+ * vocabulary the capture stage uses. Invalid entries fail the plan with a
+ * corrective error instead of the pipeline pausing at capture.
  */
-function validateContractAffectedPages(
+interface ReviewTargetIssues {
+  errors: string[];
+  fields: string[];
+}
+
+function collectContractAffectedPageErrors(
   contract: TaskContract,
   slug: string,
   spec: AppSpec | null
-): void {
-  const entries: Array<{ label: string; value: string }> = [];
+): ReviewTargetIssues {
+  const entries: Array<{ label: string; field: string; value: string }> = [];
   contract.affectedPages.forEach((value, index) => {
-    entries.push({ label: `contract.affectedPages[${index}]`, value });
+    entries.push({
+      label: `contract.affectedPages[${index}]`,
+      field: "contract.affectedPages",
+      value,
+    });
   });
   (contract.tasks ?? []).forEach((task, taskIndex) => {
     task.affectedPages.forEach((value, pageIndex) => {
       entries.push({
         label: `contract.tasks[${taskIndex}].affectedPages[${pageIndex}]`,
+        field: `contract.tasks[${taskIndex}].affectedPages`,
         value,
       });
     });
   });
   const rejected: string[] = [];
+  const badFields = new Set<string>();
   for (const entry of entries) {
     const check = resolveReviewTargetsDetailed(
       { ...contract, affectedPages: [entry.value] },
@@ -769,15 +820,19 @@ function validateContractAffectedPages(
     );
     for (const item of check.rejected) {
       rejected.push(`${entry.label} ${JSON.stringify(item.raw)} (${item.reason})`);
+      badFields.add(entry.field);
     }
   }
-  if (rejected.length > 0) {
-    throw new Error(
+  if (rejected.length === 0) return { errors: [], fields: [] };
+  return {
+    errors: [
       `contract review targets: unsupported review target(s): ${rejected.join("; ")}; ` +
         `use canonical page keys (${DEFAULT_REVIEW_PAGE_KEYS.join(", ")}), App Spec entity keys/routes, ` +
-        `or generated app routes (${GENERATED_APP_PAGE_KEYS.join(", ")})`
-    );
-  }
+        `or generated app routes (${GENERATED_APP_PAGE_KEYS.join(", ")}). ` +
+        `App Spec dashboards[].key and dashboard card keys are not page targets — dashboards render on /orgs/[orgId]/app`,
+    ],
+    fields: [...badFields],
+  };
 }
 
 /**
@@ -2187,6 +2242,151 @@ async function applyBriefAppSpec(
   }
 }
 
+export const MAX_PLAN_CORRECTIONS = 2;
+const MAX_PREVIOUS_PLAN_REPLY_CHARS = 32_000;
+
+interface PlanReplyEvaluation {
+  /** Effective accepted contract after deterministic clamp. */
+  contract: TaskContract | null;
+  /** Accepted pre-clamp contract (enforced merge result when correction). */
+  mergedContract: Record<string, unknown> | null;
+  /** Current parsed/merged object state, even when validation failed. */
+  draft: Record<string, unknown> | null;
+  /** Raw parsed model reply (null on JSON parse failure). */
+  parsed: unknown;
+  errorClass: PlanContractErrorClass | null;
+  errors: string[];
+  /** Normalized repair cells named by this reply's validation errors. */
+  errorFields: string[];
+  mergeEnforced: boolean;
+}
+
+function normalizeIssueCells(paths: string[]): string[] {
+  return normalizeRepairCellPaths(paths).cells;
+}
+
+function evaluatePlanReply(
+  rawText: string,
+  ctx: ExecContext,
+  repair: { base: Record<string, unknown> | null; fields: string[] }
+): PlanReplyEvaluation {
+  let parsed: unknown;
+  try {
+    parsed = extractJsonObject(rawText);
+  } catch (err) {
+    return {
+      contract: null,
+      mergedContract: null,
+      draft: null,
+      parsed: null,
+      errorClass: "json",
+      errors: [errMessage(err)],
+      errorFields: [],
+      mergeEnforced: false,
+    };
+  }
+  let candidate: unknown = parsed;
+  let mergeEnforced = false;
+  if (repair.base && repair.fields.length > 0) {
+    const merge = applyEnforcedPlanMerge(repair.base, parsed, repair.fields);
+    if (merge.merged) {
+      candidate = merge.merged;
+      mergeEnforced = true;
+    }
+  }
+  const draft = isPlainJsonObject(candidate) ? candidate : null;
+  const inspection = inspectTaskContract(candidate);
+  if (inspection.errors.length > 0 || !inspection.contract) {
+    return {
+      contract: null,
+      mergedContract: null,
+      draft,
+      parsed,
+      errorClass: "schema",
+      errors:
+        inspection.errors.length > 0
+          ? inspection.errors
+          : ["contract: invalid task contract"],
+      errorFields: normalizeIssueCells(inspection.issues.map((issue) => issue.path)),
+      mergeEnforced,
+    };
+  }
+  const contract = clampTaskContract(inspection.contract);
+  const target = collectContractAffectedPageErrors(
+    contract,
+    ctx.slug,
+    planValidationSpec(ctx, contract)
+  );
+  if (target.errors.length > 0) {
+    return {
+      contract: null,
+      mergedContract: null,
+      draft,
+      parsed,
+      errorClass: "review_targets",
+      errors: target.errors,
+      errorFields: normalizeIssueCells(target.fields),
+      mergeEnforced,
+    };
+  }
+  return {
+    contract,
+    mergedContract: draft,
+    draft,
+    parsed,
+    errorClass: null,
+    errors: [],
+    errorFields: [],
+    mergeEnforced,
+  };
+}
+
+function compactPreviousPlanReply(raw: string): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "(empty reply)";
+  try {
+    const parsed = extractJsonObject(trimmed);
+    const compact = JSON.stringify(parsed);
+    if (compact && compact.length <= MAX_PREVIOUS_PLAN_REPLY_CHARS) return compact;
+  } catch {
+    // Fall back to the raw reply below.
+  }
+  if (trimmed.length <= MAX_PREVIOUS_PLAN_REPLY_CHARS) return trimmed;
+  return `${trimmed.slice(0, MAX_PREVIOUS_PLAN_REPLY_CHARS)}\n...[truncated]`;
+}
+
+function formatPlanCorrectionPrompt(args: {
+  attempt: number;
+  previousReply: string;
+  currentContract: Record<string, unknown> | null;
+  errors: string[];
+}): string {
+  const lines = [
+    `CORRECTION ${args.attempt}/${MAX_PLAN_CORRECTIONS}: your previous reply failed contract validation:`,
+    ...args.errors.map((error) => `- ${error}`),
+    "",
+  ];
+  if (args.currentContract) {
+    lines.push(
+      "Preserve the current contract and repair only fields named in the errors. The harness locks every field not named in the errors and keeps its current value.",
+      "Current contract:",
+      "```json",
+      compactPreviousPlanReply(JSON.stringify(args.currentContract)),
+      "```",
+      "Return ONLY a JSON object matching the schema above. Only fields named in the errors are read from your reply; every other field keeps its current value."
+    );
+  } else {
+    lines.push(
+      "Previous reply had no parsable contract object. Return ONLY the complete corrected JSON object matching the schema above.",
+      "Previous reply:",
+      "```json",
+      compactPreviousPlanReply(args.previousReply),
+      "```"
+    );
+  }
+  return lines.join("\n");
+}
+
 async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
   const stageId = startStage(ctx.iterationId, attempt, "plan");
   const items = loadFeedbackItems(ctx.feedbackIds);
@@ -2212,12 +2412,40 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
     currentAppSpec: ctx.kind === "iteration" ? readWorktreeAppSpecText(ctx.slug) : null,
     requirements,
   });
-  let lastError: Error | null = null;
-  for (let call = 0; call < 2; call++) {
-    const rawPrompt =
+  const attempts: PlanAttemptInput[] = [];
+  let currentDraft: Record<string, unknown> | null = null;
+  let pendingFields: string[] = [];
+  let pendingErrors: string[] = [];
+  let lastErrorsForPrompt: string[] = [];
+  let previousReply = "";
+  let lastFailure: { errorClass: PlanContractErrorClass; errors: string[] } | null = null;
+  const recordStability = (finalAccepted: boolean): void => {
+    try {
+      const sample = buildPlanContractStabilitySample({
+        iterationId: ctx.iterationId,
+        slug: ctx.slug,
+        kind: ctx.kind,
+        attempts,
+        finalAccepted,
+      });
+      recordPlanContractStabilitySample(sample);
+    } catch {
+      // H-08 measurement is best-effort and must never fail the pipeline.
+    }
+  };
+  const maxAttempts = 1 + MAX_PLAN_CORRECTIONS;
+  for (let call = 0; call < maxAttempts; call++) {
+    const correctionBlock =
       call === 0
-        ? basePrompt
-        : `${basePrompt}\n\nCORRECTION: your previous reply failed contract schema validation: ${lastError?.message ?? "unknown error"}. Re-output ONLY the JSON object described above, fixing every schema problem.`;
+        ? ""
+        : `\n\n${formatPlanCorrectionPrompt({
+            attempt: call,
+            previousReply,
+            currentContract:
+              currentDraft && pendingFields.length > 0 ? currentDraft : null,
+            errors: lastErrorsForPrompt,
+          })}`;
+    const rawPrompt = `${basePrompt}${correctionBlock}`;
     const assembled = applyContextDedup(rawPrompt, ctx.contextDedup.variant);
     ctx.experiment?.recordPrompt("plan", assembled.metadata);
     let result: AgentResult;
@@ -2227,9 +2455,27 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
       linkLatestAgentRunToStage(stageId, ctx.iterationId, "plan", attempt);
     } catch (err) {
       linkLatestAgentRunToStage(stageId, ctx.iterationId, "plan", attempt);
-      ctx.experiment?.recordTurn("plan", Date.now() - startedAt, null);
-      ctx.experiment?.recordPlanResult(false);
+      const durationMs = Date.now() - startedAt;
       const message = `agent failed: ${errMessage(err)}`;
+      attempts.push({
+        attempt: call,
+        phase: call === 0 ? "initial" : "correction",
+        accepted: false,
+        errorClasses: ["infra"],
+        errors: [message],
+        durationMs,
+        usage: null,
+        parsed: null,
+        contract: null,
+        mergedCandidate: null,
+        repairBase: currentDraft,
+        repairFields: [...pendingFields],
+        errorFields: [],
+        mergeEnforced: false,
+      });
+      ctx.experiment?.recordTurn("plan", durationMs, null);
+      ctx.experiment?.recordPlanResult(false);
+      recordStability(false);
       return {
         type: "infra",
         stageId,
@@ -2237,24 +2483,91 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
         artifact: failureArtifact(ctx, "plan", attempt, message),
       };
     }
-    ctx.experiment?.recordTurn("plan", Date.now() - startedAt, result.usage);
-    try {
-      const contract = clampTaskContract(validateTaskContract(extractJsonObject(result.finalText ?? "")));
-      validateContractAffectedPages(contract, ctx.slug, planValidationSpec(ctx, contract));
+    const durationMs = Date.now() - startedAt;
+    ctx.experiment?.recordTurn("plan", durationMs, result.usage);
+    const repairBase = currentDraft;
+    const repairFields = [...pendingFields];
+    const evaluation = evaluatePlanReply(result.finalText ?? "", ctx, {
+      base: repairBase,
+      fields: repairFields,
+    });
+    attempts.push({
+      attempt: call,
+      phase: call === 0 ? "initial" : "correction",
+      accepted: evaluation.contract !== null,
+      errorClasses: evaluation.errorClass ? [evaluation.errorClass] : [],
+      errors: evaluation.errors,
+      durationMs,
+      usage: result.usage ?? null,
+      parsed: evaluation.parsed,
+      contract: evaluation.contract,
+      mergedContract: evaluation.contract
+        ? evaluation.mergedContract ?? undefined
+        : undefined,
+      mergedCandidate: evaluation.draft,
+      repairBase,
+      repairFields,
+      errorFields: evaluation.errorFields,
+      mergeEnforced: evaluation.mergeEnforced,
+    });
+    if (evaluation.contract) {
       ctx.experiment?.recordPlanResult(true);
-      updateIterationColumns(ctx.iterationId, { plannerSpecJson: contract });
-      passStage(stageId, contract);
-      ctx.contract = contract;
+      recordStability(true);
+      updateIterationColumns(ctx.iterationId, { plannerSpecJson: evaluation.contract });
+      passStage(stageId, evaluation.contract);
+      ctx.contract = evaluation.contract;
       return { type: "passed" };
-    } catch (err) {
-      ctx.experiment?.recordPlanResult(false);
-      lastError = err instanceof Error ? err : new Error(String(err));
+    }
+    ctx.experiment?.recordPlanResult(false);
+    const hadBase = Boolean(currentDraft && pendingFields.length > 0);
+    previousReply = result.finalText ?? "";
+    const evalErrors =
+      evaluation.errors.length > 0
+        ? evaluation.errors
+        : ["plan contract validation failed"];
+    lastFailure = {
+      errorClass: evaluation.errorClass ?? "schema",
+      errors: evalErrors,
+    };
+    if (evaluation.errorClass === "json") {
+      if (hadBase) {
+        // Keep the locked contract and unresolved fields; show both the JSON
+        // error and the still-pending validation errors.
+        lastErrorsForPrompt = [
+          ...evalErrors,
+          ...pendingErrors.filter((message) => !evalErrors.includes(message)),
+        ];
+      } else {
+        currentDraft = null;
+        pendingFields = [];
+        pendingErrors = evalErrors;
+        lastErrorsForPrompt = evalErrors;
+      }
+      continue;
+    }
+    if (evaluation.draft) currentDraft = evaluation.draft;
+    if (evaluation.errorFields.length > 0) {
+      pendingFields = evaluation.errorFields;
+      pendingErrors = evalErrors;
+      lastErrorsForPrompt = evalErrors;
+    } else if (hadBase && currentDraft) {
+      // Reply could not be merged into an object (or had no addressable
+      // error cells): keep the current contract and unresolved fields.
+      lastErrorsForPrompt = [
+        ...evalErrors,
+        ...pendingErrors.filter((message) => !evalErrors.includes(message)),
+      ];
+    } else {
+      pendingFields = [];
+      pendingErrors = evalErrors;
+      lastErrorsForPrompt = evalErrors;
     }
   }
+  recordStability(false);
   return {
     type: "infra",
     stageId,
-    error: `plan schema: planner did not return a valid task contract after one corrective retry: ${lastError?.message ?? "unknown error"}`,
+    error: `plan schema: planner did not return a valid task contract after ${MAX_PLAN_CORRECTIONS} corrective retries: ${lastFailure?.errors.join("; ") ?? "unknown error"}`,
   };
 }
 

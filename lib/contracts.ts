@@ -1,6 +1,10 @@
 import { isProtectedPath } from "./diffguard";
 import { validateAppSpec, type AppSpec } from "./app-spec";
-import { validatePlannedTasks, type PlannedTask } from "./task-plan";
+import {
+  inspectPlannedTasks,
+  type ContractValidationIssue,
+  type PlannedTask,
+} from "./task-plan";
 
 /**
  * Planner task contracts and the diff scope gate (spec §5: scope is a
@@ -69,35 +73,75 @@ function normalizePattern(value: string): string {
   return p;
 }
 
-function stringArrayField(field: string, value: unknown): string[] {
+function stringArrayField(
+  field: string,
+  value: unknown,
+  issues: ContractValidationIssue[]
+): string[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw new Error(`contract.${field}: must be an array of strings`);
+    issues.push({
+      path: `contract.${field}`,
+      message: `contract.${field}: must be an array of strings`,
+    });
+    return [];
   }
   return [...(value as string[])];
 }
 
+export interface TaskContractInspection {
+  /** Validated contract only when no validation errors were found. */
+  contract: TaskContract | null;
+  errors: string[];
+  /** Structured error cells for enforced non-destructive repair. */
+  issues: ContractValidationIssue[];
+}
+
 /**
- * Validate a planner-supplied contract. Fields are checked in interface
- * order, so the first missing/wrong-typed field is the one reported as
- * `contract.<field>: ...`. Unknown fields are ignored (stripped).
+ * Validate a planner-supplied contract and collect every schema error.
+ * Fields are checked in interface order, so when multiple fields are invalid
+ * the first error matches `validateTaskContract`'s historical message while
+ * the full list can be fed into a non-destructive corrective retry.
+ * Unknown fields are ignored (stripped).
  */
-export function validateTaskContract(input: unknown): TaskContract {
+export function inspectTaskContract(input: unknown): TaskContractInspection {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("contract.objective: input must be an object");
+    const issues = [
+      {
+        path: "contract",
+        message: "contract.objective: input must be an object",
+      },
+    ];
+    return {
+      contract: null,
+      errors: issues.map((issue) => issue.message),
+      issues,
+    };
   }
   const body = input as Record<string, unknown>;
-  if (typeof body.objective !== "string") {
-    throw new Error("contract.objective: must be a string");
-  }
-  const objective = body.objective;
-  const requirements = stringArrayField("requirements", body.requirements);
-  const affectedPages = stringArrayField("affectedPages", body.affectedPages);
-  const reuseComponents = stringArrayField("reuseComponents", body.reuseComponents);
-  const allowedPaths = stringArrayField("allowedPaths", body.allowedPaths);
-  const protectedPaths = stringArrayField("protectedPaths", body.protectedPaths);
-  const exclusions = stringArrayField("exclusions", body.exclusions);
-  const acceptanceCriteria = stringArrayField("acceptanceCriteria", body.acceptanceCriteria);
-  const testRequirements = stringArrayField("testRequirements", body.testRequirements);
+  const issues: ContractValidationIssue[] = [];
+  const pushIssue = (path: string, message: string): void => {
+    issues.push({ path, message });
+  };
+  const objective =
+    typeof body.objective === "string"
+      ? body.objective
+      : (pushIssue("contract.objective", "contract.objective: must be a string"), "");
+  const requirements = stringArrayField("requirements", body.requirements, issues);
+  const affectedPages = stringArrayField("affectedPages", body.affectedPages, issues);
+  const reuseComponents = stringArrayField("reuseComponents", body.reuseComponents, issues);
+  const allowedPaths = stringArrayField("allowedPaths", body.allowedPaths, issues);
+  const protectedPaths = stringArrayField("protectedPaths", body.protectedPaths, issues);
+  const exclusions = stringArrayField("exclusions", body.exclusions, issues);
+  const acceptanceCriteria = stringArrayField(
+    "acceptanceCriteria",
+    body.acceptanceCriteria,
+    issues
+  );
+  const testRequirements = stringArrayField(
+    "testRequirements",
+    body.testRequirements,
+    issues
+  );
   let appSpec: AppSpec | undefined;
   if (body.appSpec !== undefined) {
     const validated = validateAppSpec(body.appSpec);
@@ -106,27 +150,48 @@ export function validateTaskContract(input: unknown): TaskContract {
         .slice(0, 10)
         .map((e) => `${e.path || "$"}: ${e.message}`)
         .join("; ");
-      throw new Error(`contract.appSpec: ${details}`);
+      pushIssue("contract.appSpec", `contract.appSpec: ${details}`);
+    } else {
+      appSpec = validated.spec;
     }
-    appSpec = validated.spec;
   }
   let tasks: PlannedTask[] | undefined;
   if (body.tasks !== undefined) {
-    tasks = validatePlannedTasks(body.tasks);
+    const inspected = inspectPlannedTasks(body.tasks);
+    issues.push(...inspected.issues);
+    if (inspected.tasks) tasks = inspected.tasks;
   }
+  const errors = issues.map((issue) => issue.message);
+  if (errors.length > 0) return { contract: null, errors, issues };
   return {
-    objective,
-    requirements,
-    affectedPages,
-    reuseComponents,
-    allowedPaths,
-    protectedPaths,
-    exclusions,
-    acceptanceCriteria,
-    testRequirements,
-    ...(appSpec !== undefined ? { appSpec } : {}),
-    ...(tasks !== undefined ? { tasks } : {}),
+    contract: {
+      objective,
+      requirements,
+      affectedPages,
+      reuseComponents,
+      allowedPaths,
+      protectedPaths,
+      exclusions,
+      acceptanceCriteria,
+      testRequirements,
+      ...(appSpec !== undefined ? { appSpec } : {}),
+      ...(tasks !== undefined ? { tasks } : {}),
+    },
+    errors: [],
+    issues: [],
   };
+}
+
+/**
+ * Validate a planner-supplied contract. Throws the first schema error; callers
+ * that want all errors for a corrective retry should use `inspectTaskContract`.
+ */
+export function validateTaskContract(input: unknown): TaskContract {
+  const inspection = inspectTaskContract(input);
+  if (inspection.errors.length > 0) {
+    throw new Error(inspection.errors[0]);
+  }
+  return inspection.contract as TaskContract;
 }
 
 /**

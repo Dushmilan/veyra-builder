@@ -2,7 +2,9 @@
  * Pipeline-redesign benchmark runner (P0-P2 implement arms).
  *
  * Arms (one isolated child process each, fresh SQLite DB + data dir per arm,
- * shared bare mirror):
+ * shared bare mirror). The active research benchmark runs `legacy` only;
+ * `tasks-seq` and `tasks-par` remain defined for future comparative runs
+ * (opt in explicitly with `--arms tasks-seq,tasks-par`):
  *   legacy      BUILDER_IMPLEMENT_MODE=legacy, BUILDER_TASK_PARALLEL=off
  *   tasks-seq   BUILDER_IMPLEMENT_MODE=tasks,  BUILDER_TASK_PARALLEL=off
  *   tasks-par   BUILDER_IMPLEMENT_MODE=tasks,  BUILDER_TASK_PARALLEL=on
@@ -37,11 +39,30 @@ import { generateInitialVersion, type GenerateDeps } from "../worker/generate";
 import { startIteration, waitForIteration, type IterationDeps } from "../worker/iterations";
 import type { PipelineDeps } from "../worker/pipeline";
 import type { CaptureReviewSetOptions } from "../worker/capture-review";
+import {
+  openBlockingClarificationsFor,
+  recordClarificationAnswer,
+} from "../lib/requirement-store";
 
 const MODEL = "opencode-go/deepseek-v4.1-flash";
+const RESEARCH_DEFAULT_ARMS = ["legacy"] as const;
+const parsedBenchTokenBudget = Number(process.env.BENCH_TOKEN_BUDGET ?? 1_000_000_000);
+const BENCH_TOKEN_BUDGET =
+  Number.isInteger(parsedBenchTokenBudget) && parsedBenchTokenBudget > 0
+    ? parsedBenchTokenBudget
+    : 1_000_000_000;
 const DEMO_SLUG = "demo-copper-kettle";
 const FEEDBACK_MESSAGE =
   "Two changes to the wholesale app: (1) On the dashboard, add a 'Low stock' panel listing coffee products priced under 20 per kilogram, showing each product's roast level. (2) On the customers list, add a search box that filters customers by business name as you type, and show the matching count. Keep everything else unchanged.";
+const CLARIFICATION_SEARCH_ANSWER =
+  "Use case-insensitive substring matching on the customer's business name for the as-you-type search. Keep the matching count in sync with the filtered results.";
+const CLARIFICATION_DEFAULT_ANSWER =
+  "Use the simplest reasonable rule consistent with the brief and keep everything else unchanged.";
+
+function clarificationAnswerFor(id: string, question: string): string {
+  if (/search|match|filter/i.test(`${id} ${question}`)) return CLARIFICATION_SEARCH_ANSWER;
+  return CLARIFICATION_DEFAULT_ANSWER;
+}
 const ARM_TIMEOUT_MS = Number(process.env.BENCH_ARM_TIMEOUT_MS ?? 2 * 60 * 60_000);
 const ITERATION_TIMEOUT_MS = Number(process.env.BENCH_ITERATION_TIMEOUT_MS ?? 90 * 60_000);
 const PNG_BYTES = Buffer.from(
@@ -142,7 +163,7 @@ function seedFromDemo(slug: string, demoDbPath: string): SeededOrg {
       businessType: profile.businessType,
       ...(profile.tagline !== undefined ? { tagline: profile.tagline } : {}),
       ...(project.business_description ? { businessDescription: project.business_description } : {}),
-      tokenBudget: 2_000_000,
+      tokenBudget: BENCH_TOKEN_BUDGET,
     });
     const saved = saveBriefRevision({
       organizationId: created.id,
@@ -270,7 +291,15 @@ function collectArmResult(input: {
   baselineSha: string | null;
   startedAt: string;
   generate: { wallMs: number; ok: boolean; error: string | null; iterationId: number | null; versionId: number | null };
-  feedback: { message: string; iterationId: number | null; wallMs: number | null; status: string | null; error: string | null };
+  feedback: {
+    message: string;
+    iterationId: number | null;
+    iterationIds?: number[];
+    wallMs: number | null;
+    status: string | null;
+    error: string | null;
+    clarificationsAnswered?: Array<{ id: string; question: string; answer: string }>;
+  };
 }): Record<string, unknown> {
   const db = getDb();
   const iterations = db
@@ -353,6 +382,11 @@ function collectArmResult(input: {
     arm: input.arm.name,
     implementMode: input.arm.implementMode,
     taskParallelism: input.arm.taskParallelism,
+    implementationConfig: {
+      implementMode: input.arm.implementMode,
+      taskParallelism: input.arm.taskParallelism,
+    },
+    tokenBudget: BENCH_TOKEN_BUDGET,
     slug: input.slug,
     orgId: input.orgId,
     model: MODEL,
@@ -379,6 +413,37 @@ function collectArmResult(input: {
 // Arm worker
 // ---------------------------------------------------------------------------
 
+async function waitForTerminalIteration(
+  iterationId: number,
+  deadline: number
+): Promise<{ status: string | null; error: string | null }> {
+  for (;;) {
+    try {
+      const done = await waitForIteration(iterationId, 60_000);
+      return { status: done.status, error: done.error };
+    } catch {
+      const row = getDb()
+        .prepare("SELECT status, error FROM customization_iterations WHERE id = ?")
+        .get(iterationId) as { status: string; error: string | null } | undefined;
+      if (
+        row &&
+        (row.status === "completed" ||
+          row.status === "failed" ||
+          row.status === "paused" ||
+          row.status === "escalated")
+      ) {
+        return { status: row.status, error: row.error };
+      }
+      if (Date.now() > deadline) {
+        return {
+          status: row?.status ?? "running",
+          error: `benchmark iteration cap ${ITERATION_TIMEOUT_MS}ms exceeded`,
+        };
+      }
+    }
+  }
+}
+
 async function runArm(arm: ArmConfig, armDir: string, demoDbPath: string): Promise<void> {
   const startedAt = new Date().toISOString();
   const slug = `bench-${arm.name}`;
@@ -404,41 +469,60 @@ async function runArm(arm: ArmConfig, armDir: string, demoDbPath: string): Promi
     .get(seeded.orgId) as { id: number } | undefined;
 
   const feedback: {
-    message: string; iterationId: number | null; wallMs: number | null;
-    status: string | null; error: string | null;
-  } = { message: FEEDBACK_MESSAGE, iterationId: null, wallMs: null, status: null, error: null };
+    message: string;
+    iterationId: number | null;
+    iterationIds: number[];
+    wallMs: number | null;
+    status: string | null;
+    error: string | null;
+    clarificationsAnswered: Array<{ id: string; question: string; answer: string }>;
+  } = {
+    message: FEEDBACK_MESSAGE,
+    iterationId: null,
+    iterationIds: [],
+    wallMs: null,
+    status: null,
+    error: null,
+    clarificationsAnswered: [],
+  };
 
   if (genError === null && genVersionId !== null) {
     const t1 = Date.now();
     try {
       const { id: feedbackId } = submitFeedback({ slug, page: "/dashboard", message: FEEDBACK_MESSAGE });
-      const iterDeps: IterationDeps = {
-        timeoutMs: 30 * 60_000,
-        pipeline: { ...servingFakes(arm) },
-      };
-      const iterationId = await startIteration(slug, [feedbackId], iterDeps);
-      feedback.iterationId = iterationId;
-      const deadline = Date.now() + ITERATION_TIMEOUT_MS;
-      for (;;) {
-        try {
-          const done = await waitForIteration(iterationId, 60_000);
-          feedback.status = done.status;
-          feedback.error = done.error;
+      const maxClarificationRounds = 2;
+      for (let round = 0; round <= maxClarificationRounds; round++) {
+        const iterDeps: IterationDeps = {
+          timeoutMs: 30 * 60_000,
+          pipeline: { ...servingFakes(arm) },
+        };
+        const iterationId = await startIteration(slug, [feedbackId], iterDeps);
+        feedback.iterationIds.push(iterationId);
+        feedback.iterationId = iterationId;
+        const outcome = await waitForTerminalIteration(
+          iterationId,
+          Date.now() + ITERATION_TIMEOUT_MS
+        );
+        feedback.status = outcome.status;
+        feedback.error = outcome.error;
+        if (
+          outcome.status !== "failed" ||
+          !outcome.error?.startsWith("needs clarification:") ||
+          round === maxClarificationRounds
+        ) {
           break;
-        } catch {
-          const row = getDb()
-            .prepare("SELECT status, error FROM customization_iterations WHERE id = ?")
-            .get(iterationId) as { status: string; error: string | null } | undefined;
-          if (row && (row.status === "completed" || row.status === "failed" || row.status === "paused" || row.status === "escalated")) {
-            feedback.status = row.status;
-            feedback.error = row.error;
-            break;
-          }
-          if (Date.now() > deadline) {
-            feedback.status = row?.status ?? "running";
-            feedback.error = `benchmark iteration cap ${ITERATION_TIMEOUT_MS}ms exceeded`;
-            break;
-          }
+        }
+        const blocking = openBlockingClarificationsFor("feedback", feedbackId);
+        if (blocking.length === 0) break;
+        for (const q of blocking) {
+          const answer = clarificationAnswerFor(q.id, q.question);
+          recordClarificationAnswer({
+            subjectKind: "feedback",
+            subjectId: feedbackId,
+            clarificationId: q.id,
+            answer,
+          });
+          feedback.clarificationsAnswered.push({ id: q.id, question: q.question, answer });
         }
       }
     } catch (err) {
@@ -537,10 +621,21 @@ function fmtMs(ms: number | null | undefined): string {
 }
 
 function buildReport(results: Array<Record<string, any>>, runId: string): string {
+  const implSummary =
+    results.length > 0
+      ? results
+          .map(
+            (r) =>
+              `${r.arm} (implementMode=${r.implementMode ?? "?"}, taskParallelism=${r.taskParallelism ?? "?"})`
+          )
+          .join(", ")
+      : "legacy (implementMode=legacy, taskParallelism=off)";
   const lines: string[] = [
     `# Pipeline benchmark — ${runId}`,
     "",
     `Model (all roles): \`${MODEL}\`. Arms run sequentially, one isolated DB/data dir per arm, same demo brief/baseline, identical feedback item.`,
+    "",
+    `Selected implementation configuration: legacy-only research mode; implementMode=\`legacy\`, taskParallelism=\`off\`. Run arms: ${implSummary}. Token budget: ${BENCH_TOKEN_BUDGET}.`,
     "",
     "Serving-layer disclosure: per-org Postgres provisioning, preview-DB seed, candidate staging/promotion, screenshot capture, candidate spec-apply, and vision review are deterministic fakes (arm-invariant); plan, implement, validation gates, scope checks, and version recording are the real production paths.",
     "",
@@ -586,8 +681,13 @@ function buildReport(results: Array<Record<string, any>>, runId: string): string
   }
   lines.push("", "## Per-arm errors", "");
   for (const r of results) {
+    const clarifications = Array.isArray(r.feedback?.clarificationsAnswered)
+      ? (r.feedback.clarificationsAnswered as Array<{ id: string; answer: string }>)
+          .map((c) => `${c.id}: ${c.answer}`)
+          .join("; ")
+      : "";
     lines.push(
-      `- **${r.arm}**: generate ${r.generate?.error ? truncate(r.generate.error, 300) : "ok"}; feedback ${r.feedback?.error ? truncate(r.feedback.error, 300) : (r.feedback?.status ?? "not run")}`
+      `- **${r.arm}**: generate ${r.generate?.error ? truncate(r.generate.error, 300) : "ok"}; feedback ${r.feedback?.error ? truncate(r.feedback.error, 300) : (r.feedback?.status ?? "not run")}${clarifications ? ` (clarifications answered: ${truncate(clarifications, 300)})` : ""}`
     );
   }
   lines.push(
@@ -612,15 +712,54 @@ function writeReport(root: string, runId: string): void {
 // Orchestrator
 // ---------------------------------------------------------------------------
 
+function resolveActiveArms(args: Record<string, string | true>): ArmConfig[] {
+  const raw = argStr(args, "--arms");
+  if (raw === undefined) {
+    return ARMS.filter((arm) => (RESEARCH_DEFAULT_ARMS as readonly string[]).includes(arm.name));
+  }
+  const names = raw
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+  if (names.length === 0) throw new Error("--arms must name at least one arm");
+  const unknown = names.filter((name) => !ARMS.some((arm) => arm.name === name));
+  if (unknown.length > 0) {
+    throw new Error(
+      `unknown arm(s) ${unknown.map((n) => JSON.stringify(n)).join(", ")}: want ${ARMS.map((a) => a.name).join(", ")}`
+    );
+  }
+  return ARMS.filter((arm) => names.includes(arm.name));
+}
+
 function runOrchestrator(args: Record<string, string | true>): void {
   const runId = argStr(args, "--run-id") ?? new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const root = resolve(argStr(args, "--root") ?? join(process.cwd(), "data", "benchmark", runId));
   const demoDb = resolve(argStr(args, "--demo-db") ?? join(process.cwd(), "data", "builder.db"));
+  const activeArms = resolveActiveArms(args);
   mkdirSync(root, { recursive: true });
+  const runConfig = {
+    runId,
+    model: MODEL,
+    selectedImplementation: {
+      implementMode: "legacy",
+      taskParallelism: "off",
+      selection: activeArms.length === 1 && activeArms[0].name === "legacy" ? "legacy-only" : "custom",
+    },
+    activeArms: activeArms.map((arm) => ({
+      name: arm.name,
+      implementMode: arm.implementMode,
+      taskParallelism: arm.taskParallelism,
+    })),
+    tokenBudget: BENCH_TOKEN_BUDGET,
+  };
+  writeFileSync(join(root, "run-config.json"), `${JSON.stringify(runConfig, null, 2)}\n`, "utf8");
   const self = resolve(process.argv[1] ?? join(process.cwd(), "scripts", "benchmark.ts"));
   const tsxBin = join(process.cwd(), "node_modules", ".bin", "tsx");
   console.log(`[benchmark] run ${runId} root=${root} demoDb=${demoDb}`);
-  for (const arm of ARMS) {
+  console.log(
+    `[benchmark] selected implementation=${runConfig.selectedImplementation.implementMode} taskParallelism=${runConfig.selectedImplementation.taskParallelism} selection=${runConfig.selectedImplementation.selection} tokenBudget=${BENCH_TOKEN_BUDGET}`
+  );
+  for (const arm of activeArms) {
     const armDir = join(root, arm.name);
     mkdirSync(armDir, { recursive: true });
     const env: NodeJS.ProcessEnv = {
@@ -630,6 +769,8 @@ function runOrchestrator(args: Record<string, string | true>): void {
       BUILDER_MIRROR_PATH: join(root, "mirror.git"),
       BUILDER_IMPLEMENT_MODE: arm.implementMode,
       BUILDER_TASK_PARALLEL: arm.taskParallelism,
+      BUILDER_TOKEN_BUDGET: String(BENCH_TOKEN_BUDGET),
+      BUILDER_ENRICHMENT_BUDGET_TOKENS: String(BENCH_TOKEN_BUDGET),
       BUILDER_PLANNER_MODEL: MODEL,
       BUILDER_AGENT_MODEL: MODEL,
       BUILDER_REVIEW_MODEL: MODEL,

@@ -2,7 +2,10 @@ import { describe, expect, test } from "vitest";
 import { clampTaskContract, validateTaskContract } from "./contracts";
 import {
   MAX_PLAN_TASKS,
+  MAX_TASK_ACCEPTANCE_CRITERION_LENGTH,
+  MAX_TASK_REUSE_COMPONENTS,
   formatTaskPromptBlock,
+  inspectPlannedTasks,
   legacyTaskForContract,
   resolveImplementTasks,
   validatePlannedTasks,
@@ -72,6 +75,34 @@ describe("bounded task decomposition", () => {
     expect(() => validatePlannedTasks([task({ ownedPaths: [] })])).toThrow(
       /ownedPaths: must contain at least one/i
     );
+  });
+
+  test("collects every task schema error in one inspection", () => {
+    const inspection = inspectPlannedTasks([
+      task({
+        reuseComponents: Array.from(
+          { length: MAX_TASK_REUSE_COMPONENTS + 1 },
+          (_, index) => `Component${index}`
+        ),
+        acceptanceCriteria: [
+          "x".repeat(MAX_TASK_ACCEPTANCE_CRITERION_LENGTH + 5),
+        ],
+      }),
+    ]);
+    expect(inspection.tasks).toBeNull();
+    expect(inspection.errors).toEqual(
+      expect.arrayContaining([
+        `contract.tasks[0].reuseComponents: must have at most ${MAX_TASK_REUSE_COMPONENTS} entries`,
+        `contract.tasks[0].acceptanceCriteria[0]: must be at most ${MAX_TASK_ACCEPTANCE_CRITERION_LENGTH} chars`,
+      ])
+    );
+    expect(inspection.errors).toHaveLength(2);
+    expect(inspection.issues.map((issue) => issue.path)).toEqual([
+      "contract.tasks[0].reuseComponents",
+      "contract.tasks[0].acceptanceCriteria",
+    ]);
+    expect(() => validatePlannedTasks([task()])).not.toThrow();
+    expect(inspectPlannedTasks([task()]).issues).toEqual([]);
   });
 
   test("contract validation and clamp preserve in-scope task ownership", () => {

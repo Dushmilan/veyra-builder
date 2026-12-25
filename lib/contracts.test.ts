@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   checkContractScope,
   clampTaskContract,
+  inspectTaskContract,
   matchesPathPattern,
   validateTaskContract,
   type TaskContract,
@@ -92,6 +93,40 @@ describe("validateTaskContract", () => {
     for (const bad of [null, "not a spec", []]) {
       expect(() => validateTaskContract({ ...base(), appSpec: bad })).toThrow(/contract\.appSpec:/);
     }
+  });
+
+  test("inspectTaskContract collects all schema errors while validateTaskContract throws the first", () => {
+    const invalid = {
+      ...base(),
+      objective: 42,
+      requirements: "nope",
+      exclusions: null,
+      tasks: [{ id: "BAD ID" }],
+    };
+    const inspection = inspectTaskContract(invalid);
+    expect(inspection.contract).toBeNull();
+    expect(inspection.errors).toEqual(
+      expect.arrayContaining([
+        "contract.objective: must be a string",
+        "contract.requirements: must be an array of strings",
+        "contract.exclusions: must be an array of strings",
+        expect.stringContaining("contract.tasks[0].id: must be a lowercase slug"),
+      ])
+    );
+    expect(inspection.issues.map((issue) => issue.path)).toEqual(
+      expect.arrayContaining([
+        "contract.objective",
+        "contract.requirements",
+        "contract.exclusions",
+        "contract.tasks[0].id",
+      ])
+    );
+    expect(() => validateTaskContract(invalid)).toThrow(/contract\.objective/);
+
+    const valid = inspectTaskContract(base());
+    expect(valid.errors).toEqual([]);
+    expect(valid.issues).toEqual([]);
+    expect(valid.contract).toEqual(base());
   });
 });
 

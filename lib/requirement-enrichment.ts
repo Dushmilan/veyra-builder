@@ -255,12 +255,13 @@ export function buildRequirementEnrichmentPrompt(
     "Rules (mandatory):",
     "- Do NOT invent requirements or business facts.",
     "- Each statement has `source`: `explicit` (stated by the customer in REQUIREMENT SOURCE INPUT), `inferred` (a reading of the request that needs verification), `baseline` (existing app/business context), or `unresolved` (missing information). Never emit `confirmed` — only customer answers can confirm a statement.",
-    "- Every `inferred` or `baseline` statement MUST carry `evidence` that references a concrete item present in REQUIREMENT CONTEXT DATA (for example `app-spec.entities.bookings`, `app-spec.entities.bookings.fields.booking_date`, `brief.businessDescription`, `profile.businessType`, `/bookings`, or `project-context`). If you cannot cite it, do not claim it.",
+    "- Every `inferred` or `baseline` statement MUST carry `evidence` that references a concrete item present in REQUIREMENT CONTEXT DATA (for example `business.businessDescription`, `business.businessType`, `app-spec.entities.bookings`, `app-spec.entities.bookings.fields.booking_date`, `/bookings`, or `project-context`). If you cannot cite it, do not claim it.",
+    "- Every element of `intent`, `businessContext`, `expectedBehavior`, `constraints`, `acceptanceCriteria`, and `scope.pages` / `scope.entities` / `scope.workflows` MUST be an object with `value` and `source` (and `evidence` when required). Never emit bare strings or any other non-object shape in these arrays.",
     "- Cover the six dimensions: intent, business context, expected behavior, scope (area/pages/entities/workflows), constraints, acceptance criteria. Empty arrays are fine when the input does not support a dimension.",
     "- Ask targeted clarification questions only when the missing answer materially changes implementation. Mark those `blocking: true` (at most 3). Optional gaps are `blocking: false`. Each clarification has a lowercase id (`[a-z0-9_-]`), a question, `whyItMatters`, and a `dimension` (`intent|businessContext|expectedBehavior|constraints|acceptanceCriteria`). Clarifications are always `status: \"open\"`.",
     "- Prefer concrete scope over vague areas: when the request names an area (e.g. checkout), resolve it to concrete pages/entities from the context and tag those statements `inferred` with evidence.",
-    "- Respond with ONLY a single JSON object matching this shape (no prose, no markdown fences):",
-    '{"intent":[{"value":"string","source":"explicit|inferred|baseline|unresolved","evidence":"string?"}],"businessContext":[],"expectedBehavior":[],"scope":{"area":"string?","pages":[],"entities":[],"workflows":[]},"constraints":[],"acceptanceCriteria":[],"clarifications":[{"id":"string","question":"string","whyItMatters":"string","blocking":true,"dimension":"expectedBehavior","status":"open"}]}',
+    "- Respond with ONLY a single JSON object matching this shape (no prose, no markdown fences; every listed array element is an object, never a bare string):",
+    '{"intent":[{"value":"string","source":"explicit|inferred|baseline|unresolved","evidence":"string?"}],"businessContext":[],"expectedBehavior":[],"scope":{"area":"string?","pages":[{"value":"string","source":"explicit|inferred|baseline|unresolved","evidence":"string?"}],"entities":[{"value":"string","source":"explicit|inferred|baseline|unresolved","evidence":"string?"}],"workflows":[{"value":"string","source":"explicit|inferred|baseline|unresolved","evidence":"string?"}]},"constraints":[],"acceptanceCriteria":[],"clarifications":[{"id":"string","question":"string","whyItMatters":"string","blocking":true,"dimension":"expectedBehavior","status":"open"}]}',
     "",
     ...formatRequirementContextBlock(context),
     "",
@@ -425,12 +426,21 @@ export function isEnrichmentLlmConfigured(
   }
 }
 
+export function resolveEnrichmentBudget(
+  env: Partial<NodeJS.ProcessEnv> = process.env
+): number {
+  const raw = env.BUILDER_ENRICHMENT_BUDGET_TOKENS;
+  if (raw === undefined || raw.trim() === "") return ENRICHMENT_LIMITS.budgetTokens;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : ENRICHMENT_LIMITS.budgetTokens;
+}
+
 async function defaultRunner(prompt: string, ctx: { slug: string }): Promise<unknown> {
   const { runAgent } = await import("../worker/agent");
   const result = await runAgent({
     slug: ctx.slug,
     prompt,
-    budget: ENRICHMENT_LIMITS.budgetTokens,
+    budget: resolveEnrichmentBudget(),
     role: "plan",
     stage: "enrich",
   });

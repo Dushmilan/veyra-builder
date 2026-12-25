@@ -127,6 +127,29 @@ describe("context formatting and grounding", () => {
     expect(evidenceIsGrounded("", index)).toBe(false);
   });
 
+  test("evidence index includes actual business context paths", () => {
+    const context = sampleContext();
+    const index = buildEvidenceIndex(context);
+    expect(index.has("business.businessdescription")).toBe(true);
+    expect(index.has("business.businesstype")).toBe(true);
+    expect(index.has("business.name")).toBe(true);
+    expect(index.has("business.slug")).toBe(true);
+    expect(index.has("business.visualdirection")).toBe(true);
+    expect(index.has("business.setupdatasummary")).toBe(true);
+    expect(evidenceIsGrounded("business.businessDescription", index)).toBe(true);
+    expect(evidenceIsGrounded("business.businessType", index)).toBe(true);
+    expect(evidenceIsGrounded("business.inventedField", index)).toBe(false);
+
+    const minimal: RequirementContextData = {
+      ...context,
+      business: { name: "BookWell", slug: "bookwell" },
+    };
+    const minimalIndex = buildEvidenceIndex(minimal);
+    expect(minimalIndex.has("business.name")).toBe(true);
+    expect(minimalIndex.has("business.businessdescription")).toBe(false);
+    expect(evidenceIsGrounded("business.businessDescription", minimalIndex)).toBe(false);
+  });
+
   test("context hash is stable for identical context", () => {
     expect(requirementContextHash(sampleContext())).toBe(requirementContextHash(sampleContext()));
     const other = sampleContext();

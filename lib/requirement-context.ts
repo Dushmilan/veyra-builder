@@ -336,6 +336,11 @@ export function buildEvidenceIndex(context: RequirementContextData): Set<string>
     const normalized = token.trim().toLowerCase();
     if (normalized.length >= 3) tokens.add(normalized);
   };
+  // Actual context paths shown to the enricher (business.*), plus legacy
+  // profile.*/brief.* aliases so existing evidence strings still ground.
+  for (const [key, value] of Object.entries(context.business)) {
+    if (typeof value === "string" && value.trim().length > 0) add(`business.${key}`);
+  }
   add("profile.businessname");
   add("profile.businesstype");
   add("profile.tagline");

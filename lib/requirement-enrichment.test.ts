@@ -6,6 +6,7 @@ import {
   fallbackStructuredRequirement,
   feedbackRequirementSource,
   isEnrichmentLlmConfigured,
+  resolveEnrichmentBudget,
   specRequirementSource,
   validateEnrichmentOutput,
   type RequirementSourceInput,
@@ -176,6 +177,16 @@ describe("buildRequirementEnrichmentPrompt", () => {
     expect(prompt).toContain('"Add a way to reschedule bookings."');
     expect(prompt).toContain("app-spec.entities.bookings");
   });
+
+  test("shows object-shaped scope entries and forbids bare strings", () => {
+    const prompt = buildRequirementEnrichmentPrompt(context, specSource);
+    expect(prompt).toContain("business.businessDescription");
+    expect(prompt).toContain("business.businessType");
+    expect(prompt).toContain("Never emit bare strings");
+    expect(prompt).toContain('"pages":[{"value":"string"');
+    expect(prompt).toContain('"entities":[{"value":"string"');
+    expect(prompt).toContain('"workflows":[{"value":"string"');
+  });
 });
 
 describe("validateEnrichmentOutput", () => {
@@ -208,6 +219,33 @@ describe("validateEnrichmentOutput", () => {
     (missingEvidence.intent as unknown[]).push({ value: "Guessed", source: "inferred" });
     expect(() => validateEnrichmentOutput(missingEvidence, context)).toThrow(
       /evidence is required/
+    );
+  });
+
+  test("accepts business context evidence paths from the actual context", () => {
+    const grounded = validModelOutput();
+    grounded.businessContext = [
+      { value: "Serves a booking business", source: "baseline", evidence: "business.businessDescription" },
+      { value: "Business type is services", source: "baseline", evidence: "business.businessType" },
+    ];
+    const req = validateEnrichmentOutput(grounded, context);
+    expect(req.businessContext[0]).toMatchObject({
+      source: "baseline",
+      evidence: "business.businessDescription",
+    });
+  });
+
+  test("rejects bare strings in scope arrays", () => {
+    const barePages = validModelOutput();
+    (barePages.scope as Record<string, unknown>).pages = ["/bookings"];
+    expect(() => validateEnrichmentOutput(barePages, context)).toThrow(
+      /requirement\.scope\.pages\[0\] must be an object/
+    );
+
+    const bareEntities = validModelOutput();
+    (bareEntities.scope as Record<string, unknown>).entities = ["bookings"];
+    expect(() => validateEnrichmentOutput(bareEntities, context)).toThrow(
+      /requirement\.scope\.entities\[0\] must be an object/
     );
   });
 
@@ -297,5 +335,14 @@ describe("enrichRequirement", () => {
     expect(isEnrichmentLlmConfigured({ BUILDER_ENRICHMENT_OFFLINE: "1" })).toBe(false);
     expect(isEnrichmentLlmConfigured({ BUILDER_ENRICHMENT_LLM: "1" })).toBe(true);
     expect(isEnrichmentLlmConfigured({ VITEST: "true" })).toBe(false);
+  });
+
+  test("enrichment budget honors a positive env override", () => {
+    expect(resolveEnrichmentBudget({})).toBe(80_000);
+    expect(resolveEnrichmentBudget({ BUILDER_ENRICHMENT_BUDGET_TOKENS: "1000000000" })).toBe(
+      1_000_000_000
+    );
+    expect(resolveEnrichmentBudget({ BUILDER_ENRICHMENT_BUDGET_TOKENS: "0" })).toBe(80_000);
+    expect(resolveEnrichmentBudget({ BUILDER_ENRICHMENT_BUDGET_TOKENS: "nope" })).toBe(80_000);
   });
 });

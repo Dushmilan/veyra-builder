@@ -4,6 +4,7 @@ import { Client, type ClientConfig } from "pg";
 import { getDb, runMigrations } from "./db";
 import { assertValidSlug, ensureMirror, ensureWorktree, resolveSourceSha, sourceRef, veyraPath, worktreePathFor } from "./git";
 import { allocatePorts } from "./ports";
+import { recordProvisionedBaselineLineage } from "./baseline-evolution";
 
 export interface DatabaseInfo {
   dbName: string;
@@ -317,7 +318,7 @@ export function writeEnvFile(worktree: string, vars: Record<string, string>): st
 export async function provisionOrg(slug: string, kind = "preview"): Promise<ProvisionedOrg> {
   assertValidSlug(slug);
   runMigrations();
-  const { path: worktree, branch } = ensureWorktree(slug);
+  const { path: worktree, branch, baselineCommit } = ensureWorktree(slug);
   const { dbName, appUrl } = await provisionDatabase(slug);
   const { apiPort, webPort } = allocatePorts(slug, kind);
   const databaseUrl = appDatabaseUrl(dbName);
@@ -330,6 +331,19 @@ export async function provisionOrg(slug: string, kind = "preview"): Promise<Prov
     VEYRA_ENV_PREFIX: envPrefixFor(slug),
     WEB_PORT: String(webPort),
   });
+  try {
+    const org = getDb()
+      .prepare("SELECT id FROM organizations WHERE slug = ?")
+      .get(slug) as { id: number } | undefined;
+    recordProvisionedBaselineLineage({
+      slug,
+      organizationId: org?.id ?? null,
+      baselineCommit,
+    });
+  } catch {
+    // Baseline lineage is traceability metadata; provisioning must not fail
+    // because the builder DB is unavailable or git metadata is missing.
+  }
   return { slug, dbName, appUrl, worktree, branch, apiPort, webPort, envFile, databaseUrl };
 }
 

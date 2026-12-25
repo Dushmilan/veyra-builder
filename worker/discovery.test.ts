@@ -481,6 +481,55 @@ describe("discoverAppBlueprint", () => {
     ).rejects.toThrow(/invalid blueprint.*specVersion/);
   });
 
+  test("bounded contract repair is opt-in and repairs invalid groupBy output", async () => {
+    const invalid = customBlueprint("clients");
+    invalid.spec.entities[0].fields.push({
+      key: "status",
+      label: "Status",
+      type: "text",
+    });
+    invalid.spec.entities[0].views = [
+      { key: "all", name: "All clients", type: "board", groupBy: "status" },
+    ];
+    const valid = customBlueprint("clients");
+    const prompts: string[] = [];
+    const runner = discoveryRunner((prompt) => {
+      prompts.push(prompt);
+      return JSON.stringify(prompts.length === 1 ? invalid : valid);
+    });
+    delete process.env.BUILDER_DISCOVERY_REPAIR;
+    await expect(
+      discoverAppBlueprint(
+        {
+          description: "A simple client directory with names and emails.",
+          profile: { businessName: "Clients Co", businessType: "services", tagline: "" },
+        },
+        runner
+      )
+    ).rejects.toThrow(/groupBy field "status" must be a workflow\/select field/);
+    expect(prompts).toHaveLength(1);
+
+    prompts.length = 0;
+    process.env.BUILDER_DISCOVERY_REPAIR = "on";
+    process.env.BUILDER_DISCOVERY_REPAIR_ATTEMPTS = "1";
+    try {
+      const result = await discoverAppBlueprint(
+        {
+          description: "A simple client directory with names and emails.",
+          profile: { businessName: "Clients Co", businessType: "services", tagline: "" },
+        },
+        runner
+      );
+      expect(result.spec.entities.map((e) => e.key)).toEqual(["clients"]);
+      expect(prompts).toHaveLength(2);
+      expect(prompts[1]).toContain("CONTRACT VALIDATION ISSUES");
+      expect(prompts[1]).toContain('groupBy field "status" must be a workflow/select field');
+    } finally {
+      delete process.env.BUILDER_DISCOVERY_REPAIR;
+      delete process.env.BUILDER_DISCOVERY_REPAIR_ATTEMPTS;
+    }
+  });
+
   test("wraps runner failures in a clear error", async () => {
     await expect(
       discoverAppBlueprint(input, async () => {

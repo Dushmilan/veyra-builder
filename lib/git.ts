@@ -472,28 +472,43 @@ export function assertValidWorktreeGitState(
  * actionable diagnostic rather than silently running the agent in a standalone
  * repository.
  */
-export function ensureWorktree(slug: string): { path: string; branch: string } {
+export interface EnsureWorktreeResult {
+  path: string;
+  branch: string;
+  /** True when this call created the linked worktree. */
+  created: boolean;
+  /**
+   * Baseline commit a freshly created branch was started from. Null for an
+   * existing worktree/branch whose original baseline is not recoverable here
+   * (the org branch may already contain generated application commits).
+   */
+  baselineCommit: string | null;
+}
+
+export function ensureWorktree(slug: string): EnsureWorktreeResult {
   assertValidSlug(slug);
   const mirror = ensureMirror();
   const branch = branchFor(slug);
   const path = worktreePathFor(slug);
   if (registeredWorktree(mirror, path)) {
     assertValidWorktreeGitState(slug, { mirror });
-    return { path, branch };
+    return { path, branch, created: false, baselineCommit: null };
   }
   if (existsSync(path)) {
     throw new Error(
       `worktree path ${path} exists but is not registered in ${mirror}; remove it and retry`
     );
   }
+  let baselineCommit: string | null = null;
   if (branchExists(mirror, branch)) {
     git(["--git-dir", mirror, "worktree", "add", path, branch]);
   } else {
     const base = resolveSourceSha(mirror);
     git(["--git-dir", mirror, "worktree", "add", path, "-b", branch, base]);
+    baselineCommit = base;
   }
   assertValidWorktreeGitState(slug, { mirror });
-  return { path, branch };
+  return { path, branch, created: true, baselineCommit };
 }
 
 export interface WorktreeSnapshot {

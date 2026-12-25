@@ -364,7 +364,11 @@ describe("review target canonicalization", () => {
     expect(() => resolveReviewTargets(contractWith(["settings", "bogus-page"]), "acme")).toThrow(ReviewTargetError);
     expect(() => resolveReviewTargets(contractWith(["settings", "bogus-page"]), "acme")).toThrow(/bogus-page/);
     expect(() =>
-      resolveReviewTargets(contractWith(["/orgs/[orgId]/app/unknown_entity"]), "clinic", { spec: sampleSpec })
+      resolveReviewTargets(
+        contractWith(["/orgs/[orgId]/app/unknown_entity/[recordId]"]),
+        "clinic",
+        { spec: sampleSpec }
+      )
     ).toThrow(/unknown_entity/);
     const detailed = resolveReviewTargetsDetailed(contractWith(["not a real page"]), "acme");
     expect(detailed.rejected).toHaveLength(1);

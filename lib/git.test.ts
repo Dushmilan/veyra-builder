@@ -131,6 +131,8 @@ describe("worktree baselines", () => {
 
     const a = ensureWorktree("acme");
     expect(a.branch).toBe(branchFor("acme"));
+    expect(a.created).toBe(true);
+    expect(a.baselineCommit).toBe(sha);
     expect(git(["rev-parse", "HEAD"], a.path)).toBe(sha);
 
     // Source advances; a second provision of the same slug is a no-op.
@@ -138,10 +140,14 @@ describe("worktree baselines", () => {
     const sha2 = git(["rev-parse", "HEAD"], src);
     const a2 = ensureWorktree("acme");
     expect(a2.path).toBe(a.path);
+    expect(a2.created).toBe(false);
+    expect(a2.baselineCommit).toBeNull();
     expect(git(["rev-parse", "HEAD"], a2.path)).toBe(sha);
 
     // But a NEW org branches from the new SHA.
     const b = ensureWorktree("globex");
+    expect(b.created).toBe(true);
+    expect(b.baselineCommit).toBe(sha2);
     expect(git(["rev-parse", "HEAD"], b.path)).toBe(sha2);
   });
 });

@@ -3,6 +3,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateAppSpec, type AppSpec } from "./app-spec";
 import { prepareSeedRowsForSpec } from "./app-apply";
+import {
+  ARCHITECTURE_DECISIONS_PATH,
+  stableArchitectureJson,
+  validateArchitectureDecisions,
+} from "./architecture-policy";
 import type { BriefRevision } from "./customization-brief";
 import type { TaskContract } from "./contracts";
 
@@ -39,6 +44,7 @@ export interface MaterializeAppSpecResult {
   error?: string;
   specStatus: MaterializeFileStatus;
   seedStatus: MaterializeFileStatus;
+  architectureStatus: MaterializeFileStatus;
   files: string[];
   conflicts: string[];
   specHash?: string;
@@ -47,6 +53,14 @@ export interface MaterializeAppSpecResult {
 
 const SPEC_PATH = "app-spec/app.json";
 const SEED_PATH = "app-spec/seed.json";
+
+function sameArchitectureFile(existingRaw: string, expected: unknown): boolean {
+  try {
+    return stableArchitectureJson(JSON.parse(existingRaw)) === stableArchitectureJson(expected);
+  } catch {
+    return false;
+  }
+}
 
 function stableJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -103,6 +117,7 @@ const emptyResult = (
   ...(reason ? { reason } : {}),
   specStatus: "skipped",
   seedStatus: "skipped",
+  architectureStatus: "skipped",
   files: [],
   conflicts: [],
   ...extra,
@@ -157,15 +172,29 @@ export function materializeAppSpecInWorktree(
     id: row.id,
     data: row.data,
   }));
+  let architectureJson: string | null = null;
+  let architectureArtifact: unknown = null;
+  if (input.contract?.architectureDecisions !== undefined) {
+    const inspected = validateArchitectureDecisions(input.contract.architectureDecisions);
+    if (!inspected.ok || !inspected.artifact) {
+      return emptyResult("failed", "invalid architecture decisions for materialization", {
+        error: inspected.issues.map((issue) => issue.message).join("; "),
+      });
+    }
+    architectureArtifact = inspected.artifact;
+    architectureJson = `${JSON.stringify(inspected.artifact, null, 2)}\n`;
+  }
   const specJson = `${JSON.stringify(spec, null, 2)}\n`;
   const seedJson = `${JSON.stringify(canonicalSeed, null, 2)}\n`;
 
   const specPath = join(input.worktree, SPEC_PATH);
   const seedPath = join(input.worktree, SEED_PATH);
+  const architecturePath = join(input.worktree, ARCHITECTURE_DECISIONS_PATH);
   const files: string[] = [];
   const conflicts: string[] = [];
   let specStatus: MaterializeFileStatus = "skipped";
   let seedStatus: MaterializeFileStatus = "skipped";
+  let architectureStatus: MaterializeFileStatus = "skipped";
 
   try {
     mkdirSync(join(input.worktree, "app-spec"), { recursive: true });
@@ -196,6 +225,22 @@ export function materializeAppSpecInWorktree(
       seedStatus = "written";
       files.push(SEED_PATH);
     }
+
+    if (architectureJson !== null) {
+      if (existsSync(architecturePath)) {
+        const existing = readFileSync(architecturePath, "utf8");
+        if (sameArchitectureFile(existing, architectureArtifact)) {
+          architectureStatus = "unchanged";
+        } else {
+          architectureStatus = "conflict";
+          conflicts.push(ARCHITECTURE_DECISIONS_PATH);
+        }
+      } else {
+        writeFileSync(architecturePath, architectureJson, "utf8");
+        architectureStatus = "written";
+        files.push(ARCHITECTURE_DECISIONS_PATH);
+      }
+    }
   } catch (err) {
     return {
       ok: false,
@@ -204,6 +249,7 @@ export function materializeAppSpecInWorktree(
       error: err instanceof Error ? err.message : String(err),
       specStatus,
       seedStatus,
+      architectureStatus,
       files,
       conflicts,
     };
@@ -222,6 +268,7 @@ export function materializeAppSpecInWorktree(
       : {}),
     specStatus,
     seedStatus,
+    architectureStatus,
     files,
     conflicts,
     specHash: `sha256:${createHash("sha256").update(specJson).digest("hex")}`,

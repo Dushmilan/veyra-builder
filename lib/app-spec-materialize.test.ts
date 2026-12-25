@@ -3,6 +3,12 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { materializeAppSpecInWorktree } from "./app-spec-materialize";
+import {
+  ARCHITECTURE_DECISIONS_PATH,
+  ARCHITECTURE_DECISIONS_SCHEMA,
+  BASELINE_REFERENCE_POLICY_VERSION,
+  type ArchitectureDecisions,
+} from "./architecture-policy";
 import { appSeedId } from "./app-apply";
 import type { BriefRevision } from "./customization-brief";
 import type { AppSpec } from "./app-spec";
@@ -176,6 +182,62 @@ describe("deterministic app-spec materialization", () => {
     expect(res.ok).toBe(true);
     expect(JSON.parse(readFileSync(join(dir, "app-spec", "app.json"), "utf8")).app.name).toBe(
       "Contract Spec"
+    );
+  });
+
+  test("materializes contract architecture decisions canonically and conflicts instead of overwriting", () => {
+    const dir = worktree();
+    const decisions: ArchitectureDecisions = {
+      schema: ARCHITECTURE_DECISIONS_SCHEMA,
+      policyVersion: BASELINE_REFERENCE_POLICY_VERSION,
+      baselineRef: "feat/builder-prereqs",
+      decisions: [
+        {
+          id: "replace-collab",
+          component: "baseline_collaboration_ui",
+          treatment: "replace",
+          requirementRefs: ["brief:scheduling"],
+          justification: "Generic collaboration UI does not fit appointment scheduling.",
+          consequences: "Dedicated scheduling routes replace generic task/list surfaces.",
+          paths: ["frontend/app/(app)/orgs/[orgId]/schedule/**"],
+        },
+      ],
+    };
+    const contract = {
+      objective: "x",
+      requirements: [],
+      affectedPages: [],
+      reuseComponents: [],
+      allowedPaths: ["frontend/**", "app-spec/**"],
+      protectedPaths: [],
+      exclusions: [],
+      acceptanceCriteria: [],
+      testRequirements: [],
+      architectureDecisions: decisions,
+    };
+    const res = materializeAppSpecInWorktree(input(dir, { contract }));
+    expect(res.ok).toBe(true);
+    expect(res.architectureStatus).toBe("written");
+    expect(res.files).toEqual(["app-spec/app.json", "app-spec/seed.json", ARCHITECTURE_DECISIONS_PATH]);
+    expect(JSON.parse(readFileSync(join(dir, ARCHITECTURE_DECISIONS_PATH), "utf8"))).toEqual(decisions);
+
+    const second = materializeAppSpecInWorktree(input(dir, { contract }));
+    expect(second.ok).toBe(true);
+    expect(second.status).toBe("unchanged");
+    expect(second.architectureStatus).toBe("unchanged");
+    expect(second.files).toEqual([]);
+
+    const original = readFileSync(join(dir, ARCHITECTURE_DECISIONS_PATH), "utf8");
+    const conflicting = JSON.parse(original) as ArchitectureDecisions;
+    conflicting.decisions[0].justification = "Human edited justification";
+    writeFileSync(join(dir, ARCHITECTURE_DECISIONS_PATH), JSON.stringify(conflicting, null, 2), "utf8");
+    const conflict = materializeAppSpecInWorktree(input(dir, { contract }));
+    expect(conflict.ok).toBe(false);
+    expect(conflict.status).toBe("conflict");
+    expect(conflict.architectureStatus).toBe("conflict");
+    expect(conflict.conflicts).toContain(ARCHITECTURE_DECISIONS_PATH);
+    expect(readFileSync(join(dir, ARCHITECTURE_DECISIONS_PATH), "utf8")).toContain(
+      "Human edited justification"
     );
   });
 });

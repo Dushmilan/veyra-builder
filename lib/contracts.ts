@@ -1,6 +1,10 @@
 import { isProtectedPath } from "./diffguard";
 import { validateAppSpec, type AppSpec } from "./app-spec";
 import {
+  validateArchitectureDecisions,
+  type ArchitectureDecisions,
+} from "./architecture-policy";
+import {
   inspectPlannedTasks,
   type ContractValidationIssue,
   type PlannedTask,
@@ -42,6 +46,13 @@ export interface TaskContract {
    * test descriptors. Absent means one implicit task wrapping the contract.
    */
   tasks?: PlannedTask[];
+  /**
+   * Optional baseline transformation decisions (Baseline-as-Reference
+   * Architecture Policy v1.0.0). Validated deterministically; decisions
+   * touching protected invariants require explicit recorded approval before
+   * execution.
+   */
+  architectureDecisions?: ArchitectureDecisions;
 }
 
 /**
@@ -161,6 +172,14 @@ export function inspectTaskContract(input: unknown): TaskContractInspection {
     issues.push(...inspected.issues);
     if (inspected.tasks) tasks = inspected.tasks;
   }
+  let architectureDecisions: ArchitectureDecisions | undefined;
+  if (body.architectureDecisions !== undefined) {
+    const inspected = validateArchitectureDecisions(body.architectureDecisions);
+    for (const issue of inspected.issues) {
+      pushIssue(`contract.${issue.path}`, `contract.${issue.message}`);
+    }
+    if (inspected.ok && inspected.artifact) architectureDecisions = inspected.artifact;
+  }
   const errors = issues.map((issue) => issue.message);
   if (errors.length > 0) return { contract: null, errors, issues };
   return {
@@ -176,6 +195,7 @@ export function inspectTaskContract(input: unknown): TaskContractInspection {
       testRequirements,
       ...(appSpec !== undefined ? { appSpec } : {}),
       ...(tasks !== undefined ? { tasks } : {}),
+      ...(architectureDecisions !== undefined ? { architectureDecisions } : {}),
     },
     errors: [],
     issues: [],
@@ -278,6 +298,9 @@ export function clampTaskContract(c: TaskContract): TaskContract {
     acceptanceCriteria: [...c.acceptanceCriteria],
     testRequirements: [...c.testRequirements],
     ...(c.appSpec !== undefined ? { appSpec: c.appSpec } : {}),
+    ...(c.architectureDecisions !== undefined
+      ? { architectureDecisions: c.architectureDecisions }
+      : {}),
   };
   if (c.tasks !== undefined) {
     clamped.tasks = c.tasks.map((task) => {

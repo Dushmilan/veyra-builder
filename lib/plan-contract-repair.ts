@@ -18,6 +18,7 @@ export const TOP_LEVEL_FIELD_KEYS = [
   "testRequirements",
   "appSpec",
   "tasks",
+  "architectureDecisions",
 ] as const;
 
 export const TASK_FIELD_KEYS = [
@@ -61,6 +62,13 @@ export function normalizeRepairCellPath(issuePath: string): string | null {
     ? trimmed.slice("contract.".length)
     : trimmed;
   if (TOP_LEVEL_FIELDS.has(cell)) return cell;
+  // Nested validation issues inside a top-level field (e.g.
+  // architectureDecisions.decisions[0].justification) are repaired at the
+  // top-level cell boundary.
+  const topLevelPrefix = /^([A-Za-z][A-Za-z0-9]*)[.\[]/.exec(cell);
+  if (topLevelPrefix && TOP_LEVEL_FIELDS.has(topLevelPrefix[1]) && topLevelPrefix[1] !== "tasks") {
+    return topLevelPrefix[1];
+  }
   if (/^tasks\[\d+\]$/.test(cell)) return cell;
   const taskField = /^tasks\[(\d+)\]\.([A-Za-z]+)$/.exec(cell);
   if (taskField && TASK_FIELDS.has(taskField[2])) return cell;

@@ -4,6 +4,7 @@ import type { TaskContract } from "../lib/contracts";
 import { dataDir } from "../lib/git";
 import type { AcceptanceReport } from "../lib/acceptance-checks";
 import { runAgent, type AgentResult, type RunAgentArgs } from "./agent";
+import { formatQualityEvaluationRubricPrompt } from "../lib/architecture-policy";
 import {
   applyContextDedup,
   type ContextDedupVariant,
@@ -251,7 +252,7 @@ function buildReviewPrompt(
 ): string {
   const lines: string[] = [];
   lines.push(
-    "You are the visual review stage of a software delivery pipeline. The attached images are, in order, first the REFERENCE screenshots (previous approved version) and then the CANDIDATE screenshots (new build under review). Judge the candidate against its paired reference and against the task contract below."
+    "You are the review stage of a software delivery pipeline. The attached images are, in order, first the REFERENCE screenshots (previous approved version, for regression detection only) and then the CANDIDATE screenshots (new build under review). Judge the candidate against the task contract, business requirements and approved architecture decisions. The VEYRA baseline is a reference architecture, not a required architecture: divergence from the baseline is not a defect, and similarity to the baseline, changed-file counts or visual difference are not quality evidence."
   );
   lines.push("");
   lines.push(
@@ -293,12 +294,15 @@ function buildReviewPrompt(
   lines.push("REVIEW CRITERIA");
   lines.push(
     [
-      "- Does the candidate satisfy the contract objective, requirements, and acceptance criteria as rendered?",
-      "- Versus the paired reference (where one exists): flag layout, spacing, alignment, typography, or color regressions; missing, duplicated, broken, or distorted elements; and content that changed unexpectedly.",
+      "- Does the candidate satisfy the contract objective, requirements, acceptance criteria and approved architecture decisions as rendered?",
+      "- Versus the paired reference (previous approved version, where one exists): flag regressions in previously approved behavior or content only where the contract or requirements require preserving it. Do not flag intentional architecture/UI/navigation changes from the current contract as defects merely because they differ from the previous version or the baseline.",
       "- Flag visual defects on any screenshot: overlapping or clipped elements, overflowing or cut-off text, broken images/icons, unreadable low-contrast text, misaligned controls, and layouts that break at the captured viewport (desktop or mobile).",
-      "- When contract.appSpec.app.theme is present, judge whether the candidate visibly applies that theme: background, surface, and accent colors; readable text contrast; typography character; density; and corner radius. Missing, unapplied, or mismatched app.theme is a high or critical visual defect (especially when the screenshot still shows the baseline palette).",
+      "- When contract.appSpec.app.theme is present, judge whether the candidate visibly applies that required theme: background, surface, and accent colors; readable text contrast; typography character; density; and corner radius. Missing, unapplied, or mismatched app.theme is a high or critical visual defect when the contract requires it; an unrelated baseline palette is not itself a defect.",
       "- Judge only what is visible: do not speculate about behavior that a screenshot cannot show, and do not report a defect you cannot point to in a specific candidate screenshot.",
       "- Distinguish app defects from environment/evidence failures: when console/network/page errors or capture evidence indicate the environment (not the app) broke rendering, say so explicitly rather than blaming the candidate UI.",
+      "- Evaluate business fit using the rubric below. A large architectural deviation from the baseline is not automatically good, and a small deviation is not automatically bad.",
+      "",
+      formatQualityEvaluationRubricPrompt(),
     ].join("\n")
   );
   lines.push("");

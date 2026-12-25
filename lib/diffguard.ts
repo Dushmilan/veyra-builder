@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { ensureMirror } from "./git";
+import { isProtectedInvariantPath } from "./architecture-policy";
 
 /**
  * Diff guard for Task 5 validation gates.
@@ -87,6 +88,14 @@ export function isProtectedPath(path: string, status = "M"): boolean {
   for (const dir of PROTECTED_DIRS) {
     if (p === dir.slice(0, -1) || p.startsWith(dir)) return true;
   }
+  const appendMigration =
+    (p === "backend/migrations" || p.startsWith(MIGRATIONS_DIR)) &&
+    status.toUpperCase() === "A";
+  // Baseline-as-Reference Architecture Policy: protected platform invariant
+  // paths cannot be touched by ordinary business-application changes. New
+  // migration files stay append-only and are handled by the migration rule
+  // below plus the destructive-SQL scan.
+  if (!appendMigration && isProtectedInvariantPath(p)) return true;
   // backend/migrations/ is append-only: new files pass (SQL-scanned), but
   // touching a landed file is a protected-path violation.
   if (p === "backend/migrations" || p.startsWith(MIGRATIONS_DIR)) {

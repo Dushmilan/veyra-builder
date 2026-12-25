@@ -153,6 +153,7 @@ export const CONTRACT_DECISION_FIELDS = [
   "acceptanceCriteria",
   "testRequirements",
   "appSpec",
+  "architectureDecisions",
 ] as const;
 
 export const TASK_DECISION_FIELDS = [

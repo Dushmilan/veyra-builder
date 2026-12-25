@@ -403,6 +403,20 @@ type RawPageResolution =
   | { ok: false; reason: string }
   | null;
 
+/**
+ * Resolve a concrete business-specific route under the org shell (for example
+ * `/orgs/[orgId]/billing` or `/orgs/[orgId]/app/invoices`). Placeholder or
+ * traversal segments stay fail-closed.
+ */
+function resolveCustomOrgRoute(rest: string[], ctx: ReviewTargetContext): RawPageResolution {
+  if (rest.length === 0) return null;
+  if (!rest.every((segment) => /^[A-Za-z0-9._-]+$/.test(segment))) return null;
+  if (rest.some((segment) => segment === "." || segment === "..")) return null;
+  const path = `/orgs/${seededOrgId(ctx.slug)}/${rest.join("/")}`;
+  const key = `custom:${rest.map((segment) => segment.toLowerCase()).join("/")}`;
+  return { ok: true, targets: [{ key, path }], via: "route:custom" };
+}
+
 function resolveRoutePage(raw: string, ctx: ReviewTargetContext): RawPageResolution {
   const route = extractRoutePath(raw);
   if (!route) return null;
@@ -474,6 +488,20 @@ function resolveRoutePage(raw: string, ctx: ReviewTargetContext): RawPageResolut
         return { ok: true, targets: entityTargetsForKeys(ctx, exactEntityKeys), via: "route:entity" };
       }
       if (ctx.hasSpec) {
+        // Generated pages (for example setup) are explicit single-segment
+        // routes; nested paths under them are not canonical.
+        if (rest.length > 2 && generatedAppPageForSegment(literal)) {
+          return {
+            ok: false,
+            reason: `route ${JSON.stringify(route)} is not a canonical review route`,
+          };
+        }
+        // Concrete non-placeholder segments under /app that are not declared
+        // App Spec entities are business-specific routes (for example
+        // /orgs/[orgId]/app/invoices) and resolve through the custom branch.
+        // Placeholder segments without an entity mapping stay fail-closed.
+        const custom = resolveCustomOrgRoute(rest, ctx);
+        if (custom) return custom;
         return {
           ok: false,
           reason: `route ${JSON.stringify(route)} names entity ${JSON.stringify(literal)} which is not declared in the App Spec`,
@@ -484,6 +512,12 @@ function resolveRoutePage(raw: string, ctx: ReviewTargetContext): RawPageResolut
       }
       return { ok: false, reason: `route ${JSON.stringify(route)} is not a canonical review route` };
     }
+    // Explicit business-specific route introduced under the org shell (for
+    // example /orgs/[orgId]/billing or /orgs/[orgId]/app/invoices). Only
+    // concrete path segments are accepted; placeholders without an App Spec
+    // entity mapping remain rejected fail-closed.
+    const custom = resolveCustomOrgRoute(rest, ctx);
+    if (custom) return custom;
     return { ok: false, reason: `route ${JSON.stringify(route)} is not a canonical review route` };
   }
 

@@ -1,0 +1,94 @@
+{
+  "schema": "veyra-harness-regression-cases-1",
+  "description": "Observed harness/agent failure classes preserved as deterministic regression fixtures. Sources are existing frozen research and benchmark evidence; no new model runs. These fixtures assert classification only and must never modify or regress frozen experiment artifacts.",
+  "cases": [
+    {
+      "id": "r008-04-bk-01-invalid-groupby",
+      "source": "docs/experiments/R-008 Phase 4 run r008-04 (operator decision cell)",
+      "message": "discovery agent returned an invalid blueprint: invalid blueprint contract: blueprint.spec.entities[0].views[0].groupBy: groupBy field \"physiotherapist\" must be a workflow/select field",
+      "domain": "agent_behavior",
+      "code": "invalid_blueprint_contract",
+      "agentAttributable": true
+    },
+    {
+      "id": "r008-04-bk-02-malformed-filter",
+      "source": "docs/experiments/R-008 Phase 4 run r008-04 (operator decision cell)",
+      "message": "discovery agent returned an invalid blueprint: invalid blueprint contract: malformed filter expression on view filter",
+      "domain": "agent_behavior",
+      "code": "invalid_blueprint_contract",
+      "agentAttributable": true
+    },
+    {
+      "id": "benchmark-demo01-tasks-seq-stagnation",
+      "source": "docs/experiments/benchmark-2026-12-25-deepseek-demo-01.md (tasks-seq integration task)",
+      "message": "agent stagnation: 61 tool calls without an edit (limit 60)",
+      "domain": "agent_behavior",
+      "code": "agent_stagnation",
+      "agentAttributable": true
+    },
+    {
+      "id": "r008-03-wall-clock-timeout",
+      "source": "docs/experiments/R-008 Phase 4 run r008-03 (300s plan timeout)",
+      "message": "openCode run exited 137 (wall-clock timeout 300s)",
+      "domain": "agent_behavior",
+      "code": "agent_timeout",
+      "agentAttributable": true
+    },
+    {
+      "id": "benchmark-demo01-review-idle-timeout",
+      "source": "docs/experiments/benchmark-2026-12-25-deepseek-demo-01.md (review visibility timeout)",
+      "message": "review idle timeout: no OpenCode events for 120000ms",
+      "domain": "agent_behavior",
+      "code": "agent_timeout",
+      "agentAttributable": true
+    },
+    {
+      "id": "r008-02-windows-sandbox-unresolved",
+      "source": "docs/experiments/R-008 Phase 4 run r008-02 (Windows sandbox resolution)",
+      "message": "cannot resolve command \"opencode\" to an absolute path — refusing to run \"opencode\" unsandboxed (install bubblewrap, or explicitly opt out with VEYRA_SANDBOX=off)",
+      "domain": "environment",
+      "code": "sandbox_command_unresolved",
+      "agentAttributable": false
+    },
+    {
+      "id": "r008-04-harness-snapshot-column",
+      "source": "docs/experiments/R-008 Phase 4 run r008-04 (harness DB snapshot crash)",
+      "message": "SqliteError: no such column: kind",
+      "domain": "harness",
+      "code": "snapshot_schema_mismatch",
+      "agentAttributable": false
+    },
+    {
+      "id": "materialization-conflict",
+      "source": "pipeline materialization guard (P0 control plane)",
+      "message": "materialization_conflict: existing file(s) differ from canonical: app-spec/seed.json",
+      "domain": "harness",
+      "code": "materialization_conflict",
+      "agentAttributable": false
+    },
+    {
+      "id": "workspace-contamination",
+      "source": "pipeline worktree guard (workspace isolation)",
+      "message": "invalid worktree git state: repository root commit detected after turn",
+      "domain": "environment",
+      "code": "workspace_state_invalid",
+      "agentAttributable": false
+    },
+    {
+      "id": "capture-preflight-infra",
+      "source": "capture preflight failure class",
+      "message": "capture preflight failed: preview server not reachable",
+      "domain": "evaluation",
+      "code": "evaluation_infrastructure",
+      "agentAttributable": false
+    },
+    {
+      "id": "discovery-operator-decision",
+      "source": "discovery unresolved operator decision path",
+      "message": "discovery requires an explicit operator decision before generation",
+      "domain": "requirement_information",
+      "code": "requirement_information_gap",
+      "agentAttributable": false
+    }
+  ]
+}

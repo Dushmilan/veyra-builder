@@ -45,6 +45,30 @@ import {
   WorkspaceMutationWatcher,
   type MutationEvent,
 } from "../lib/workspace-mutation";
+import {
+  classifyFailure,
+} from "../lib/learning/classify";
+import {
+  finishExperience,
+  isCaptureEnabled,
+  startExperience,
+  storeExperienceArtifact,
+  recordExperienceEvent,
+  setExperienceKnowledgeRefs,
+} from "../lib/learning/experience";
+import {
+  applyStrategyAppendix,
+  getActiveStrategy,
+  resolveAgentForTurn,
+} from "../lib/learning/strategies";
+import { injectKnowledgeIntoPrompt } from "../lib/learning/retrieval";
+import {
+  classifyToolName,
+  emptyProgressSignals,
+  evaluateProgress,
+  resolveProgressPolicy,
+  type ProgressCheckpoint,
+} from "../lib/learning/progress";
 
 export interface RunAgentArgs {
   slug: string;
@@ -106,6 +130,10 @@ export interface AgentResult {
   role: AgentRole;
   /** Stream/mutation telemetry for per-task accounting (optional for fakes). */
   telemetry?: AgentRunTelemetry;
+  /** agent_runs row id for this turn (learning capture correlation). */
+  agentRunId?: number;
+  /** Semantic progress checkpoint for the turn. */
+  progress?: ProgressCheckpoint;
 }
 
 /** Default guardrail limits for implement-role turns. Env 0 disables a guard. */
@@ -1039,7 +1067,7 @@ export function stageAgentAttachments(home: string, files: string[]): string[] {
  * per-run screenshot dir. The last assistant text is returned as
  * `finalText` (plan/review stage artifacts are parsed from it).
  */
-export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
+async function runAgentInternal(args: RunAgentArgs): Promise<AgentResult> {
   assertValidSlug(args.slug);
   if (!args.prompt || args.prompt.trim().length === 0) throw new Error("prompt must not be empty");
   if (!Number.isFinite(args.budget) || args.budget <= 0) {
@@ -1164,6 +1192,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     firstMutationMs: null,
     mutationPaths: [],
   };
+  const progressSignals = emptyProgressSignals();
   let mutationWatcher: WorkspaceMutationWatcher | null = null;
   const hasObservedEdit = (): boolean =>
     stats.firstEditMs !== null || stats.firstMutationMs !== null;
@@ -1340,6 +1369,8 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
         onMutation: (event: MutationEvent) => {
           stats.mutationEvents += 1;
           if (stats.firstMutationMs === null) stats.firstMutationMs = event.atMs;
+          progressSignals.mutationEvents += 1;
+          if (progressSignals.firstMutationMs === null) progressSignals.firstMutationMs = event.atMs;
           for (const path of event.paths) {
             if (!stats.mutationPaths.includes(path)) stats.mutationPaths.push(path);
           }
@@ -1410,6 +1441,13 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
         seenToolIds.add(tool.id);
       }
       stats.toolCalls += 1;
+      progressSignals.toolCalls += 1;
+      const toolKind = classifyToolName(tool.name);
+      if (toolKind === "read") progressSignals.readCalls += 1;
+      else if (toolKind === "search") progressSignals.searchCalls += 1;
+      else if (toolKind === "edit") progressSignals.editToolCalls += 1;
+      else if (toolKind === "exec") progressSignals.execCalls += 1;
+      else if (toolKind === "validation") progressSignals.validationCalls += 1;
       if (args.traceExecutionId) {
         recordToolCall(args.traceExecutionId, {
           toolCallId: tool.id ?? null,
@@ -1435,6 +1473,7 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
             stagnationTimer = null;
           }
         }
+        if (progressSignals.firstEditMs === null) progressSignals.firstEditMs = Date.now() - startedAt;
         return;
       }
       // Progress-aware implement guard: each NEW deduplicated tool event
@@ -1606,12 +1645,15 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     getDb().prepare("UPDATE agent_runs SET commit_sha = ? WHERE id = ?").run(commitSha, runId);
     finishAgentRun(runId, { status: "success", startedAt, stats });
     const finalTelemetry = effectiveEditTelemetry(stats);
+    const progress = evaluateProgress(progressSignals, resolveProgressPolicy(role));
     return {
       commitSha,
       sessionId,
       usage,
       finalText,
       role,
+      agentRunId: runId,
+      progress,
       telemetry: {
         toolCalls: stats.toolCalls,
         editToolCalls: stats.editCalls,
@@ -1655,6 +1697,13 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     } catch {
       // Telemetry is best-effort on failure paths; never mask the run error.
     }
+    try {
+      const annotated = reported as Error & { agentRunId?: number; progress?: ProgressCheckpoint };
+      annotated.agentRunId = runId;
+      annotated.progress = evaluateProgress(progressSignals, resolveProgressPolicy(role));
+    } catch {
+      // Learning correlation is best-effort.
+    }
     throw reported;
   } finally {
     stopMutationWatcher();
@@ -1665,4 +1714,169 @@ export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
     stopPoll?.();
     stopRss?.();
   }
+}
+
+function orgIdForLearning(slug: string): number | null {
+  try {
+    const row = getDb().prepare("SELECT id FROM organizations WHERE slug = ?").get(slug) as { id: number } | undefined;
+    return row?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Public agent entry point with best-effort learning capture.
+ *
+ * When capture is enabled, the wrapper resolves the active strategy version,
+ * optionally injects bounded retrieved knowledge, prepares the effective
+ * prompt, records a durable experience row and finish telemetry (including
+ * failures/timeouts/stagnation) without altering execution semantics. Any
+ * learning-store failure is swallowed; the agent turn proceeds unchanged.
+ */
+export async function runAgent(args: RunAgentArgs): Promise<AgentResult> {
+  if (!isCaptureEnabled()) return runAgentInternal(args);
+  const role: AgentRole = args.role ?? "implement";
+  const stage = args.stage ?? role;
+  const agent = resolveAgentForTurn(stage, args.attempt);
+  const startedAt = Date.now();
+  let experienceId: string | null = null;
+  let strategyVersion: string | null = null;
+  let effectiveArgs = args;
+  let preparationOverheadMs = 0;
+  let organizationId: number | null = null;
+  try {
+    const prepStart = Date.now();
+    organizationId = orgIdForLearning(args.slug);
+    const strategy = getActiveStrategy(agent);
+    strategyVersion = strategy.version;
+    experienceId = startExperience({
+      slug: args.slug,
+      organizationId,
+      iterationId: args.iterationId ?? null,
+      stage,
+      role,
+      agent,
+      taskType: stage,
+      strategyVersion,
+      model: args.model ?? modelForRole(role),
+      objective: args.prompt.slice(0, 1000),
+      metadata: {
+        attempt: args.attempt ?? null,
+        budget: args.budget,
+        timeoutMs: args.timeoutMs ?? null,
+        worktree: args.worktree ?? null,
+      },
+    });
+    let effectivePrompt = args.prompt;
+    if (process.env.BUILDER_LEARNING_RETRIEVAL) {
+      const injected = injectKnowledgeIntoPrompt({
+        prompt: effectivePrompt,
+        organizationId,
+        agent,
+        role,
+        taskType: stage,
+        objective: args.prompt.slice(0, 2000),
+        env: process.env,
+        experienceId,
+      });
+      effectivePrompt = injected.prompt;
+      if (injected.retrievedIds.length > 0) {
+        setExperienceKnowledgeRefs(experienceId, injected.retrievedIds);
+        recordExperienceEvent(experienceId, "knowledge_retrieved", {
+          ids: injected.retrievedIds,
+          tokens: injected.tokens,
+        });
+      }
+    }
+    effectivePrompt = applyStrategyAppendix(agent, effectivePrompt).prompt;
+    effectiveArgs = { ...args, prompt: effectivePrompt };
+    preparationOverheadMs = Date.now() - prepStart;
+    if (experienceId) {
+      storeExperienceArtifact({
+        experienceId,
+        organizationId,
+        kind: "prompt",
+        mime: "text/plain",
+        content: args.prompt,
+        redact: true,
+      });
+    }
+  } catch {
+    // Learning capture must never alter agent execution.
+  }
+  let result: AgentResult;
+  try {
+    result = await runAgentInternal(effectiveArgs);
+  } catch (err) {
+    try {
+      if (experienceId) {
+        const classification = classifyFailure(err);
+        const status =
+          classification.code === "agent_stagnation"
+            ? "stagnation"
+            : classification.code === "agent_timeout"
+              ? "timeout"
+              : "failed";
+        const annotated = err as { agentRunId?: number; progress?: ProgressCheckpoint };
+        finishExperience(experienceId, {
+          status,
+          outcome: status,
+          error: err,
+          agentRunId: annotated.agentRunId ?? null,
+          strategyVersion,
+          metadata: {
+            attempt: args.attempt ?? null,
+            captureOverheadMs: preparationOverheadMs,
+            progress: annotated.progress ?? null,
+          },
+        });
+        recordExperienceEvent(experienceId, "failure", {
+          message: err instanceof Error ? err.message : String(err),
+          progress: annotated.progress ?? null,
+        });
+      }
+    } catch {
+      // Never mask the agent failure.
+    }
+    throw err;
+  }
+  try {
+    if (experienceId) {
+      finishExperience(experienceId, {
+        status: "success",
+        outcome: "success",
+        inputTokens: result.usage.input,
+        outputTokens: result.usage.output,
+        totalTokens: result.usage.total,
+        toolCalls: result.telemetry?.toolCalls ?? null,
+        editCalls: result.telemetry?.effectiveEditCalls ?? null,
+        mutationEvents: result.telemetry?.mutationEvents ?? null,
+        agentRunId: result.agentRunId ?? null,
+        strategyVersion,
+        metadata: {
+          attempt: args.attempt ?? null,
+          captureOverheadMs: preparationOverheadMs,
+          progress: result.progress ?? null,
+        },
+      });
+      recordExperienceEvent(experienceId, "outcome", {
+        status: "success",
+        commitSha: result.commitSha,
+        progress: result.progress ?? null,
+      });
+      if (result.finalText) {
+        storeExperienceArtifact({
+          experienceId,
+          kind: "response",
+          mime: "text/plain",
+          content: result.finalText,
+          redact: true,
+        });
+      }
+    }
+  } catch {
+    // Best-effort finish capture.
+  }
+  return result;
 }

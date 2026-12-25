@@ -315,6 +315,44 @@ describe("review target canonicalization", () => {
     }
   });
 
+  test("generated setup route resolves as an explicit target without joining defaults", () => {
+    const slug = "setup-clinic";
+    seededVersion(slug);
+    const orgId = seedUuid(slug, "org");
+    for (const raw of [
+      "/orgs/[orgId]/app/setup",
+      "/orgs/<orgId>/app/setup",
+      "setup",
+      "setup page",
+    ]) {
+      const detailed = resolveReviewTargetsDetailed(contractWith([raw]), slug, { spec: sampleSpec });
+      expect(detailed.rejected).toEqual([]);
+      expect(detailed.targets).toEqual([
+        { key: "dashboard", path: `/orgs/${orgId}/app` },
+        { key: "entity-orgs", path: `/orgs/${orgId}/app/orgs` },
+        { key: "entity-pets", path: `/orgs/${orgId}/app/pets` },
+        { key: "setup", path: `/orgs/${orgId}/app/setup` },
+      ]);
+    }
+    expect(defaultReviewTargets(slug).map((target) => target.key)).not.toContain("setup");
+  });
+
+  test("generated setup target does not admit genuinely unknown routes or pages", () => {
+    const detailed = resolveReviewTargetsDetailed(
+      contractWith(["setup", "/orgs/[orgId]/app/setup/extra", "unknown_page"]),
+      "clinic",
+      { spec: sampleSpec }
+    );
+    expect(detailed.targets).toContainEqual({
+      key: "setup",
+      path: `/orgs/${seedUuid("clinic", "org")}/app/setup`,
+    });
+    expect(detailed.rejected.map((item) => item.raw)).toEqual([
+      "/orgs/[orgId]/app/setup/extra",
+      "unknown_page",
+    ]);
+  });
+
   test("spec targets merge with requested legacy pages instead of being replaced", () => {
     const orgId = seedUuid("merge-org", "org");
     const targets = resolveReviewTargets(contractWith(["settings"]), "merge-org", { spec: sampleSpec });

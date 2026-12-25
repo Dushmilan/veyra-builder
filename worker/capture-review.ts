@@ -58,7 +58,7 @@ export class ReviewTargetError extends Error {
       .join("; ");
     super(
       `unsupported review target(s) for ${slug}: ${details}; ` +
-        `use canonical page keys (${DEFAULT_REVIEW_PAGE_KEYS.join(", ")}) or App Spec entity keys/routes`
+        `use canonical page keys (${DEFAULT_REVIEW_PAGE_KEYS.join(", ")}), App Spec entity keys/routes, or generated app routes (${GENERATED_APP_PAGE_KEYS.join(", ")})`
     );
     this.name = "ReviewTargetError";
     this.slug = slug;
@@ -73,6 +73,28 @@ export const DEFAULT_VIEWPORTS: { width: number; height: number }[] = [
 
 /** Canonical default page keys, in capture order. */
 export const DEFAULT_REVIEW_PAGE_KEYS = ["dashboard", "my-tasks", "reports", "first-list", "settings"] as const;
+
+/**
+ * Pipeline-generated application pages that are not App Spec entities but are
+ * valid explicit review targets (for example the generated setup form route).
+ * They are opt-in through the task contract and are never added to the default
+ * screenshot set.
+ */
+interface GeneratedAppPageTarget {
+  key: string;
+  segment: string;
+  aliases: string[];
+}
+
+const GENERATED_APP_PAGES: readonly GeneratedAppPageTarget[] = [
+  {
+    key: "setup",
+    segment: "setup",
+    aliases: ["setup", "app setup", "setup page", "setup route", "setup form"],
+  },
+];
+
+export const GENERATED_APP_PAGE_KEYS = GENERATED_APP_PAGES.map((page) => page.key);
 
 type LegacyPageKey = (typeof DEFAULT_REVIEW_PAGE_KEYS)[number];
 
@@ -176,6 +198,29 @@ function appSpecEntityTarget(slug: string, entityKey: string): ReviewTarget {
     key: `entity-${safeEntityKey(entityKey)}`,
     path: `/orgs/${orgId}/app/${encodeURIComponent(entityKey)}`,
   };
+}
+
+function generatedAppPageTarget(slug: string, page: GeneratedAppPageTarget): ReviewTarget {
+  return {
+    key: page.key,
+    path: `/orgs/${seededOrgId(slug)}/app/${page.segment}`,
+  };
+}
+
+function generatedAppPageForSegment(segment: string): GeneratedAppPageTarget | null {
+  const lower = segment.trim().toLowerCase();
+  return (
+    GENERATED_APP_PAGES.find((page) => page.segment.toLowerCase() === lower) ?? null
+  );
+}
+
+function generatedAppPageForPhrase(phrase: string): GeneratedAppPageTarget | null {
+  if (!phrase) return null;
+  return (
+    GENERATED_APP_PAGES.find((page) =>
+      page.aliases.some((alias) => normalizePhrase(alias) === phrase)
+    ) ?? null
+  );
 }
 
 interface SpecEntityInfo {
@@ -393,6 +438,16 @@ function resolveRoutePage(raw: string, ctx: ReviewTargetContext): RawPageResolut
             : legacyDashboardTargetForRoute(ctx.slug, true);
         return { ok: true, targets: [target], via: "route:app" };
       }
+      if (rest.length === 2) {
+        const generatedPage = generatedAppPageForSegment(rest[1]!);
+        if (generatedPage) {
+          return {
+            ok: true,
+            targets: [generatedAppPageTarget(ctx.slug, generatedPage)],
+            via: `route:generated:${generatedPage.key}`,
+          };
+        }
+      }
       const entitySegment = rest[1]!;
       const hasRecordSegment = rest.length >= 3;
       if (isPlaceholderSegment(entitySegment)) {
@@ -459,6 +514,16 @@ function resolveRawPage(raw: string, ctx: ReviewTargetContext): RawPageResolutio
       return { ok: true, targets: [target], via: `alias:${legacy}` };
     }
     return { ok: true, targets: [legacyTargetForKey(ctx.slug, legacy)], via: `alias:${legacy}` };
+  }
+
+  // Explicit pipeline-generated application page (e.g. "setup" / "setup page").
+  const generatedPage = generatedAppPageForPhrase(phrase);
+  if (generatedPage) {
+    return {
+      ok: true,
+      targets: [generatedAppPageTarget(ctx.slug, generatedPage)],
+      via: `generated:${generatedPage.key}`,
+    };
   }
 
   // Exact App Spec entity alias match (key, name, pluralName, nav label, entity-*).

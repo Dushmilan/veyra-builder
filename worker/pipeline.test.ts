@@ -963,20 +963,28 @@ describe("pipeline capture/review wiring", () => {
     expect(JSON.stringify(artifact.alignment.unmatchedCandidates)).toContain("settings");
   });
 
-  test("unknown affected_pages keys fail the capture stage visibly and name the offending key", async () => {
+  test("unknown affected_pages keys fail plan validation before implement or capture", async () => {
     const { feedbackIds } = await seedOrg("skip-org");
     const h = harness({ contract: contractFixture({ affectedPages: ["dashboard", "bogus-page", "settings"] }) });
     const iterationId = createIteration("skip-org", feedbackIds);
     await runPipeline({ iterationId, slug: "skip-org", kind: "iteration", feedbackIds, deps: h.deps });
 
     expect(iterationRow(iterationId).status).toBe("paused");
+    expect(h.calls.plan.length).toBe(2);
+    expect(h.calls.implement).toEqual([]);
     expect(h.calls.capture).toEqual([]);
     expect(iterationRow(iterationId).error).toMatch(/bogus-page/);
-    const stage = getDb()
-      .prepare("SELECT status, error FROM iteration_stages WHERE iteration_id = ? AND stage = 'capture' ORDER BY id DESC LIMIT 1")
-      .get(iterationId) as { status: string; error: string | null };
-    expect(stage.status).toBe("failed");
-    expect(stage.error).toMatch(/bogus-page/);
+  });
+
+  test("capture stage still fails closed when a stored legacy contract carries an unknown page", async () => {
+    const slug = "legacy-bad-page-org";
+    const h = harness({ contract: contractFixture({ affectedPages: ["bogus-page"] }) });
+    const { iterationId } = await seedPausedAtStage({ slug, h, attempt: 0, stage: "capture" });
+    await resumeIteration(iterationId, h.deps);
+
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/unsupported review target/);
+    expect(iterationRow(iterationId).error).toMatch(/bogus-page/);
   });
 });
 
@@ -2239,6 +2247,72 @@ const SAMPLE_SPEC: AppSpec = {
     { label: "Deals", entity: "deals" },
   ],
 };
+
+describe("plan-stage review-target validation", () => {
+  test("invalid affectedPages fails plan validation and recovers through the corrective retry", async () => {
+    const slug = "plan-pages-invalid-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const invalid = contractFixture({ affectedPages: ["bogus-page"] });
+    const h = harness({
+      planTexts: [JSON.stringify(invalid), JSON.stringify(contractFixture())],
+    });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.plan.length).toBe(2);
+    expect(h.calls.plan[1]!.prompt).toContain("CORRECTION");
+    expect(h.calls.plan[1]!.prompt).toContain("bogus-page");
+    expect(h.calls.plan[1]!.prompt).toContain("unsupported review target");
+  });
+
+  test("task-level affectedPages are validated too", async () => {
+    const slug = "plan-pages-task-invalid-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const invalidTask = contractFixture({
+      affectedPages: ["dashboard"],
+      tasks: [
+        {
+          id: "task-one",
+          title: "Task one",
+          objective: "Do the task",
+          ownedPaths: ["frontend/app/pricing/page.tsx"],
+          affectedPages: ["bogus-task-page"],
+          reuseComponents: [],
+          acceptanceCriteria: [],
+          testDescriptors: [],
+        },
+      ],
+    });
+    const h = harness({
+      planTexts: [JSON.stringify(invalidTask), JSON.stringify(contractFixture())],
+    });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.plan.length).toBe(2);
+    expect(h.calls.plan[1]!.prompt).toContain("contract.tasks[0].affectedPages[0]");
+    expect(h.calls.plan[1]!.prompt).toContain("bogus-task-page");
+  });
+
+  test("generated setup route passes plan validation and reaches capture explicitly", async () => {
+    const slug = "plan-setup-route-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const contract = contractFixture({
+      affectedPages: ["dashboard", "/orgs/[orgId]/app/setup"],
+      allowedPaths: ["frontend/**", "app-spec/app.json"],
+      appSpec: SAMPLE_SPEC,
+    });
+    const h = harness({ contract });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.capture.length).toBe(1);
+    expect(h.calls.capture[0]!.targets).toContain("setup");
+  });
+});
 
 describe("App Spec v1 runtime integration", () => {
   const UPDATED_SPEC: AppSpec = {

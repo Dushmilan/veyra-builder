@@ -156,6 +156,8 @@ import {
 } from "./publish";
 import {
   captureReviewSet as realCaptureReviewSet,
+  DEFAULT_REVIEW_PAGE_KEYS,
+  GENERATED_APP_PAGE_KEYS,
   resolveReviewTargetsDetailed,
   type CaptureReviewSetOptions,
   type ReviewTargetResolution,
@@ -723,6 +725,58 @@ function parseValidAppSpec(rawText: string | null): AppSpec | null {
     return validated.ok ? validated.spec : null;
   } catch {
     return null;
+  }
+}
+
+function planValidationSpec(ctx: ExecContext, contract: TaskContract): AppSpec | null {
+  if (contract.appSpec) return contract.appSpec;
+  if (ctx.kind === "iteration") {
+    const current = parseValidAppSpec(readWorktreeAppSpecText(ctx.slug));
+    if (current) return current;
+  }
+  return ctx.brief?.blueprint.spec ?? null;
+}
+
+/**
+ * Early capture-contract validation: every declared affectedPages entry (top
+ * level and each decomposed task) must resolve under the same review-target
+ * vocabulary the capture stage uses. Invalid entries fail the plan schema so
+ * the planner can correct them instead of the pipeline pausing at capture.
+ */
+function validateContractAffectedPages(
+  contract: TaskContract,
+  slug: string,
+  spec: AppSpec | null
+): void {
+  const entries: Array<{ label: string; value: string }> = [];
+  contract.affectedPages.forEach((value, index) => {
+    entries.push({ label: `contract.affectedPages[${index}]`, value });
+  });
+  (contract.tasks ?? []).forEach((task, taskIndex) => {
+    task.affectedPages.forEach((value, pageIndex) => {
+      entries.push({
+        label: `contract.tasks[${taskIndex}].affectedPages[${pageIndex}]`,
+        value,
+      });
+    });
+  });
+  const rejected: string[] = [];
+  for (const entry of entries) {
+    const check = resolveReviewTargetsDetailed(
+      { ...contract, affectedPages: [entry.value] },
+      slug,
+      { spec }
+    );
+    for (const item of check.rejected) {
+      rejected.push(`${entry.label} ${JSON.stringify(item.raw)} (${item.reason})`);
+    }
+  }
+  if (rejected.length > 0) {
+    throw new Error(
+      `contract review targets: unsupported review target(s): ${rejected.join("; ")}; ` +
+        `use canonical page keys (${DEFAULT_REVIEW_PAGE_KEYS.join(", ")}), App Spec entity keys/routes, ` +
+        `or generated app routes (${GENERATED_APP_PAGE_KEYS.join(", ")})`
+    );
   }
 }
 
@@ -2186,6 +2240,7 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
     ctx.experiment?.recordTurn("plan", Date.now() - startedAt, result.usage);
     try {
       const contract = clampTaskContract(validateTaskContract(extractJsonObject(result.finalText ?? "")));
+      validateContractAffectedPages(contract, ctx.slug, planValidationSpec(ctx, contract));
       ctx.experiment?.recordPlanResult(true);
       updateIterationColumns(ctx.iterationId, { plannerSpecJson: contract });
       passStage(stageId, contract);
@@ -3108,7 +3163,8 @@ async function runCaptureStage(ctx: ExecContext, attempt: number): Promise<Stage
       error:
         `capture: unsupported review target(s) for ${ctx.slug}: ` +
         `${rejectionSummary(resolution, ctx.slug)}; use canonical page keys ` +
-        `(dashboard, my-tasks, reports, first-list, settings) or App Spec entity keys/routes`,
+        `(${DEFAULT_REVIEW_PAGE_KEYS.join(", ")}), App Spec entity keys/routes, ` +
+        `or generated app routes (${GENERATED_APP_PAGE_KEYS.join(", ")})`,
     };
   }
   const targets = resolution.targets;

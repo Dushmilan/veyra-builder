@@ -47,6 +47,12 @@ import {
   ARCHITECTURE_DECISIONS_SCHEMA,
   BASELINE_REFERENCE_POLICY_VERSION,
 } from "../lib/architecture-policy";
+import {
+  DOMAIN_ARTIFACT_PATHS,
+  DOMAIN_ARTIFACT_PATHS_ALL,
+  buildDomainArchitectureFiles,
+} from "../lib/domain-architecture/bundle";
+import { getDomainArchitectureFixture } from "../lib/domain-architecture/fixtures";
 
 // Isolated sqlite + data root (same pattern as worker/iterations.test.ts).
 process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-pipeline-${process.pid}.db`);
@@ -583,6 +589,182 @@ describe("pipeline corrections and escalation", () => {
     expect(gateArtifact.failures?.some((f) => f.startsWith("architecture-artifact:"))).toBe(true);
     expect((gateArtifact.architectureDiagnostics ?? []).length).toBeGreaterThan(0);
   });
+
+  test("iteration materializes sealed domain architecture sidecars and gates verify committed artifacts", async () => {
+    const slug = "domain-arch-org";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const fixture = getDomainArchitectureFixture("wholesale");
+    const contract = contractFixture({
+      allowedPaths: ["frontend/**", "app-spec/**"],
+      domainArchitecture: {
+        domain: JSON.parse(JSON.stringify(fixture.domain)),
+        capabilityMapping: JSON.parse(JSON.stringify(fixture.capabilityMapping)),
+        uiSpec: JSON.parse(JSON.stringify(fixture.uiSpec)),
+      },
+    });
+    const h = harness({ contract });
+    const origRun = h.deps.runAgent!;
+    const observed: Record<string, string | null> = {};
+    h.deps.runAgent = async (args) => {
+      if (args.role !== "implement") return origRun(args);
+      for (const path of DOMAIN_ARTIFACT_PATHS_ALL) {
+        const abs = join(wt, path);
+        observed[path] = existsSync(abs) ? readFileSync(abs, "utf8") : null;
+      }
+      const res = await origRun(args);
+      const sha = commitWorktree(wt, "domain implement\n", "domain implement");
+      return { ...res, commitSha: sha };
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    for (const path of DOMAIN_ARTIFACT_PATHS_ALL) {
+      expect(observed[path], path).not.toBeNull();
+      const artifact = JSON.parse(String(observed[path])) as Record<string, unknown>;
+      expect(artifact.owner).toBe("pipeline");
+      expect(artifact.sourceRevision).toBe(`iteration-${iterationId}`);
+      expect(artifact.integrity).toBeDefined();
+    }
+    expect(stageArtifact(iterationId, "implement")).toMatchObject({
+      domainArchitectureMaterialization: {
+        ok: true,
+        status: "materialized",
+        domainStatus: "written",
+      },
+    });
+    const compiledDomain = buildDomainArchitectureFiles({
+      domain: fixture.domain,
+      capabilityMapping: fixture.capabilityMapping,
+      uiSpec: fixture.uiSpec,
+    });
+    expect(compiledDomain.ok, compiledDomain.issues.map((i) => i.message).join("; ")).toBe(true);
+    expect(JSON.parse(readFileSync(join(wt, "app-spec/app.json"), "utf8"))).toEqual(
+      compiledDomain.compilation!.appSpec
+    );
+    const gates = stageArtifact(iterationId, "gates")!;
+    expect(gates.domainArchitectureDiagnostics).toEqual([]);
+    expect((gates.failures as string[]).some((f) => f.startsWith("domain-architecture-artifact:"))).toBe(false);
+    // Legacy contracts without domainArchitecture carry no domain diagnostics.
+    expect(Array.isArray(gates.domainArchitectureDiagnostics)).toBe(true);
+  });
+
+  test("domain-driven planning mode is opt-in and keeps default prompts unchanged", async () => {
+    const previous = process.env.BUILDER_DOMAIN_DRIVEN_MODE;
+    try {
+      delete process.env.BUILDER_DOMAIN_DRIVEN_MODE;
+      const off = await seedOrg("domain-mode-off-org");
+      const hOff = harness();
+      const offIteration = createIteration("domain-mode-off-org", off.feedbackIds);
+      await runPipeline({
+        iterationId: offIteration,
+        slug: "domain-mode-off-org",
+        kind: "iteration",
+        feedbackIds: off.feedbackIds,
+        deps: hOff.deps,
+      });
+      expect(hOff.calls.plan[0]!.prompt).not.toContain("DOMAIN-DRIVEN ARCHITECTURE MODE");
+      expect(hOff.calls.plan[0]!.prompt).not.toContain('"domainArchitecture":{}');
+      expect(iterationRow(offIteration).status).toBe("completed");
+
+      process.env.BUILDER_DOMAIN_DRIVEN_MODE = "on";
+      const on = await seedOrg("domain-mode-on-org");
+      const hOn = harness();
+      const onIteration = createIteration("domain-mode-on-org", on.feedbackIds);
+      await runPipeline({
+        iterationId: onIteration,
+        slug: "domain-mode-on-org",
+        kind: "iteration",
+        feedbackIds: on.feedbackIds,
+        deps: hOn.deps,
+      });
+      const prompt = hOn.calls.plan[0]!.prompt;
+      expect(prompt).toContain("DOMAIN-DRIVEN ARCHITECTURE MODE");
+      expect(prompt).toContain('"domainArchitecture":{}');
+      expect(prompt).toContain("veyra-domain-model-1");
+      expect(prompt).toContain("identity-and-sessions");
+      expect(prompt).toContain("list-workspace");
+      expect(prompt).toContain("app-spec/traceability.json");
+      expect(iterationRow(onIteration).status).toBe("completed");
+    } finally {
+      if (previous === undefined) delete process.env.BUILDER_DOMAIN_DRIVEN_MODE;
+      else process.env.BUILDER_DOMAIN_DRIVEN_MODE = previous;
+    }
+  });
+
+  test("gates reject a tampered committed domain architecture sidecar", async () => {
+    const slug = "domain-arch-tamper-org";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const fixture = getDomainArchitectureFixture("wholesale");
+    const contract = contractFixture({
+      allowedPaths: ["frontend/**", "app-spec/**"],
+      domainArchitecture: {
+        domain: JSON.parse(JSON.stringify(fixture.domain)),
+        capabilityMapping: JSON.parse(JSON.stringify(fixture.capabilityMapping)),
+        uiSpec: JSON.parse(JSON.stringify(fixture.uiSpec)),
+      },
+    });
+    const h = harness({ contract, implementShas: [SHA_B, SHA_C, SHA_D] });
+    const origRun = h.deps.runAgent!;
+    let tamperAttempt = 0;
+    h.deps.runAgent = async (args) => {
+      if (args.role !== "implement") return origRun(args);
+      const res = await origRun(args);
+      const uiPath = join(wt, DOMAIN_ARTIFACT_PATHS.uiSpec);
+      const parsed = JSON.parse(readFileSync(uiPath, "utf8")) as {
+        application: { name: string };
+      };
+      parsed.application.name = "Tampered";
+      writeFileSync(uiPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+      const appSpecPath = join(wt, "app-spec/app.json");
+      const appSpec = JSON.parse(readFileSync(appSpecPath, "utf8")) as {
+        app: { name: string };
+      };
+      appSpec.app.name = "Tampered App";
+      writeFileSync(appSpecPath, `${JSON.stringify(appSpec, null, 2)}\n`, "utf8");
+      tamperAttempt += 1;
+      const sha = commitWorktree(
+        wt,
+        `tampered domain artifact attempt ${tamperAttempt}\n`,
+        `tampered domain artifact attempt ${tamperAttempt}`
+      );
+      return { ...res, commitSha: sha };
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(h.calls.promote).toEqual([]);
+    expect(iterationRow(iterationId).status, iterationRow(iterationId).error ?? "").toBe(
+      "escalated"
+    );
+    const gateRow = getDb()
+      .prepare(
+        "SELECT artifact_json FROM iteration_stages WHERE iteration_id = ? AND stage = 'gates' ORDER BY id DESC LIMIT 1"
+      )
+      .get(iterationId) as { artifact_json: string } | undefined;
+    const gateArtifact = JSON.parse(gateRow?.artifact_json ?? "{}") as {
+      failures?: string[];
+      domainArchitectureDiagnostics?: Array<{ path: string; message: string }>;
+    };
+    expect(gateArtifact.failures?.some((f) => f.startsWith("domain-architecture-artifact:"))).toBe(
+      true
+    );
+    expect(gateArtifact.domainArchitectureDiagnostics?.length).toBeGreaterThan(0);
+    expect(
+      gateArtifact.domainArchitectureDiagnostics?.some(
+        (d) => d.path === DOMAIN_ARTIFACT_PATHS.uiSpec
+      )
+    ).toBe(true);
+    expect(
+      gateArtifact.domainArchitectureDiagnostics?.some(
+        (d) => d.path === "app-spec/app.json"
+      )
+    ).toBe(true);
+  }, 20000);
 
   test("evaluation-only workflow regression hook attaches report to review artifact and never blocks promotion", async () => {
     const { feedbackIds } = await seedOrg("workflow-regression-org");

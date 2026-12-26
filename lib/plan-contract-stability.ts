@@ -154,6 +154,7 @@ export const CONTRACT_DECISION_FIELDS = [
   "testRequirements",
   "appSpec",
   "architectureDecisions",
+  "domainArchitecture",
 ] as const;
 
 export const TASK_DECISION_FIELDS = [

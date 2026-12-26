@@ -6,6 +6,11 @@ import {
   type ArchitectureDecisions,
 } from "./architecture-policy";
 import {
+  DOMAIN_ARTIFACT_PATHS_ALL,
+  validateDomainArchitectureBundle,
+  type DomainArchitectureBundle,
+} from "./domain-architecture/bundle";
+import {
   inspectPlannedTasks,
   type ContractValidationIssue,
   type PlannedTask,
@@ -54,6 +59,13 @@ export interface TaskContract {
    * execution.
    */
   architectureDecisions?: ArchitectureDecisions;
+  /**
+   * Optional domain-driven architecture bundle (Layer 2 domain model,
+   * capability mapping and Layer 3 UI specification). Validated and
+   * deterministically compiled/materialized by the pipeline when
+   * BUILDER_DOMAIN_DRIVEN_MODE=on or when supplied on a stored contract.
+   */
+  domainArchitecture?: DomainArchitectureBundle;
 }
 
 /**
@@ -181,6 +193,14 @@ export function inspectTaskContract(input: unknown): TaskContractInspection {
     }
     if (inspected.ok && inspected.artifact) architectureDecisions = inspected.artifact;
   }
+  let domainArchitecture: DomainArchitectureBundle | undefined;
+  if (body.domainArchitecture !== undefined) {
+    const inspected = validateDomainArchitectureBundle(body.domainArchitecture);
+    for (const issue of inspected.issues) {
+      pushIssue(`contract.${issue.path}`, `contract.${issue.message}`);
+    }
+    if (inspected.ok && inspected.bundle) domainArchitecture = inspected.bundle;
+  }
   const errors = issues.map((issue) => issue.message);
   if (errors.length > 0) return { contract: null, errors, issues };
   return {
@@ -197,6 +217,7 @@ export function inspectTaskContract(input: unknown): TaskContractInspection {
       ...(appSpec !== undefined ? { appSpec } : {}),
       ...(tasks !== undefined ? { tasks } : {}),
       ...(architectureDecisions !== undefined ? { architectureDecisions } : {}),
+      ...(domainArchitecture !== undefined ? { domainArchitecture } : {}),
     },
     errors: [],
     issues: [],
@@ -302,12 +323,25 @@ export function clampTaskContract(c: TaskContract): TaskContract {
     !matchesAny(ARCHITECTURE_DECISIONS_PATH, allowedPaths)
       ? [ARCHITECTURE_DECISIONS_PATH]
       : [];
+  // Pipeline-owned domain architecture sidecars are materialized from
+  // contract.domainArchitecture; allow the canonical files unless explicitly
+  // protected/excluded so generated runs do not fail the scope gate on them.
+  const canonicalDomainAllowed =
+    c.domainArchitecture !== undefined
+      ? DOMAIN_ARTIFACT_PATHS_ALL.filter(
+          (path) =>
+            !isProtectedPath(path) &&
+            !matchesAny(path, protectedPatterns) &&
+            !matchesAny(path, c.exclusions) &&
+            !matchesAny(path, allowedPaths)
+        )
+      : [];
   const clamped: TaskContract = {
     objective: c.objective,
     requirements: [...c.requirements],
     affectedPages: [...c.affectedPages],
     reuseComponents: [...c.reuseComponents],
-    allowedPaths: [...allowedPaths, ...canonicalArchitectureAllowed],
+    allowedPaths: [...allowedPaths, ...canonicalArchitectureAllowed, ...canonicalDomainAllowed],
     protectedPaths: [...new Set(protectedPatterns)],
     exclusions: [...c.exclusions],
     acceptanceCriteria: [...c.acceptanceCriteria],
@@ -315,6 +349,9 @@ export function clampTaskContract(c: TaskContract): TaskContract {
     ...(c.appSpec !== undefined ? { appSpec: c.appSpec } : {}),
     ...(c.architectureDecisions !== undefined
       ? { architectureDecisions: c.architectureDecisions }
+      : {}),
+    ...(c.domainArchitecture !== undefined
+      ? { domainArchitecture: c.domainArchitecture }
       : {}),
   };
   if (c.tasks !== undefined) {

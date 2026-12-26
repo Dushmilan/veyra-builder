@@ -8,6 +8,10 @@ import {
   stableArchitectureJson,
   validateArchitectureDecisions,
 } from "./architecture-policy";
+import {
+  DOMAIN_ARTIFACT_PATHS_ALL,
+  buildDomainArchitectureFiles,
+} from "./domain-architecture/bundle";
 import type { BriefRevision } from "./customization-brief";
 import type { TaskContract } from "./contracts";
 
@@ -35,6 +39,8 @@ export interface MaterializeAppSpecInput {
   brief: BriefRevision | null;
   contract?: TaskContract | null;
   organizationId: string;
+  /** Pipeline-owned source revision recorded in domain architecture sidecar seals. */
+  sourceRevision?: string;
 }
 
 export interface MaterializeAppSpecResult {
@@ -45,6 +51,7 @@ export interface MaterializeAppSpecResult {
   specStatus: MaterializeFileStatus;
   seedStatus: MaterializeFileStatus;
   architectureStatus: MaterializeFileStatus;
+  domainStatus?: MaterializeFileStatus;
   files: string[];
   conflicts: string[];
   specHash?: string;
@@ -140,7 +147,24 @@ export function materializeAppSpecInWorktree(
     return emptyResult("skipped", "worktree absent or not a linked git checkout");
   }
 
-  const specInput = input.contract?.appSpec ?? brief.blueprint.spec;
+  let domainFiles: Record<string, string> = {};
+  let domainParsed: Record<string, unknown> = {};
+  let compiledDomainSpec: AppSpec | null = null;
+  if (input.contract?.domainArchitecture !== undefined) {
+    const built = buildDomainArchitectureFiles(input.contract.domainArchitecture, {
+      sourceRevision: input.sourceRevision,
+    });
+    if (!built.ok || !built.compilation?.appSpec) {
+      return emptyResult("failed", "invalid domain architecture for materialization", {
+        error: built.issues.map((issue) => issue.message).join("; ") ||
+          "compiled domain App Spec unavailable",
+      });
+    }
+    domainFiles = built.files;
+    domainParsed = built.parsedFiles;
+    compiledDomainSpec = built.compilation.appSpec;
+  }
+  const specInput = compiledDomainSpec ?? input.contract?.appSpec ?? brief.blueprint.spec;
   const validated = validateAppSpec(specInput);
   if (!validated.ok) {
     return emptyResult("failed", "invalid App Spec for materialization", {
@@ -195,6 +219,7 @@ export function materializeAppSpecInWorktree(
   let specStatus: MaterializeFileStatus = "skipped";
   let seedStatus: MaterializeFileStatus = "skipped";
   let architectureStatus: MaterializeFileStatus = "skipped";
+  let domainStatus: MaterializeFileStatus = "skipped";
 
   try {
     mkdirSync(join(input.worktree, "app-spec"), { recursive: true });
@@ -241,6 +266,38 @@ export function materializeAppSpecInWorktree(
         files.push(ARCHITECTURE_DECISIONS_PATH);
       }
     }
+
+    if (Object.keys(domainFiles).length > 0) {
+      let anyWritten = false;
+      let anyUnchanged = false;
+      let anyConflict = false;
+      for (const path of DOMAIN_ARTIFACT_PATHS_ALL) {
+        const expectedJson = domainFiles[path];
+        if (expectedJson === undefined) continue;
+        const abs = join(input.worktree, path);
+        const expectedParsed = domainParsed[path];
+        if (existsSync(abs)) {
+          const existing = readFileSync(abs, "utf8");
+          let same = false;
+          try {
+            same = stableJson(JSON.parse(existing)) === stableJson(expectedParsed);
+          } catch {
+            same = false;
+          }
+          if (same) {
+            anyUnchanged = true;
+          } else {
+            anyConflict = true;
+            conflicts.push(path);
+          }
+        } else {
+          writeFileSync(abs, expectedJson, "utf8");
+          anyWritten = true;
+          files.push(path);
+        }
+      }
+      domainStatus = anyConflict ? "conflict" : anyWritten ? "written" : anyUnchanged ? "unchanged" : "skipped";
+    }
   } catch (err) {
     return {
       ok: false,
@@ -250,6 +307,7 @@ export function materializeAppSpecInWorktree(
       specStatus,
       seedStatus,
       architectureStatus,
+      ...(domainStatus !== "skipped" ? { domainStatus } : {}),
       files,
       conflicts,
     };
@@ -269,6 +327,7 @@ export function materializeAppSpecInWorktree(
     specStatus,
     seedStatus,
     architectureStatus,
+    ...(domainStatus !== "skipped" ? { domainStatus } : {}),
     files,
     conflicts,
     specHash: `sha256:${createHash("sha256").update(specJson).digest("hex")}`,
@@ -321,6 +380,91 @@ export function materializeArchitectureDecisionsInWorktree(input: {
   } catch (err) {
     return emptyResult("failed", "failed to write canonical architecture decisions", {
       error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * Iteration ownership of the pipeline-materialized domain architecture
+ * sidecars (`app-spec/domain.json`, `capability-mapping.json`, `ui-spec.json`,
+ * derived `traceability.json`). The pipeline replaces stale previous-version
+ * sidecars from the approved feedback contract; gates verify the committed
+ * files against the same contract.
+ */
+export function materializeDomainArchitectureInWorktree(input: {
+  worktree: string;
+  contract?: TaskContract | null;
+  sourceRevision?: string;
+}): MaterializeAppSpecResult {
+  const bundle = input.contract?.domainArchitecture;
+  if (bundle === undefined) {
+    return emptyResult("skipped", "no domainArchitecture in iteration contract");
+  }
+  const built = buildDomainArchitectureFiles(bundle, { sourceRevision: input.sourceRevision });
+  if (!built.ok || !built.compilation?.appSpec) {
+    return emptyResult("failed", "invalid domain architecture for materialization", {
+      error: built.issues.map((issue) => issue.message).join("; ") ||
+        "compiled domain App Spec unavailable",
+    });
+  }
+  if (!existsSync(input.worktree) || !existsSync(join(input.worktree, ".git"))) {
+    return emptyResult("skipped", "worktree absent or not a linked git checkout");
+  }
+  const compiledSpec = built.compilation.appSpec;
+  const files: string[] = [];
+  let specStatus: MaterializeFileStatus = "unchanged";
+  try {
+    mkdirSync(join(input.worktree, "app-spec"), { recursive: true });
+    const specPath = join(input.worktree, SPEC_PATH);
+    let specSame = false;
+    if (existsSync(specPath)) {
+      try {
+        specSame =
+          stableJson(JSON.parse(readFileSync(specPath, "utf8"))) ===
+          stableJson(compiledSpec);
+      } catch {
+        specSame = false;
+      }
+    }
+    if (!specSame) {
+      writeFileSync(specPath, `${JSON.stringify(compiledSpec, null, 2)}\n`, "utf8");
+      files.push(SPEC_PATH);
+      specStatus = "written";
+    }
+    for (const path of DOMAIN_ARTIFACT_PATHS_ALL) {
+      const json = built.files[path];
+      if (json === undefined) continue;
+      const abs = join(input.worktree, path);
+      if (existsSync(abs)) {
+        const existing = readFileSync(abs, "utf8");
+        let same = false;
+        try {
+          same = stableJson(JSON.parse(existing)) === stableJson(built.parsedFiles[path]);
+        } catch {
+          same = false;
+        }
+        if (same) continue;
+      }
+      writeFileSync(abs, json, "utf8");
+      files.push(path);
+    }
+    if (files.length === 0) {
+      return {
+        ...emptyResult("unchanged"),
+        specStatus: "unchanged",
+        domainStatus: "unchanged",
+      };
+    }
+    return {
+      ...emptyResult("materialized"),
+      specStatus,
+      domainStatus: "written",
+      files,
+    };
+  } catch (err) {
+    return emptyResult("failed", "failed to write canonical domain architecture sidecars", {
+      error: err instanceof Error ? err.message : String(err),
+      specStatus,
     });
   }
 }

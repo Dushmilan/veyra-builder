@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { matchesPathPattern } from "./contracts";
+import type { DomainArchitectureBundle } from "./domain-architecture/bundle";
 import type { PlannedTask, TaskContractLike } from "./task-plan";
 
 /**
@@ -172,8 +173,94 @@ function componentMatches(rel: string, component: string): boolean {
 export interface TaskContextInput {
   worktree: string;
   task: PlannedTask;
-  contract: Pick<TaskContractLike, "objective" | "allowedPaths">;
+  contract: Pick<TaskContractLike, "objective" | "allowedPaths"> & {
+    domainArchitecture?: DomainArchitectureBundle;
+  };
   maxChars?: number;
+}
+
+function domainArchitectureContextLines(
+  input: TaskContextInput
+): string[] {
+  const bundle = input.contract.domainArchitecture;
+  if (!bundle) return [];
+  const { domain, capabilityMapping, uiSpec } = bundle;
+  const pageRefs = new Set(input.task.affectedPages.map((p) => p.trim()).filter(Boolean));
+  const relevantPages = uiSpec.pages.filter(
+    (page) =>
+      pageRefs.has(page.id) ||
+      (page.entity !== undefined && pageRefs.has(page.entity)) ||
+      page.capabilities.some((capId) => pageRefs.has(capId))
+  );
+  const pages =
+    relevantPages.length > 0
+      ? relevantPages
+      : uiSpec.pages.filter(
+          (page) =>
+            page.entity !== undefined &&
+            input.task.ownedPaths.some((p) => p.toLowerCase().includes(page.entity!.toLowerCase()))
+        );
+  const capabilityIds = new Set<string>();
+  for (const page of pages) for (const capId of page.capabilities) capabilityIds.add(capId);
+  const mappingByCap = new Map(
+    capabilityMapping.mappings.map((entry) => [entry.capabilityId, entry])
+  );
+  const lines: string[] = [];
+  lines.push("Domain architecture context (read-only authoritative domain slice):");
+  lines.push(
+    `business: ${domain.business.name} — ${domain.business.domain}; contexts: ${domain.contexts
+      .map((c) => `${c.id}(${c.name})`)
+      .join(", ")}`
+  );
+  if (pages.length > 0) {
+    lines.push("Relevant domain pages:");
+    for (const page of pages.slice(0, 4)) {
+      const mapping = page.capabilities
+        .map((capId) => {
+          const entry = mappingByCap.get(capId);
+          const cap = domain.capabilities.find((c) => c.id === capId);
+          return cap
+            ? `${capId}(${entry?.disposition ?? "unmapped"}${entry?.destination ? `→${entry.destination}` : ""})`
+            : capId;
+        })
+        .join(", ");
+      lines.push(
+        `- ${page.id}: ${page.purpose} [context=${page.domainContext}; expressibility=${page.expressibility}; roles=${page.roles.join(",")}; capabilities=${mapping}; sections=${page.sections
+          .map((s) => s.component)
+          .join(",")}]`
+      );
+    }
+  }
+  const relevantWorkflows = domain.workflows.filter((wf) =>
+    pages.some((page) => page.entity === wf.entity)
+  );
+  if (relevantWorkflows.length > 0) {
+    lines.push("Relevant workflows:");
+    for (const wf of relevantWorkflows.slice(0, 4)) {
+      lines.push(
+        `- ${wf.id} on ${wf.entity}: ${wf.states.map((s) => s.key).join("→")} (initial ${wf.initial})`
+      );
+    }
+  }
+  for (const capId of [...capabilityIds].slice(0, 6)) {
+    const entry = mappingByCap.get(capId);
+    if (!entry) continue;
+    lines.push(
+      `mapping ${capId}: ${entry.disposition}${entry.baselineCapabilities.length ? ` [${entry.baselineCapabilities.join(",")}]` : ""} — ${entry.rationale}`
+    );
+  }
+  if (pages.some((p) => p.expressibility === "custom_frontend")) {
+    lines.push(
+      "Custom frontend requirement: implement the listed custom_frontend pages under frontend/** using the domain pages' declared roles, capabilities and fields."
+    );
+  }
+  if (lines.length === 1) {
+    lines.push(
+      "No page level match for this task; use app-spec/domain.json, app-spec/capability-mapping.json and app-spec/ui-spec.json as the authoritative domain slice."
+    );
+  }
+  lines.push("Pipeline-owned sidecars: app-spec/domain.json, app-spec/capability-mapping.json, app-spec/ui-spec.json, app-spec/traceability.json (preserve verbatim).");
+  return lines;
 }
 
 /**
@@ -192,6 +279,11 @@ export function buildTaskContextPacket(input: TaskContextInput): string {
   lines.push(`task: ${input.task.id} — ${input.task.title}`);
   lines.push(`objective: ${input.task.objective}`);
   lines.push(`ownedPaths: ${JSON.stringify(input.task.ownedPaths)}`);
+  const domainLines = domainArchitectureContextLines(input);
+  if (domainLines.length > 0) {
+    lines.push("");
+    lines.push(...domainLines);
+  }
 
   const root = resolve(input.worktree);
   if (!existsSync(root)) {

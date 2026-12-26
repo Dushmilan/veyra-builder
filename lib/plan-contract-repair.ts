@@ -19,6 +19,7 @@ export const TOP_LEVEL_FIELD_KEYS = [
   "appSpec",
   "tasks",
   "architectureDecisions",
+  "domainArchitecture",
 ] as const;
 
 export const TASK_FIELD_KEYS = [

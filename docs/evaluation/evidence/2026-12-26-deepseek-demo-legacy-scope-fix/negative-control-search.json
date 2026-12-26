@@ -1,0 +1,125 @@
+{
+  "evaluatorVersion": "app-evaluator-1",
+  "planId": "copper-kettle-wholesale-v2-workflow",
+  "planName": "Copper Kettle Wholesale — low stock, customer search and tenant-safe reads",
+  "planSha256": "0ea9078f0786755e3fa45da20dc5affe177aeb01fe214739a0cd557687d4f5b9",
+  "versionId": null,
+  "iterationId": null,
+  "experienceId": null,
+  "startedAt": "2026-12-26T09:43:51.458Z",
+  "finishedAt": "2026-12-26T09:44:22.113Z",
+  "durationMs": 30655,
+  "ok": false,
+  "steps": [
+    {
+      "index": 0,
+      "label": "API readiness",
+      "action": "api",
+      "ok": true,
+      "durationMs": 4
+    },
+    {
+      "index": 1,
+      "label": "Open login",
+      "action": "goto",
+      "ok": true,
+      "durationMs": 49
+    },
+    {
+      "index": 2,
+      "label": "Enter operator email",
+      "action": "fill",
+      "ok": true,
+      "durationMs": 70
+    },
+    {
+      "index": 3,
+      "label": "Enter operator password",
+      "action": "fill",
+      "ok": true,
+      "durationMs": 10
+    },
+    {
+      "index": 4,
+      "label": "Submit login",
+      "action": "click",
+      "ok": true,
+      "durationMs": 49
+    },
+    {
+      "index": 5,
+      "label": "Redirected to app home",
+      "action": "expectUrl",
+      "ok": true,
+      "durationMs": 0
+    },
+    {
+      "index": 6,
+      "label": "Wait for dashboard content",
+      "action": "waitForSelector",
+      "ok": true,
+      "durationMs": 290
+    },
+    {
+      "index": 7,
+      "label": "Dashboard contains low-stock panel",
+      "action": "expectText",
+      "ok": true,
+      "durationMs": 13
+    },
+    {
+      "index": 8,
+      "label": "Dashboard preserves Open Orders panel",
+      "action": "expectText",
+      "ok": true,
+      "durationMs": 2
+    },
+    {
+      "index": 9,
+      "label": "Open wholesale customers",
+      "action": "goto",
+      "ok": true,
+      "durationMs": 34
+    },
+    {
+      "index": 10,
+      "label": "Search status rendered",
+      "action": "waitForSelector",
+      "ok": true,
+      "durationMs": 105
+    },
+    {
+      "index": 11,
+      "label": "All three seeded customers listed",
+      "action": "expectText",
+      "ok": true,
+      "durationMs": 15
+    },
+    {
+      "index": 12,
+      "label": "Search by case-insensitive substring",
+      "action": "fill",
+      "ok": true,
+      "durationMs": 8
+    },
+    {
+      "index": 13,
+      "label": "Wait for filtered results",
+      "action": "waitForSelector",
+      "ok": false,
+      "durationMs": 30006,
+      "message": "page.waitForSelector: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('text=1 matching customer') to be visible\u001b[22m\n"
+    }
+  ],
+  "dbAssertions": [],
+  "cleanup": [],
+  "failures": [
+    "step 13 (Wait for filtered results): page.waitForSelector: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('text=1 matching customer') to be visible\u001b[22m\n"
+  ],
+  "metadata": {
+    "fixturePath": "docs/evaluation/workflows/copper-kettle-wholesale-v2.json",
+    "orgId": "c555e670-81ca-5832-885f-02871a74524b",
+    "versionSha": "863a161ef990a2277c5fee3ff68894b791cb49e2",
+    "browser": true
+  }
+}

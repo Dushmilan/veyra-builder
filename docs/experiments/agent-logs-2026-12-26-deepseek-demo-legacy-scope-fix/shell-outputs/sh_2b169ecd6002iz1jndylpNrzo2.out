@@ -1,0 +1,333 @@
+{
+  "specVersion": 1,
+  "app": {
+    "name": "Copper Kettle Wholesale",
+    "tagline": "Neighborhood cafe wholesale beans",
+    "timezone": "UTC",
+    "currency": "USD",
+    "theme": {
+      "palette": {
+        "light": {
+          "background": "#fff9f0",
+          "surface": "#f6e8d7",
+          "text": "#2b1810",
+          "textMuted": "#624536",
+          "accent": "#87411f",
+          "accentForeground": "#ffffff",
+          "border": "#d8bfa6"
+        },
+        "dark": {
+          "background": "#160f0c",
+          "surface": "#251812",
+          "text": "#fff5e8",
+          "textMuted": "#d8bda6",
+          "accent": "#efa36f",
+          "accentForeground": "#241109",
+          "border": "#6b4937"
+        }
+      },
+      "typography": "sans",
+      "density": "comfortable",
+      "radius": "rounded"
+    }
+  },
+  "entities": [
+    {
+      "key": "wholesale_customer",
+      "name": "Wholesale Customer",
+      "pluralName": "Wholesale Customers",
+      "titleField": "business_name",
+      "fields": [
+        {
+          "key": "business_name",
+          "label": "Business Name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "contact_name",
+          "label": "Contact Name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "type": "text",
+          "required": true
+        }
+      ],
+      "views": [
+        {
+          "key": "customers_table",
+          "name": "Wholesale Customers",
+          "type": "table",
+          "columns": [
+            "business_name",
+            "contact_name",
+            "email",
+            "phone"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "coffee_product",
+      "name": "Coffee Product",
+      "pluralName": "Coffee Products",
+      "titleField": "name",
+      "fields": [
+        {
+          "key": "name",
+          "label": "Product Name",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "roast_level",
+          "label": "Roast Level",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "price_per_kg",
+          "label": "Price per Kilogram",
+          "type": "currency",
+          "required": true
+        }
+      ],
+      "views": [
+        {
+          "key": "products_table",
+          "name": "Coffee Products",
+          "type": "table",
+          "columns": [
+            "name",
+            "roast_level",
+            "price_per_kg"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "wholesale_order",
+      "name": "Wholesale Order",
+      "pluralName": "Wholesale Orders",
+      "titleField": "order_number",
+      "fields": [
+        {
+          "key": "order_number",
+          "label": "Order Number",
+          "type": "text",
+          "required": true
+        },
+        {
+          "key": "order_date",
+          "label": "Order Date",
+          "type": "date",
+          "required": true
+        },
+        {
+          "key": "quantity_kg",
+          "label": "Quantity (kg)",
+          "type": "number",
+          "required": true
+        },
+        {
+          "key": "customer",
+          "label": "Customer",
+          "type": "relation",
+          "required": true,
+          "relation": {
+            "entity": "wholesale_customer"
+          }
+        },
+        {
+          "key": "coffee_product",
+          "label": "Coffee Product",
+          "type": "relation",
+          "required": true,
+          "relation": {
+            "entity": "coffee_product"
+          }
+        },
+        {
+          "key": "status",
+          "label": "Fulfillment Status",
+          "type": "select",
+          "required": true,
+          "options": [
+            "pending",
+            "roasted",
+            "delivered"
+          ],
+          "default": "pending"
+        }
+      ],
+      "workflow": {
+        "field": "status",
+        "initial": "pending",
+        "states": [
+          {
+            "key": "pending",
+            "label": "Pending",
+            "category": "not_started"
+          },
+          {
+            "key": "roasted",
+            "label": "Roasted",
+            "category": "active"
+          },
+          {
+            "key": "delivered",
+            "label": "Delivered",
+            "category": "done"
+          }
+        ],
+        "transitions": [
+          {
+            "from": "pending",
+            "to": "roasted"
+          },
+          {
+            "from": "roasted",
+            "to": "delivered"
+          }
+        ]
+      },
+      "views": [
+        {
+          "key": "orders_table",
+          "name": "Wholesale Orders",
+          "type": "table",
+          "columns": [
+            "order_number",
+            "order_date",
+            "customer",
+            "coffee_product",
+            "quantity_kg",
+            "status"
+          ]
+        }
+      ]
+    }
+  ],
+  "rules": [],
+  "dashboards": [
+    {
+      "key": "open_orders",
+      "name": "Open Orders",
+      "cards": [
+        {
+          "key": "open_orders_list",
+          "title": "Open Wholesale Orders",
+          "type": "list",
+          "entity": "wholesale_order",
+          "filter": {
+            "field": "status",
+            "op": "in",
+            "value": [
+              "pending",
+              "roasted"
+            ]
+          },
+          "view": "orders_table"
+        }
+      ]
+    }
+  ],
+  "navigation": [
+    {
+      "label": "Wholesale Orders",
+      "entity": "wholesale_order"
+    },
+    {
+      "label": "Wholesale Customers",
+      "entity": "wholesale_customer"
+    },
+    {
+      "label": "Coffee Products",
+      "entity": "coffee_product"
+    }
+  ]
+}
+
+[
+  {
+    "entity": "coffee_product",
+    "id": "fe50c595-fc09-5bf5-8c3c-a93c2e8fcb4c",
+    "data": {
+      "name": "Copper Kettle House Blend",
+      "price_per_kg": 22,
+      "roast_level": "Medium"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "1e5853cf-c0e9-5198-bc94-c8dd26e75815",
+    "data": {
+      "name": "Sunrise Espresso",
+      "price_per_kg": 26,
+      "roast_level": "Medium-Dark"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "f7dd762c-0b1e-5166-b980-81db7e2c59ff",
+    "data": {
+      "name": "Highland Dark Roast",
+      "price_per_kg": 24,
+      "roast_level": "Dark"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "905e448b-1fc9-5c45-b851-7c5bb182dd59",
+    "data": {
+      "name": "Morning Light",
+      "price_per_kg": 28,
+      "roast_level": "Light"
+    }
+  },
+  {
+    "entity": "wholesale_customer",
+    "id": "8f87eae9-7faf-5dca-aef4-1b80a5512bda",
+    "data": {
+      "business_name": "Harborview Bistro",
+      "contact_name": "Maya Chen",
+      "email": "maya@harborviewbistro.example",
+      "phone": "555-0142"
+    }
+  },
+  {
+    "entity": "wholesale_customer",
+    "id": "8eaf19ca-4cdf-56cc-b76f-092b71b78687",
+    "data": {
+      "business_name": "Juniper Bakery & Cafe",
+      "contact_name": "Theo Alvarez",
+      "email": "theo@juniperbakery.example",
+      "phone": "555-0177"
+    }
+  },
+  {
+    "entity": "wholesale_customer",
+    "id": "b2967beb-1779-5886-9a53-111886512021",
+    "data": {
+      "business_name": "The Copper Spoon",
+      "contact_name": "Nadia Patel",
+      "email": "nadia@copperspoon.example",
+      "phone": "555-0193"
+    }
+  }
+]
+
+dict_keys(['specVersion', 'app', 'entities', 'rules', 'dashboards', 'navigation'])
+3 3
+veyra-architecture-decisions-1 1.0.0 276c2345b4328aa6a9f7a68ebfd827f13c774acb 10
+['app-spec-runtime-retain', 'wholesale-app-spec-introduce', 'baseline-collaboration-ui-retain', 'navigation-shell-setup-entry', 'baseline-org-onboarding-retain', 'baseline-auth-platform-retain', 'baseline-tenancy-platform-retain', 'baseline-deployment-platform-retain', 'wholesale-ui-kit-introduce', 'wholesale-setup-flow-introduce']

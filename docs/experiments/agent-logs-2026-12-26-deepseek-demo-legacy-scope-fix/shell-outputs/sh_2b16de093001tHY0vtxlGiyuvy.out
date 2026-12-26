@@ -1,0 +1,195 @@
+        to,
+      );
+      setRecords((prev) =>
+        prev.map((item) => (item.id === record.id ? updated : item)),
+      );
+    } catch (err: unknown) {
+      const parsed = extractApiError(err);
+      setTransitionError(
+        parsed.detailLines.length > 0
+          ? `${parsed.message} (${parsed.detailLines.join("; ")})`
+          : parsed.message,
+      );
+    } finally {
+      setBusyRecordIds((prev) => {
+        const next = new Set(prev);
+        next.delete(record.id);
+        return next;
+      });
+    }
+  }
+
+  const plural = entity.pluralName || entity.name;
+  const transitionHandler = (record: AppRecord, to: string) => {
+    void handleTransition(record, to);
+  };
+
+  return (
+    <Page>
+      <PageHeader
+        eyebrow={
+          <Link href={`/orgs/${orgId}/app`} className={styles.backLink}>
+            {spec.app?.name || "App"}
+          </Link>
+        }
+        title={plural}
+        description={
+          recordsState === "ready"
+            ? `${records.length}${nextCursor ? "+" : ""} ${plural.toLowerCase()} loaded`
+            : entity.name
+        }
+        actions={
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            New {entity.name}
+          </Button>
+        }
+      />
+
+      {creating ? (
+        <Card title={`New ${entity.name}`}>
+          <RecordForm
+            key="create"
+            orgId={orgId}
+            spec={spec}
+            entity={entity}
+            onSaved={() => {
+              setCreating(false);
+              reload();
+            }}
+            onCancel={() => setCreating(false)}
+          />
+        </Card>
+      ) : null}
+
+      <div className={styles.toolbar}>
+        <div className={styles.viewTabs} role="tablist" aria-label="Views">
+          {views.map((view) => (
+            <button
+              key={view.key}
+              type="button"
+              role="tab"
+              aria-selected={activeView.key === view.key}
+              className={[
+                styles.viewTab,
+                activeView.key === view.key ? styles.viewTabActive : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              onClick={() => chooseView(view)}
+            >
+              {view.name}
+            </button>
+          ))}
+        </div>
+        <div className={styles.searchBox}>
+          <TextField
+            label="Search records"
+            hideLabel
+            type="search"
+            placeholder={`Search ${plural.toLowerCase()}…`}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+      </div>
+
+      {transitionError ? (
+        <StatusMessage tone="danger">{transitionError}</StatusMessage>
+      ) : null}
+
+      {recordsState === "loading" && records.length === 0 ? (
+        <Loading label={`Loading ${plural.toLowerCase()}`} />
+      ) : recordsState === "error" ? (
+        <ErrorState
+          title={`Cannot load ${plural.toLowerCase()}`}
+          message={recordsError}
+          action={
+            <Button variant="primary" onClick={reload}>
+              Retry
+            </Button>
+          }
+        />
+      ) : visibleRecords.length === 0 ? (
+        <EmptyState
+          title={
+            records.length === 0
+              ? `No ${plural.toLowerCase()} yet`
+              : "No matching records"
+          }
+          description={
+            records.length === 0
+              ? `Create the first ${entity.name.toLowerCase()} to get started.`
+              : search.trim()
+                ? "Try a different search or view."
+                : undefined
+          }
+          action={
+            records.length === 0 ? (
+              <Button variant="primary" onClick={() => setCreating(true)}>
+                New {entity.name}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <div
+          className={
+            activeView.type === "board" ? undefined : styles.viewPanel
+          }
+        >
+          {activeView.type === "board" ? (
+            <BoardView
+              orgId={orgId}
+              entity={entity}
+              view={activeView}
+              records={visibleRecords}
+              formatCtx={formatCtx}
+              role={role || undefined}
+              busyRecordIds={busyRecordIds}
+              onTransition={transitionHandler}
+            />
+          ) : activeView.type === "calendar" ? (
+            <CalendarView
+              orgId={orgId}
+              entity={entity}
+              view={activeView}
+              records={visibleRecords}
+              formatCtx={formatCtx}
+            />
+          ) : activeView.type === "list" ? (
+            <ListView
+              orgId={orgId}
+              entity={entity}
+              view={activeView}
+              records={visibleRecords}
+              formatCtx={formatCtx}
+            />
+          ) : (
+            <TableView
+              orgId={orgId}
+              entity={entity}
+              view={activeView}
+              records={visibleRecords}
+              formatCtx={formatCtx}
+            />
+          )}
+        </div>
+      )}
+
+      {loadMoreError ? (
+        <StatusMessage tone="danger">{loadMoreError}</StatusMessage>
+      ) : null}
+      {nextCursor && recordsState === "ready" ? (
+        <div className={styles.loadMore}>
+          <Button
+            variant="secondary"
+            onClick={() => void loadMore()}
+            disabled={loadingMore}
+          >
+            {loadingMore ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      ) : null}
+    </Page>
+  );
+}

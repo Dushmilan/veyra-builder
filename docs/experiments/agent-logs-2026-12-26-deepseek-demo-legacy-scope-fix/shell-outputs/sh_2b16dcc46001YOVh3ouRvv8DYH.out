@@ -1,0 +1,468 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type {
+  AppDashboard,
+  AppDashboardCard,
+  AppEntity,
+  AppRecord,
+  AppSpec,
+} from "@/lib/api/app";
+import { listAllAppRecords } from "@/lib/api/app";
+import { messageFor } from "@/lib/api/client";
+import {
+  computeMetric,
+  listRecordsForCard,
+} from "@/lib/app/dashboard";
+import { formatCurrency, formatNumber } from "@/lib/app/format";
+import { recordTitle } from "@/lib/app/records";
+import { Button, LinkButton } from "../ui/button";
+import { Card, Page, PageHeader } from "../ui/layout";
+import { EmptyState, ErrorState, Loading } from "../ui/states";
+import styles from "./app.module.css";
+import { useAppSpec } from "./app-spec-context";
+import { WorkflowStatusBadge } from "./status-badge";
+
+const EMPTY_CARDS: AppDashboardCard[] = [];
+
+export function AppDashboard({ orgId }: { orgId: string }) {
+  const { spec, status, error, refresh } = useAppSpec(orgId);
+
+  if (status === "loading") {
+    return (
+      <Page>
+        <Loading label="Loading app" />
+      </Page>
+    );
+  }
+
+  if (status === "error" || !spec) {
+    if (status === "error") {
+      return (
+        <Page>
+          <ErrorState
+            title="Cannot load the app"
+            message={error ?? undefined}
+            action={
+              <Button variant="primary" onClick={refresh}>
+                Retry
+              </Button>
+            }
+          />
+        </Page>
+      );
+    }
+    return (
+      <Page>
+        <PageHeader title="App" description="Generated app dashboard." />
+        <EmptyState
+          title="No app configured"
+          description="This organization does not have an app spec yet."
+        />
+      </Page>
+    );
+  }
+
+  return <DashboardScreen key={orgId} orgId={orgId} spec={spec} />;
+}
+
+function formatMetricValue(
+  card: AppDashboardCard,
+  value: number | null,
+  entity: AppEntity,
+  spec: AppSpec,
+): string {
+  if (value === null) return "—";
+  const aggregate = (card.aggregate || "count").toLowerCase();
+  if (aggregate === "count") {
+    return formatNumber(Math.round(value));
+  }
+  const field = entity.fields.find((candidate) => candidate.key === card.field);
+  if (field?.type === "currency") {
+    return formatCurrency(value, spec.app?.currency);
+  }
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function MetricCaption({
+  card,
+  entity,
+}: {
+  card: AppDashboardCard;
+  entity: AppEntity;
+}) {
+  const aggregate = (card.aggregate || "count").toLowerCase();
+  if (aggregate === "count") return <span>Count of records</span>;
+  const field = entity.fields.find((candidate) => candidate.key === card.field);
+  return (
+    <span>
+      {aggregate.toUpperCase()} · {field?.label ?? card.field}
+    </span>
+  );
+}
+
+function DashboardCardView({
+  orgId,
+  spec,
+  card,
+  entity,
+  records,
+}: {
+  orgId: string;
+  spec: AppSpec;
+  card: AppDashboardCard;
+  entity: AppEntity | undefined;
+  records: AppRecord[];
+}) {
+  if (!entity) {
+    return (
+      <Card title={card.title}>
+        <p className={styles.muted}>
+          Unknown entity &quot;{card.entity}&quot;.
+        </p>
+      </Card>
+    );
+  }
+
+  const entityHref = `/orgs/${orgId}/app/${encodeURIComponent(entity.key)}`;
+  const plural = entity.pluralName || entity.name;
+
+  if (card.type === "metric") {
+    const value = computeMetric(records, card, entity);
+    return (
+      <Card
+        title={card.title}
+        actions={
+          <Link href={entityHref} className={styles.cardLink}>
+            Open {plural}
+          </Link>
+        }
+      >
+        <p className={styles.metricValue} data-testid="app-metric-value">
+          {formatMetricValue(card, value, entity, spec)}
+        </p>
+        <p className={styles.muted}>
+          <MetricCaption card={card} entity={entity} />
+        </p>
+      </Card>
+    );
+  }
+
+  const listRecords = listRecordsForCard(records, card, entity);
+  return (
+    <Card
+      title={card.title}
+      actions={
+        <Link href={entityHref} className={styles.cardLink}>
+          View all
+        </Link>
+      }
+    >
+      {listRecords.length === 0 ? (
+        <p className={styles.muted}>No records.</p>
+      ) : (
+        <ul className={styles.dashboardList}>
+          {listRecords.map((record) => (
+            <li key={record.id} className={styles.dashboardListItem}>
+              <Link
+                href={`${entityHref}/${encodeURIComponent(record.id)}`}
+                className={styles.rowLink}
+              >
+                {recordTitle(entity, record)}
+              </Link>
+              <WorkflowStatusBadge
+                workflow={entity.workflow}
+                status={record.status}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function DashboardScreen({
+  orgId,
+  spec,
+}: {
+  orgId: string;
+  spec: AppSpec;
+}) {
+  const dashboards = useMemo<AppDashboard[]>(
+    () => (Array.isArray(spec.dashboards) ? spec.dashboards : []),
+    [spec.dashboards],
+  );
+  const [selectedKey, setSelectedKey] = useState(() => dashboards[0]?.key ?? "");
+  const [nonce, setNonce] = useState(0);
+  const [recordsByEntity, setRecordsByEntity] = useState<
+    Record<string, AppRecord[]>
+  >({});
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
+  const [loadError, setLoadError] = useState("");
+  const ticket = useRef(0);
+
+  const dashboard =
+    dashboards.find((candidate) => candidate.key === selectedKey) ??
+    dashboards[0] ??
+    null;
+  const cards = dashboard?.cards ?? EMPTY_CARDS;
+  const entityKeys = useMemo(
+    () =>
+      [...new Set(cards.map((card) => card.entity).filter(Boolean))].sort(),
+    [cards],
+  );
+  const entityKeysKey = entityKeys.join(",");
+
+  useEffect(() => {
+    let cancelled = false;
+    const current = (ticket.current += 1);
+    const keys = entityKeysKey ? entityKeysKey.split(",") : [];
+    void Promise.resolve().then(() => {
+      if (cancelled || ticket.current !== current) return;
+      setLoadState("loading");
+      setLoadError("");
+    });
+    Promise.all(
+      keys.map(async (entityKey) => {
+        try {
+          const records = await listAllAppRecords(orgId, entityKey, 500);
+          return [entityKey, records] as const;
+        } catch (err: unknown) {
+          throw Object.assign(new Error(messageFor(err)), { cause: err });
+        }
+      }),
+    )
+      .then((entries) => {
+        if (cancelled || ticket.current !== current) return;
+        const next: Record<string, AppRecord[]> = {};
+        for (const [entityKey, records] of entries) next[entityKey] = records;
+        setRecordsByEntity(next);
+        setLoadState("ready");
+      })
+      .catch((err: unknown) => {
+        if (cancelled || ticket.current !== current) return;
+        setLoadError(
+          err instanceof Error && err.message
+            ? err.message
+            : messageFor(err),
+        );
+        setLoadState("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId, entityKeysKey, nonce]);
+
+  const appName = spec.app?.name || "App";
+
+  return (
+    <Page>
+      <PageHeader
+        eyebrow="App"
+        title={appName}
+        description={spec.app?.tagline}
+      />
+
+      {dashboards.length === 0 ? (
+        <EmptyState
+          title="No dashboard configured"
+          description="This app spec does not define any dashboards."
+        />
+      ) : (
+        <>
+          {dashboards.length > 1 ? (
+            <div className={styles.viewTabs} role="tablist" aria-label="Dashboards">
+              {dashboards.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={dashboard?.key === item.key}
+                  className={[
+                    styles.viewTab,
+                    dashboard?.key === item.key ? styles.viewTabActive : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  onClick={() => setSelectedKey(item.key)}
+                >
+                  {item.name}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {dashboard && dashboards.length === 1 ? (
+            <h2 className={styles.sectionHeading}>{dashboard.name}</h2>
+          ) : null}
+
+          {loadState === "loading" ? (
+            <Loading label="Loading dashboard" />
+          ) : loadState === "error" ? (
+            <ErrorState
+              title="Cannot load dashboard records"
+              message={loadError}
+              action={
+                <Button variant="primary" onClick={() => setNonce((v) => v + 1)}>
+                  Retry
+                </Button>
+              }
+            />
+          ) : cards.length === 0 ? (
+            <EmptyState
+              title="No cards on this dashboard"
+              description="Pick another dashboard or add cards to the app spec."
+            />
+          ) : (
+            <div className={styles.cardGrid}>
+              {cards.map((card) => (
+                <DashboardCardView
+                  key={card.key}
+                  orgId={orgId}
+                  spec={spec}
+                  card={card}
+                  entity={spec.entities?.find(
+                    (candidate) => candidate.key === card.entity,
+                  )}
+                  records={recordsByEntity[card.entity] ?? []}
+                />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      <div>
+        <LinkButton href={`/orgs/${orgId}`} variant="secondary">
+          Back to organization
+        </LinkButton>
+      </div>
+    </Page>
+  );
+}
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { messageFor } from "@/lib/api/client";
+import { AppThemeStyle } from "./app-theme-style";
+import {
+  getAppSpec,
+  type AppSpec,
+  type AppSpecBundle,
+} from "@/lib/api/app";
+
+export type AppSpecStatus = "loading" | "ready" | "not_found" | "error";
+
+export interface AppSpecContextValue {
+  orgId: string;
+  bundle: AppSpecBundle | null;
+  spec: AppSpec | null;
+  status: AppSpecStatus;
+  error: string | null;
+  refresh: () => void;
+}
+
+const AppSpecContext = createContext<AppSpecContextValue | null>(null);
+
+// Shared org-scoped app spec: the org shell mounts one provider so the
+// sidebar navigation and generated app pages read the same fetched spec.
+export function AppSpecProvider({
+  orgId,
+  children,
+}: {
+  orgId: string;
+  children: ReactNode;
+}) {
+  const [bundle, setBundle] = useState<AppSpecBundle | null>(null);
+  const [status, setStatus] = useState<AppSpecStatus>("loading");
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const ticket = useRef(0);
+
+  useEffect(() => {
+    const current = (ticket.current += 1);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || ticket.current !== current) return;
+      setStatus("loading");
+      setError(null);
+    });
+    getAppSpec(orgId)
+      .then((next) => {
+        if (cancelled || ticket.current !== current) return;
+        setBundle(next);
+        setStatus(next ? "ready" : "not_found");
+      })
+      .catch((err: unknown) => {
+        if (cancelled || ticket.current !== current) return;
+        setBundle(null);
+        setError(messageFor(err));
+        setStatus("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId, nonce]);
+
+  const refresh = useCallback(() => {
+    setNonce((value) => value + 1);
+  }, []);
+
+  const value: AppSpecContextValue = {
+    orgId,
+    bundle,
+    spec: bundle?.spec ?? null,
+    status,
+    error,
+    refresh,
+  };
+
+  return (
+    <AppSpecContext.Provider value={value}>
+      <AppThemeStyle theme={bundle?.spec?.app?.theme} />
+      {children}
+    </AppSpecContext.Provider>
+  );
+}
+
+export function useAppSpec(orgId?: string): AppSpecContextValue {
+  const context = useContext(AppSpecContext);
+  if (context) return context;
+  // Safe fallback for isolated rendering (for example a standalone Sidebar in
+  // a unit test): behave as if no app spec exists.
+  return {
+    orgId: orgId ?? "",
+    bundle: null,
+    spec: null,
+    status: "not_found",
+    error: null,
+    refresh: () => undefined,
+  };
+}
+import type { AppTheme } from "@/lib/api/app";
+import { appThemeCss } from "@/lib/app-theme";
+
+/** Injects the org app.theme CSS variables scoped to [data-app-theme]. */
+export function AppThemeStyle({ theme }: { theme?: AppTheme | null }) {
+  const css = appThemeCss(theme);
+  if (!css) return null;
+  return (
+    <style data-testid="app-theme-style" data-app-theme-style="">
+      {css}
+    </style>
+  );
+}

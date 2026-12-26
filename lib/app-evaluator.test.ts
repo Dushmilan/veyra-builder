@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { rmSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeDb, getDb, runMigrations } from "./db";
@@ -194,6 +194,113 @@ describe("independent application evaluator", () => {
     expect(report.failures[0]).toMatch(/expected page text to contain "Customers"/);
     expect(report.steps.length).toBe(2);
     expect(report.cleanup.length).toBe(1);
+  });
+
+  test("validates dbAssertions as single read-only SQL queries", () => {
+    const withAssertions = {
+      ...validPlan,
+      dbAssertions: [
+        { label: "customer row", query: "SELECT name FROM customers WHERE name = 'Acme'", expectRows: [{ name: "Acme" }] },
+        { label: "cte read", query: "WITH c AS (SELECT 1 AS n) SELECT n FROM c", expectRows: [{ n: 1 }] },
+        {
+          label: "keywords in literals and comments",
+          query: "SELECT 'update; delete' AS note /* drop table */ FROM customers -- create",
+          expectRows: [{ note: "update; delete" }],
+        },
+      ],
+    };
+    expect(validateEvaluationTestPlan(withAssertions).ok).toBe(true);
+    for (const query of [
+      "DELETE FROM customers",
+      "UPDATE customers SET name = 'x'",
+      "SELECT name FROM customers; DROP TABLE customers",
+      "WITH x AS (SELECT 1) INSERT INTO customers (name) VALUES ('x')",
+      "SELECT * INTO scratch FROM customers",
+      "TRUNCATE customers",
+    ]) {
+      const result = validateEvaluationTestPlan({
+        ...validPlan,
+        dbAssertions: [{ label: "bad", query, expectRows: [] }],
+      });
+      expect(result.ok).toBe(false);
+      expect(result.errors.join("; ")).toMatch(/read-only SELECT\/WITH/);
+    }
+    expect(
+      validateEvaluationTestPlan({
+        ...validPlan,
+        dbAssertions: [{ label: "bad rows", query: "SELECT 1", expectRows: ["not-an-object"] }],
+      }).ok
+    ).toBe(false);
+  });
+
+  test("executes dbAssertions through a read-only probe and reports mismatches", async () => {
+    const plan: EvaluationTestPlan = {
+      ...validPlan,
+      dbAssertions: [{ label: "customer row", query: "SELECT name FROM customers ORDER BY name", expectRows: [{ name: "Acme" }] }],
+    };
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      if (String(url).endsWith("/api/customers")) {
+        return new Response(JSON.stringify({ customers: [{ name: "Acme" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    const queries: string[] = [];
+    const passing = await runEvaluationTestPlan(plan, new FakePage(), {
+      fetchImpl,
+      dbProbe: async (query) => {
+        queries.push(query);
+        return [{ name: "Acme", extra: "ignored" }];
+      },
+    });
+    expect(passing.ok).toBe(true);
+    expect(queries).toEqual(["SELECT name FROM customers ORDER BY name"]);
+    expect(passing.dbAssertions).toHaveLength(1);
+    expect(passing.dbAssertions[0]).toMatchObject({ label: "customer row", ok: true });
+
+    const mismatched = await runEvaluationTestPlan(plan, new FakePage(), {
+      fetchImpl,
+      dbProbe: async () => [{ name: "Other" }],
+    });
+    expect(mismatched.ok).toBe(false);
+    expect(mismatched.dbAssertions[0]).toMatchObject({ ok: false });
+    expect(mismatched.dbAssertions[0]!.message).toMatch(/expected "Acme", got "Other"/);
+    expect(mismatched.failures.join("; ")).toMatch(/db assertion 0 \(customer row\)/);
+
+    const countMismatch = await runEvaluationTestPlan(plan, new FakePage(), {
+      fetchImpl,
+      dbProbe: async () => [],
+    });
+    expect(countMismatch.ok).toBe(false);
+    expect(countMismatch.dbAssertions[0]!.message).toMatch(/expected 1 row\(s\), got 0/);
+
+    const thrown = await runEvaluationTestPlan(plan, new FakePage(), {
+      fetchImpl,
+      dbProbe: async () => {
+        throw new Error("permission denied");
+      },
+    });
+    expect(thrown.ok).toBe(false);
+    expect(thrown.dbAssertions[0]!.message).toContain("permission denied");
+
+    const noProbe = await runEvaluationTestPlan(plan, new FakePage(), { fetchImpl });
+    expect(noProbe.ok).toBe(false);
+    expect(noProbe.failures.join("; ")).toMatch(/require an injected read-only dbProbe/);
+  });
+
+  test("evaluator-owned workflow fixtures validate as app-evaluator plans", () => {
+    const dir = join(process.cwd(), "docs", "evaluation", "workflows");
+    const files = readdirSync(dir).filter((name) => name.endsWith(".json"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const raw = JSON.parse(readFileSync(join(dir, file), "utf8")) as unknown;
+      const result = validateEvaluationTestPlan(raw);
+      expect(result.errors, file).toEqual([]);
+      expect(result.ok, file).toBe(true);
+    }
   });
 });
 

@@ -1,0 +1,259 @@
+{
+  "schema": "veyra-architecture-decisions-1",
+  "policyVersion": "1.0.0",
+  "baselineRef": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+  "decisions": [
+    {
+      "id": "app-spec-runtime-retain",
+      "component": "app_spec_runtime",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R1",
+        "R5",
+        "R6"
+      ],
+      "justification": "The protected App Spec v1 runtime, generic entity and dashboard renderer, apply API and AppThemeStyle already provide the table views, open-orders dashboard, workflow UI and theme-token injection needed by the brief; only declarative data needs to be supplied.",
+      "consequences": "No changes to runtime, API client or app renderer files; the new preview consumes existing services and canonical app-spec inputs, preserving platform service compatibility.",
+      "paths": [
+        "frontend/lib/app/**",
+        "frontend/lib/api/app.ts",
+        "frontend/components/app/**"
+      ],
+      "protectedInvariants": [
+        "platform_service_contracts"
+      ]
+    },
+    {
+      "id": "wholesale-app-spec-introduce",
+      "component": "wholesale-app-spec",
+      "treatment": "introduce",
+      "requirementRefs": [
+        "R1",
+        "R2",
+        "R5"
+      ],
+      "justification": "Copper Kettle Wholesale is fully described by a small declarative App Spec v1 document, deterministic setup seed and architecture record; expressing the domain there avoids backend or runtime forks.",
+      "consequences": "Creates app-spec canonical files only; the platform apply path remains non-destructive and append-only, and no obsolete wholesale domain feature needs removal.",
+      "paths": [
+        "app-spec/app.json",
+        "app-spec/seed.json",
+        "app-spec/architecture.json"
+      ]
+    },
+    {
+      "id": "baseline-collaboration-ui-retain",
+      "component": "baseline_collaboration_ui",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R1",
+        "R6"
+      ],
+      "justification": "Generic tasks, docs, lists, reports, timesheets and inbox are outside the wholesale brief but are shared baseline routes; leaving them untouched avoids unrelated removals while the wholesale App Spec navigation exposes only requested entities.",
+      "consequences": "No collaboration UI files are modified; wholesale users navigate the requested entities and setup flow through app-spec navigation and the conditional setup entry.",
+      "paths": [
+        "frontend/components/org/**",
+        "frontend/components/docs/**",
+        "frontend/components/views/**"
+      ]
+    },
+    {
+      "id": "navigation-shell-setup-entry",
+      "component": "baseline_navigation_shell",
+      "treatment": "extend",
+      "requirementRefs": [
+        "R4",
+        "R6"
+      ],
+      "justification": "The existing organization sidebar is the discoverable navigation chrome for generated app pages, so a small business-conditioned entry is the least invasive way to expose the setup route without changing the protected runtime renderer.",
+      "consequences": "Sidebar gains one conditional link and uses a pure wholesale-spec predicate; shell authentication, organization context and generic navigation remain unchanged.",
+      "paths": [
+        "frontend/components/shell/sidebar.tsx",
+        "frontend/features/wholesale/navigation.ts"
+      ]
+    },
+    {
+      "id": "baseline-org-onboarding-retain",
+      "component": "baseline_org_onboarding",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R6"
+      ],
+      "justification": "Organization creation, settings and onboarding are platform-owned flows outside the wholesale customization brief.",
+      "consequences": "These routes remain unchanged and are neither extended nor removed.",
+      "paths": [
+        "frontend/app/(app)/orgs/new/page.tsx",
+        "frontend/app/(app)/orgs/[orgId]/settings/page.tsx"
+      ]
+    },
+    {
+      "id": "baseline-auth-platform-retain",
+      "component": "baseline_auth_platform",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R6"
+      ],
+      "justification": "Sign-in, sessions, identity and permission checks are protected platform responsibilities and are unaffected by the wholesale setup flow.",
+      "consequences": "No auth pages or validation/session plumbing are modified; the setup route inherits existing session and permission enforcement.",
+      "paths": [
+        "frontend/app/(auth)/**",
+        "frontend/lib/api/auth.ts",
+        "frontend/lib/auth-validation.ts"
+      ],
+      "protectedInvariants": [
+        "authentication_authorization"
+      ]
+    },
+    {
+      "id": "baseline-tenancy-platform-retain",
+      "component": "baseline_tenancy_platform",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R3",
+        "R6"
+      ],
+      "justification": "Organization-scoped API calls and tenant boundaries are protected platform plumbing; setup uses the existing org-scoped app-record client rather than introducing alternate transport.",
+      "consequences": "No API client, organization context or tenancy code changes; every setup read and create flows through the existing organization-scoped endpoints.",
+      "paths": [
+        "frontend/lib/api/client.ts",
+        "frontend/lib/api/app.ts",
+        "frontend/lib/org-context.tsx"
+      ],
+      "protectedInvariants": [
+        "tenant_isolation"
+      ]
+    },
+    {
+      "id": "baseline-deployment-platform-retain",
+      "component": "baseline_deployment_platform",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R6"
+      ],
+      "justification": "Build, CI, deployment, migration history and runtime security configuration are platform-owned and must remain untouched by business customization.",
+      "consequences": "No deployment, workflow, dependency, migration or runtime configuration files are changed.",
+      "paths": [
+        ".github/**",
+        "deploy/**",
+        "scripts/**",
+        "backend/migrations/**",
+        "Makefile",
+        "frontend/package.json"
+      ],
+      "protectedInvariants": [
+        "deployment_runtime_security",
+        "shared_infrastructure_contracts",
+        "execution_isolation",
+        "data_security_integrity"
+      ]
+    },
+    {
+      "id": "wholesale-ui-kit-introduce",
+      "component": "wholesale-ui-kit",
+      "treatment": "introduce",
+      "requirementRefs": [
+        "R3",
+        "R5"
+      ],
+      "justification": "The brief asks for a warm copper-and-cream neighborhood cafe feel; a dedicated business page frame with app-name context and quick links lets new wholesale UI use the spec theme tokens without repurposing generic baseline layout components.",
+      "consequences": "Adds a small wholesale presentation component and CSS module under frontend/components/wholesale; it consumes runtime theme variables and does not alter the App Spec renderer.",
+      "paths": [
+        "frontend/components/wholesale/wholesale-page.tsx",
+        "frontend/components/wholesale/wholesale-page.module.css"
+      ]
+    },
+    {
+      "id": "wholesale-setup-flow-introduce",
+      "component": "wholesale-setup-flow",
+      "treatment": "introduce",
+      "requirementRefs": [
+        "R3",
+        "R5",
+        "R6"
+      ],
+      "justification": "The generic app record form edits one record at a time, while the brief requires two multi-row setup tables prefilled with current products and customers plus safe duplicate handling; a dedicated setup component with pure business helpers fits the requirement directly.",
+      "consequences": "Adds setup helpers, data and UI under frontend/features/wholesale and frontend/components/wholesale plus a static setup page; reads and writes use existing listAllAppRecords and createAppRecord services with no backend fork, records are never deleted, and existing records are skipped rather than updated.",
+      "paths": [
+        "frontend/features/wholesale/setup-data.ts",
+        "frontend/features/wholesale/setup.ts",
+        "frontend/components/wholesale/setup-form.tsx",
+        "frontend/components/wholesale/setup-form.module.css",
+        "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx"
+      ]
+    }
+  ]
+}
+[
+  {
+    "entity": "coffee_product",
+    "id": "fe50c595-fc09-5bf5-8c3c-a93c2e8fcb4c",
+    "data": {
+      "name": "Copper Kettle House Blend",
+      "price_per_kg": 22,
+      "roast_level": "Medium"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "1e5853cf-c0e9-5198-bc94-c8dd26e75815",
+    "data": {
+      "name": "Sunrise Espresso",
+      "price_per_kg": 26,
+      "roast_level": "Medium-Dark"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "f7dd762c-0b1e-5166-b980-81db7e2c59ff",
+    "data": {
+      "name": "Highland Dark Roast",
+      "price_per_kg": 24,
+      "roast_level": "Dark"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "905e448b-1fc9-5c45-b851-7c5bb182dd59",
+    "data": {
+      "name": "Morning Light",
+      "price_per_kg": 28,
+      "roast_level": "Light"
+    }
+  },
+  {
+    "entity": "wholesale_customer",
+    "id": "8f87eae9-7faf-5dca-aef4-1b80a5512bda",
+    "data": {
+      "business_name": "Harborview Bistro",
+      "contact_name": "Maya Chen",
+      "email": "maya@harborviewbistro.example",
+      "phone": "555-0142"
+    }
+  },
+  {
+    "entity": "wholesale_customer",
+    "id": "8eaf19ca-4cdf-56cc-b76f-092b71b78687",
+    "data": {
+      "business_name": "Juniper Bakery & Cafe",
+      "contact_name": "Theo Alvarez",
+      "email": "theo@juniperbakery.example",
+      "phone": "555-0177"
+    }
+  },
+  {
+    "entity": "wholesale_customer",
+    "id": "b2967beb-1779-5886-9a53-111886512021",
+    "data": {
+      "business_name": "The Copper Spoon",
+      "contact_name": "Nadia Patel",
+      "email": "nadia@copperspoon.example",
+      "phone": "555-0193"
+    }
+  }
+]
+frontend/features/wholesale/navigation.ts
+frontend/features/wholesale/setup-data.ts
+frontend/features/wholesale/setup.ts
+frontend/app/(app)/orgs/[orgId]/app/[entityKey]/[recordId]/page.tsx
+frontend/app/(app)/orgs/[orgId]/app/[entityKey]/page.tsx
+frontend/app/(app)/orgs/[orgId]/app/page.tsx
+frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx

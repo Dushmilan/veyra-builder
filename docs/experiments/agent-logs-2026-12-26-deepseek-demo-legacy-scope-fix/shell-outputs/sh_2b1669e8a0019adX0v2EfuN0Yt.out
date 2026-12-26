@@ -1,0 +1,300 @@
+# App Spec v1 Runtime
+
+This directory documents the baseline generic App Spec v1 runtime that lives
+behind `backend/internal/appspec` and migration
+`backend/migrations/000042_app_spec_runtime.*`.
+
+The spec is a declarative configuration document. It is validated
+deterministically in Go (mirroring the Builder TypeScript validator), stored as
+append-only versioned JSONB, and interpreted at runtime for records,
+workflows, rules, and permissions.
+
+## Top-level document
+
+```json
+{
+  "specVersion": 1,
+  "app": { "name": "Cafe", "tagline": "...", "timezone": "UTC", "currency": "USD" },
+  "entities": [],
+  "rules": [],
+  "dashboards": [],
+  "navigation": []
+}
+```
+
+Unknown keys in the spec are rejected. `specVersion` must be `1`.
+`app.name` and `app.tagline` are required and bounded to 160 characters.
+Omitted `rules`, `dashboards`, `navigation`, and per-entity `views` normalize
+to empty arrays in the canonical stored representation.
+
+## Limits
+
+| Item | Limit |
+| --- | --- |
+| Entities | 24 |
+| Fields per entity | 40 |
+| Options per select/multi_select field | 32 |
+| Views per entity | 32 |
+| Rules | 100 |
+| Dashboards | 24 |
+| Cards per dashboard | 12 |
+| Navigation entries | 32 |
+| Key length (all keys) | 64 characters |
+| Names / labels / pluralNames / option values / titles | 160 characters |
+| Guard/effect messages | 500 characters |
+| Spec JSON document | 2 MiB |
+
+Entity, field, workflow state keys use `^[a-z][a-z0-9_]{0,63}$`. Other keys
+must be non-empty trimmed strings up to 64 characters.
+
+## Entities and fields
+
+An entity has `key`, `name`, `pluralName`, optional `icon`, `titleField`,
+`fields`, optional `workflow`, `views`, and `permissions`.
+
+Field types: `text`, `long_text`, `number`, `currency`, `boolean`, `date`
+(`YYYY-MM-DD`), `datetime` (RFC3339), `select`, `multi_select`, `relation`,
+`user` (UUID).
+
+- `options` is required for `select`/`multi_select`, must be non-empty, unique
+  strings (max 32), and rejected on other types.
+- `relation` (`{ "entity": entityKey, "multiple"?: bool }`) is required on
+  relation fields and must reference an existing entity. Single relations store
+  a UUID string in record data; multiple relations store a deduplicated UUID
+  string array. Relation targets must exist in the same organization and not be
+  soft-deleted.
+- `constraints`: `min`/`max` on `number`/`currency`; `minLength`/`maxLength`/
+  `pattern` (RE2 regex) on `text`/`long_text`. Bounds are inclusive.
+- `default` is validated against the field type/options/constraints and applied
+  on create when the field is absent.
+- Unknown field keys in record create/patch input are rejected.
+- `user` values are UUID format-checked.
+
+## Workflow
+
+`workflow` is optional per entity. Its `field` defaults to `"status"` and in v1
+must be `"status"`.
+
+```json
+{
+  "field": "status",
+  "initial": "new",
+  "states": [{ "key": "new", "label": "New", "category": "not_started" }],
+  "transitions": [{ "from": "new", "to": "active", "roles": ["manager"] }]
+}
+```
+
+State categories: `not_started`, `active`, `done`, `cancelled`. `initial` and
+all transition `from`/`to` states must exist; `from: "*"` allows any current
+state. `roles` restricts the transition to those roles. Duplicate state keys
+and duplicate transition edges are rejected.
+
+Records store workflow state in the `status` column. Create sets the initial
+state. Direct create/patch payloads containing `status` (or the workflow field)
+are rejected with `validation_failed`; state changes happen only through the
+transition endpoint. A transition validates the target state and matching edge
+(including role restriction) and returns `400 invalid_transition` when invalid.
+
+## Views
+
+View `type` is `table`, `list`, `board`, or `calendar`.
+
+- `columns`, `groupBy`, `dateField`, filter `field`, and sort `field` may
+  reference entity fields or the workflow virtual field `status` when a
+  workflow exists.
+- `board` requires `groupBy`.
+- `calendar` requires `dateField`, and `dateField` must reference a `date` or
+  `datetime` field.
+- Filter ops: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`.
+- Sort directions: `asc`, `desc`.
+
+Views are validated definitions; the baseline runtime does not build view
+query responses automatically.
+
+## Permissions
+
+Optional `permissions` maps role names (`owner`, `admin`, `manager`,
+`employee`, `external_collaborator`) to allowed actions (`read`, `create`,
+`update`, `delete`, `transition`).
+
+- `owner` and `admin` always have every action.
+- If `permissions[role]` exists, it overrides that role's defaults for the
+  entity (including an empty array).
+- Defaults for unspecified roles: `manager`/`employee` have
+  `read, create, update, transition`; `external_collaborator` has `read`.
+- Unauthorized actions return `403 forbidden`. Unknown entity/spec returns 404.
+
+## Rules DSL
+
+Rule:
+
+```json
+{
+  "key": "unique_order_code",
+  "name": "optional",
+  "trigger": { "entity": "order", "event": "create" },
+  "guards": [],
+  "conditions": { "field": "status", "op": "eq", "value": "new" },
+  "effects": []
+}
+```
+
+`event` is `create`, `update`, `delete`, or `transition`. Rules execute in spec
+order when entity and event match. If top-level `conditions` are present and
+evaluate false, the rule is skipped. Guards reject with a structured error
+(`422 rule_rejected`, details `{rule, field?, message}`); effects run after
+guards pass. Rules, guards, effects, record writes, relation sync, and unique
+claims execute atomically inside the request transaction; any rejection or
+error rolls back the entire operation.
+
+### Conditions
+
+A condition is exactly one of:
+
+- Leaf: `{ "field": "f", "op": "...", "value"?: any, "otherField"?: "f2" }`
+  - Ops: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `not_in`, `contains`,
+    `is_empty`, `is_not_empty`, `changed`.
+  - `in`/`not_in` take an array value. Comparisons can be against `value` or
+    `otherField`. Numeric comparisons use numeric values; strings otherwise.
+  - `changed` checks whether the field changed in the current operation.
+- `{ "all": [Condition, ...] }` (non-empty)
+- `{ "any": [Condition, ...] }` (non-empty)
+- `{ "not": Condition }`
+
+Fields may reference entity fields or the workflow `status` field when a
+workflow exists. Nesting depth is bounded to 32.
+
+### Guards
+
+Guard objects use `"type"` as discriminator:
+
+| Type | Fields | Semantics |
+| --- | --- | --- |
+| `requiredWhen` | `fields`, `when?`, `message?` | If `when` (default true) holds, every field must be non-empty (`nil`, blank string, empty array are empty). Rejects with first failing `field`. |
+| `unique` | `fields`, `scopeFields?`, `message?` | Computes a claim per record (skipped when any unique field is empty) over unique values + scope values and stores it in `app_unique_claims`. Conflict with another record rejects. Claims are recomputed on create/update/transition/effects and removed on delete. |
+| `relationRequired` | `field`, `message?` | Field must be a relation field and non-empty. |
+| `noTimeOverlap` | `startField`, `endField`, `resourceFields?`, `message?` | Parses timestamps (RFC3339 or ISO-like/date), scans non-deleted records of the same entity excluding the current record, matches all `resourceFields` values (empty = all records), and rejects when `[start,end)` intervals overlap. |
+| `condition` | `when`, `message?` | Rejects when `when` evaluates true. |
+
+### Effects
+
+Effect objects also use `"type"`:
+
+| Type | Fields | Semantics |
+| --- | --- | --- |
+| `setField` | `field`, `value?` or `fromField?` | Sets current record field from literal or another field; value is type/constraint validated. `fromField: "id"` resolves current record id in `createRecord`/`updateRelated`. |
+| `addToField` | `field`, `delta?` or `deltaFromField?` | Adds numeric delta to current record numeric field (missing starts at 0), validates constraints. |
+| `createRecord` | `entity`, `data` | Validates and inserts a non-deleted record with defaults and workflow initial state. Values are literals or `{ "fromField": "field" }`; `fromField: "id"` carries the triggering record id (useful for relation links). Relations and unique claims are synchronized. Created records do **not** recursively fire rules (single-level effect evaluation). |
+| `updateRelated` | `field`, `targetField`, `delta?`/`deltaFromField?` or `setValue?` | Reads related record id(s) from current record's relation field, updates each target field (numeric delta or validated literal), persists target, syncs relations/claims. Does not recursively fire rules. |
+| `reject` | `message` | Immediately rejects with `rule_rejected` using this message. |
+
+Effect order is spec order. Effects mutate the working record before final
+validation and persistence. A final validation failure rolls back all effects.
+
+### Dashboards and navigation
+
+Dashboards validate unique keys, card keys, card `type` (`metric`/`list`),
+entity/field/view references, aggregates (`count`/`sum`/`avg`; `sum`/`avg`
+require numeric field), filter conditions, and `limit` 1..1000. Navigation
+validates label and entity reference.
+
+## Persistence and RLS
+
+Migration `000042_app_spec_runtime` creates:
+
+- `app_specs` — versioned specs (`organization_id, version` unique), `hash`
+  sha256 of canonical JSON, `active` with partial unique index allowing one
+  active row per org.
+- `app_records` — generic records: `entity_key`, `data` JSONB, nullable
+  `status`, audit actor ids, timestamps, `deleted_at`. Indexed by org/entity
+  non-deleted rows.
+- `app_record_relations` — normalized relation rows (`record_id`, `field_key`,
+  `target_entity_key`, `target_record_id`) with cascade/unique constraints.
+- `app_unique_claims` — `(organization_id, entity_key, claim_key)` unique
+  claim rows tied to `record_id`.
+
+All four tables are tenant-owned and use the standard RLS policy comparing
+`organization_id` to `NULLIF(current_setting('app.organization_id', true), '')::uuid`
+for both `USING` and `WITH CHECK`. `bop_app` receives explicit
+SELECT/INSERT/UPDATE/DELETE grants.
+
+Record delete is a soft delete (`deleted_at`), removes relation rows where the
+record is source or target, and removes its unique claims. Tenant-scoped reads
+and writes always filter by organization and exclude deleted rows.
+
+## HTTP API
+
+Authenticated routes live under `/api/v1/orgs/{orgID}` behind the existing
+session auth and `tenant.Middleware.RequireOrg` (tenant transaction + RLS GUC):
+
+- `GET /app/spec` — `{"data":{"spec":..., "version":int, "hash":string, "updated_at":RFC3339}}`;
+  404 `app_spec_not_found` if none.
+- `GET /app/entities/{entityKey}/records?limit=&cursor=` —
+  `{"data":[Record...], "next_cursor": string|null}`. `limit` 1..100 (default
+  50). Records ordered `created_at DESC, id DESC`; opaque keyset cursor.
+- `POST /app/entities/{entityKey}/records` body `{"data":{...}}` → 201
+  `{"data":Record}`.
+- `GET /app/entities/{entityKey}/records/{recordID}` → 200 `{"data":Record}`.
+- `PATCH /app/entities/{entityKey}/records/{recordID}` body `{"data":{...}}`
+  merge patch: only provided keys change; `null` clears optional fields →
+  200 `{"data":Record}`.
+- `DELETE .../records/{recordID}` → 204; soft delete with delete rules
+  evaluated before tombstoning.
+- `POST .../records/{recordID}/transition` body `{"to":"stateKey"}` → 200
+  `{"data":Record}`; invalid state/edge → 400 `invalid_transition`.
+- `POST /api/v1/internal/app/apply` — internal route outside session/tenant
+  middleware. Requires header `X-VEYRA-Internal-Token` equal to
+  `VEYRA_INTERNAL_TOKEN`; when env is unset route is not mounted (404). Body:
+
+```json
+{
+  "organizationId": "uuid",
+  "spec": { "...": "App Spec" },
+  "seed": [{ "entity": "customer", "id": "uuid", "data": { "...": "..." } }],
+  "mode": "apply"
+}
+```
+
+`mode` is `apply` or `sync` and both use non-destructive upsert semantics.
+Response:
+
+```json
+{"data":{"specVersion":1,"specHash":"sha256","specChanged":true,"seedCreated":3,"seedUpdated":0,"seedSkipped":0}}
+```
+
+Apply validation failure returns 4xx and rolls back spec, seeds, relations, and
+claims. Same spec hash is a no-op (`specChanged:false`, version unchanged);
+changed spec inserts next version and deactivates prior. Seed rows are upserted
+by deterministic id: unchanged rows count skipped; existing rows merge provided
+fields and update only when changed; soft-deleted rows keep tombstones and count
+skipped; relations (including forward references between seed rows) and unique
+claims are synchronized without firing rules/guards/triggers. Unknown entities,
+unknown fields, invalid field data, duplicate seed ids, or bad relation targets
+return `400 validation_failed`.
+
+Record response shape:
+
+```json
+{
+  "id": "uuid",
+  "entity_key": "customer",
+  "data": {"name": "Alice"},
+  "status": null,
+  "created_at": "RFC3339",
+  "updated_at": "RFC3339",
+  "created_by": "uuid|null",
+  "updated_by": "uuid|null"
+}
+```
+
+Error envelope is the standard API envelope `{"error":{"code","message","details"?}}`
+with codes: `validation_failed` (400), `invalid_transition` (400),
+`invalid_json` (400), `invalid_id` (400), `forbidden` (403), `not_found` (404),
+`app_spec_not_found` (404), `org_not_found` (404), `rule_rejected` (422),
+`unauthenticated` (401). `rule_rejected` details carry `rule`, optional
+`field`, and `message`.
+
+## Example
+
+See `docs/app-spec/v1/example.json` for a complete cafe/kitchen application
+spec exercising workflows, views, permissions, guards, and effects.

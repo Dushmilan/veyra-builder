@@ -1,0 +1,267 @@
+AGENTS.md
+app
+components
+e2e
+eslint.config.mjs
+lib
+next-env.d.ts
+next.config.ts
+node_modules
+package-lock.json
+package.json
+playwright.config.ts
+tsconfig.json
+vitest.config.ts
+import path from "node:path";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "."),
+    },
+  },
+  test: {
+    environment: "node",
+    include: [
+      "lib/**/*.test.ts",
+      "components/*.test.ts",
+      "components/*.test.tsx",
+      "components/ui/**/*.test.ts",
+      "components/views/**/*.test.tsx",
+    ],
+  },
+});
+import type { ReactNode } from "react";
+import { OrgShell } from "@/components/shell/org-shell";
+
+export default async function OrganizationLayout({
+  children,
+  params,
+}: {
+  children: ReactNode;
+  params: Promise<{ orgId: string }>;
+}) {
+  const { orgId } = await params;
+  return <OrgShell orgId={orgId}>{children}</OrgShell>;
+}
+/* Generic App Spec renderer: follows the ledger tokens and shared primitives. */
+
+.backLink {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.backLink:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.recordId {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.headerMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.muted {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.emptyValue {
+  color: var(--text-muted);
+}
+
+.longText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rowLink {
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.rowLink:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.relationLink {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.relationLink:hover {
+  color: var(--accent-hover);
+}
+
+/* ---------- Toolbar / view tabs ---------- */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.viewTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.viewTab {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+.viewTab:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.viewTabActive {
+  color: var(--text);
+  border-color: var(--accent);
+/* VEYRA shared primitives. Paper, rules, and three typographic voices. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-7) var(--space-8) var(--space-8);
+  width: 100%;
+}
+
+.pageNarrow {
+  max-width: 68ch;
+}
+
+.pageForm {
+  max-width: 760px;
+}
+
+.centerWrap {
+  max-width: 62ch;
+  margin: var(--space-8) auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.folio {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.folio::before {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: var(--accent);
+}
+
+.pageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.pageHeaderMain {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.title {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 2.6vw, 36px);
+  line-height: 1.08;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+.subtitle {
+  color: var(--text-muted);
+  font-size: 13.5px;
+  max-width: 68ch;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-muted) 55%, transparent);
+}
+
+.cardTitle {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cardBody {
+  padding: var(--space-4) var(--space-4);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.stackSm {
+  display: flex;

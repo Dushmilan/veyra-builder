@@ -1,0 +1,9 @@
+frontend/components/shell/org-shell.tsx:301:      <div className={styles.orgLayout} data-testid="app-shell" data-app-theme="">
+frontend/components/app/app-theme-style.tsx:4:/** Injects the org app.theme CSS variables scoped to [data-app-theme]. */
+frontend/components/app/app-theme-style.tsx:9:    <style data-testid="app-theme-style" data-app-theme-style="">
+frontend/components/wholesale/wholesale-page.tsx:49:      <div className={styles.frame} data-wholesale-theme="">
+frontend/lib/app-theme.test.ts:38:    expect(css).toContain("[data-app-theme]");
+frontend/lib/app-theme.test.ts:39:    expect(css).toContain('[data-theme="dark"] [data-app-theme]');
+frontend/lib/app-theme.ts:121:    `[data-app-theme] { ${light}; }`,
+frontend/lib/app-theme.ts:122:    `[data-theme="dark"] [data-app-theme] { ${dark}; }`,
+====

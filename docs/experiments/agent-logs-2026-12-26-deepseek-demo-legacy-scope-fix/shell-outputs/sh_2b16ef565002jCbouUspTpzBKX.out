@@ -1,0 +1,153 @@
+
+	// Dashboards.
+	if len(spec.Dashboards) > MaxDashboards {
+		add("dashboards", fmt.Sprintf("at most %d dashboards are allowed", MaxDashboards))
+	}
+	dashboardKeys := map[string]bool{}
+	for i := range spec.Dashboards {
+		d := &spec.Dashboards[i]
+		path := fmt.Sprintf("dashboards[%d]", i)
+		if !validGenericKey(d.Key) {
+			add(path+".key", "dashboard key is required and must be at most 64 characters")
+		} else if dashboardKeys[d.Key] {
+			add(path+".key", "duplicate dashboard key")
+		} else {
+			dashboardKeys[d.Key] = true
+		}
+		requireName(d.Name, path+".name", "dashboard name", add)
+		if len(d.Cards) > MaxCards {
+			add(path+".cards", fmt.Sprintf("at most %d cards are allowed per dashboard", MaxCards))
+		}
+		cardKeys := map[string]bool{}
+		for j := range d.Cards {
+			c := &d.Cards[j]
+			cpath := fmt.Sprintf("%s.cards[%d]", path, j)
+			if !validGenericKey(c.Key) {
+				add(cpath+".key", "card key is required and must be at most 64 characters")
+			} else if cardKeys[c.Key] {
+				add(cpath+".key", "duplicate card key")
+			} else {
+				cardKeys[c.Key] = true
+			}
+			requireName(c.Title, cpath+".title", "card title", add)
+			if c.Type != "metric" && c.Type != "list" {
+				add(cpath+".type", "card type must be metric or list")
+			}
+			entity := entityByKey[c.Entity]
+			if entity == nil {
+				add(cpath+".entity", "card references an unknown entity")
+			}
+			allowed := allowedRefsByEntity[c.Entity]
+			if c.Aggregate != "" && !validAggregates[c.Aggregate] {
+				add(cpath+".aggregate", "aggregate must be count, sum, or avg")
+			}
+			if c.Field != "" {
+				f := entityField(entity, c.Field)
+				if f == nil {
+					add(cpath+".field", "card field references an unknown field")
+				} else if (c.Aggregate == "sum" || c.Aggregate == "avg") && f.Type != domain.TypeNumber && f.Type != domain.TypeCurrency {
+					add(cpath+".field", "sum and avg require a numeric field")
+				}
+			}
+			if (c.Aggregate == "sum" || c.Aggregate == "avg") && c.Field == "" {
+				add(cpath+".field", "sum and avg require a field")
+			}
+			if c.Filter != nil {
+				issues = append(issues, validateCondition(c.Filter, cpath+".filter", allowed, add)...)
+backend/internal/appspec/domain/records.go:50:// Ops lists the condition operator names.
+backend/internal/appspec/domain/records.go:51:var Ops = []string{"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains", "is_empty", "is_not_empty", "changed"}
+backend/internal/appspec/domain/records.go:56:// FilterOps lists the supported view filter operators.
+backend/internal/appspec/domain/records.go:57:var FilterOps = []string{"eq", "neq", "gt", "gte", "lt", "lte", "in", "contains"}
+backend/internal/appspec/domain/records.go:74:// IsOp reports whether op is a condition operator.
+backend/internal/appspec/domain/records.go:75:func IsOp(op string) bool { return containsString(Ops, op) }
+backend/internal/appspec/domain/records.go:180:		if !containsString(field.Options, s) {
+backend/internal/appspec/domain/records.go:192:			if !containsString(field.Options, item) {
+backend/internal/appspec/domain/spec.go:129:	Options     []string     `json:"options,omitempty"`
+backend/internal/appspec/domain/spec.go:181:	Filters   []Filter `json:"filters,omitempty"`
+backend/internal/appspec/domain/spec.go:185:// Filter is a view filter.
+backend/internal/appspec/domain/spec.go:186:type Filter struct {
+backend/internal/appspec/domain/spec.go:188:	Op    string `json:"op"`
+backend/internal/appspec/domain/spec.go:245:	Op         string      `json:"op,omitempty"`
+backend/internal/appspec/domain/spec.go:268:	Filter    *Condition `json:"filter,omitempty"`
+backend/internal/appspec/http/appspec_integration_test.go:43:        {"key": "tier", "label": "Tier", "type": "select", "options": ["regular", "gold"], "default": "regular"},
+backend/internal/appspec/http/appspec_integration_test.go:44:        {"key": "tags", "label": "Tags", "type": "multi_select", "options": ["vip", "allergy"]},
+backend/internal/appspec/http/appspec_integration_test.go:150:    {"key": "ops", "name": "Ops", "cards": [{"key": "orders", "title": "Orders", "type": "metric", "entity": "order", "aggregate": "count"}]}
+backend/internal/appspec/http/appspec_integration_test.go:170:	db := testutil.OpenTestDB(t)
+backend/internal/appspec/validator/validator_test.go:31:        {"key": "tier", "label": "Tier", "type": "select", "options": ["regular", "gold"], "default": "regular"},
+backend/internal/appspec/validator/validator_test.go:32:        {"key": "tags", "label": "Tags", "type": "multi_select", "options": ["vip", "allergy", "wholesale"]},
+backend/internal/appspec/validator/validator_test.go:76:        {"key": "order_calendar", "name": "Order calendar", "type": "calendar", "dateField": "placed_at", "filters": [{"field": "status", "op": "in", "value": ["new", "making"]}]}
+backend/internal/appspec/validator/validator_test.go:134:        {"key": "open_orders", "title": "Open orders", "type": "list", "entity": "order", "view": "order_board", "filter": {"field": "status", "op": "neq", "value": "served"}, "limit": 20}
+backend/internal/appspec/validator/validator_test.go:362:		{"default not in options", func(d map[string]any) { field(d, "customer", "tier")["default"] = "platinum" }, ".default", "invalid"},
+backend/internal/appspec/validator/validator_test.go:389:		{"view unknown filter field", func(d map[string]any) {
+backend/internal/appspec/validator/validator_test.go:390:			entity(d, "customer")["views"] = []any{map[string]any{"key": "tbl", "name": "Tbl", "type": "table", "filters": []any{map[string]any{"field": "ghost", "op": "eq", "value": "x"}}}}
+backend/internal/appspec/validator/validator_test.go:391:		}, "filters[0].field", "unknown field"},
+backend/internal/appspec/validator/validator_test.go:410:		{"condition multiple branches", func(d map[string]any) {
+backend/internal/appspec/validator/validator_test.go:510:	  "entities":[{"key":"note","name":"Note","pluralName":"Notes","titleField":"title","fields":[{"key":"title","label":"Title","type":"text"}],"workflow":{"initial":"open","states":[{"key":"open","label":"Open","category":"not_started"}]}}]
+backend/internal/appspec/validator/validator.go:22:	MaxOptions       = 32
+backend/internal/appspec/validator/validator.go:48:	validOps        = map[string]bool{"eq": true, "neq": true, "gt": true, "gte": true, "lt": true, "lte": true, "in": true, "not_in": true, "contains": true, "is_empty": true, "is_not_empty": true, "changed": true}
+backend/internal/appspec/validator/validator.go:50:	validFilterOps  = map[string]bool{"eq": true, "neq": true, "gt": true, "gte": true, "lt": true, "lte": true, "in": true, "contains": true}
+backend/internal/appspec/validator/validator.go:234:			if c.Filter != nil {
+backend/internal/appspec/validator/validator.go:235:				issues = append(issues, validateCondition(c.Filter, cpath+".filter", allowed, add)...)
+backend/internal/appspec/validator/validator.go:442:		if f.Options != nil {
+backend/internal/appspec/validator/validator.go:444:				add(fpath+".options", "options are only valid for select and multi_select fields")
+backend/internal/appspec/validator/validator.go:447:				if len(f.Options) == 0 {
+backend/internal/appspec/validator/validator.go:450:				if len(f.Options) > MaxOptions {
+backend/internal/appspec/validator/validator.go:451:					add(fpath+".options", fmt.Sprintf("at most %d options are allowed", MaxOptions))
+backend/internal/appspec/validator/validator.go:454:				for _, option := range f.Options {
+backend/internal/appspec/validator/validator.go:472:			if len(f.Options) == 0 {
+backend/internal/appspec/validator/validator.go:638:		for j := range v.Filters {
+backend/internal/appspec/validator/validator.go:639:			f := &v.Filters[j]
+backend/internal/appspec/validator/validator.go:640:			fpath := fmt.Sprintf("%s.filters[%d]", vpath, j)
+backend/internal/appspec/validator/validator.go:641:			fieldRef(f.Field, fpath+".field", "filter")
+backend/internal/appspec/validator/validator.go:642:			if !validFilterOps[f.Op] {
+backend/internal/appspec/validator/validator.go:643:				add(fpath+".op", "invalid filter operator")
+backend/internal/appspec/validator/validator.go:645:			if f.Op == "in" {
+backend/internal/appspec/validator/validator.go:648:						add(fpath+".value", "in filter value must be an array")
+backend/internal/appspec/validator/validator.go:730:		if cond.Field != "" || cond.Op != "" {
+backend/internal/appspec/validator/validator.go:737:			if !validOps[cond.Op] {
+backend/internal/appspec/validator/validator.go:740:			if cond.Op == "in" || cond.Op == "not_in" {
+backend/internal/appspec/engine/engine.go:137:	if c.Op == "changed" {
+backend/internal/appspec/engine/engine.go:141:	if c.Op == "is_empty" {
+backend/internal/appspec/engine/engine.go:144:	if c.Op == "is_not_empty" {
+backend/internal/appspec/engine/engine.go:153:	switch c.Op {
+backend/internal/appspec/engine/engine.go:163:		switch c.Op {
+backend/internal/appspec/engine/engine.go:181:		if c.Op == "not_in" {
+backend/internal/appspec/engine/engine_test.go:110:					{Key: "kind", Label: "Kind", Type: "select", Options: []string{"normal", "special"}},
+backend/internal/appspec/engine/engine_test.go:118:					{Key: "open", Label: "Open", Category: "not_started"},
+backend/internal/appspec/engine/engine_test.go:160:				{Field: "kind", Op: "eq", Value: "special"},
+backend/internal/appspec/engine/engine_test.go:161:				{Not: &domain.Condition{Field: "title", Op: "contains", Value: "rush"}},
+backend/internal/appspec/engine/engine_test.go:184:func TestConditionGuardOperators(t *testing.T) {
+backend/internal/appspec/engine/engine_test.go:189:			{Field: "kind", Op: "in", Value: []any{"special", "vip"}},
+backend/internal/appspec/engine/engine_test.go:191:				{Field: "progress", Op: "lt", OtherField: "total"},
+backend/internal/appspec/engine/engine_test.go:192:				{Field: "email", Op: "is_empty"},
+backend/internal/appspec/engine/engine_test.go:229:			Conditions: &domain.Condition{Field: "status", Op: "eq", Value: "done"},
+{
+  "specVersion": 1,
+  "app": {
+    "name": "Copper Kettle Wholesale",
+    "tagline": "Neighborhood cafe wholesale beans",
+    "timezone": "UTC",
+    "currency": "USD",
+    "theme": {
+      "palette": {
+        "light": {
+          "background": "#fff9f0",
+          "surface": "#f6e8d7",
+          "text": "#2b1810",
+          "textMuted": "#624536",
+          "accent": "#87411f",
+          "accentForeground": "#ffffff",
+          "border": "#d8bfa6"
+        },
+        "dark": {
+          "background": "#160f0c",
+          "surface": "#251812",
+          "text": "#fff5e8",
+          "textMuted": "#d8bda6",
+          "accent": "#efa36f",
+          "accentForeground": "#241109",
+          "border": "#6b4937"
+        }
+      },
+      "typography": "sans",
+      "density": "comfortable",

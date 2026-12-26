@@ -1,0 +1,49 @@
+64-        { "key": "placed_at", "label": "Placed at", "type": "datetime" },
+65-        { "key": "cashier", "label": "Cashier", "type": "user" }
+66-      ],
+67:      "workflow": {
+68:        "field": "status",
+69-        "initial": "new",
+70-        "states": [
+71-          { "key": "new", "label": "New", "category": "not_started" },
+--
+80-        ]
+81-      },
+82-      "views": [
+83:        { "key": "order_board", "name": "Order board", "type": "board", "groupBy": "status", "columns": ["code", "total"] },
+84:        { "key": "order_calendar", "name": "Order calendar", "type": "calendar", "dateField": "placed_at", "filters": [{ "field": "status", "op": "in", "value": ["new", "making"] }] }
+85-      ]
+86-    },
+87-    {
+--
+115-      "key": "order_making_ready",
+116-      "name": "Making orders need notes and a customer",
+117-      "trigger": { "entity": "order", "event": "transition" },
+118:      "conditions": { "field": "status", "op": "eq", "value": "making" },
+119-      "guards": [
+120-        { "type": "requiredWhen", "fields": ["notes"], "message": "Add kitchen notes before making" },
+121-        { "type": "relationRequired", "field": "customer", "message": "Order must reference a customer" }
+--
+132-      "key": "order_served_rewards",
+133-      "name": "Served orders create kitchen follow-up and update featured task",
+134-      "trigger": { "entity": "order", "event": "transition" },
+135:      "conditions": { "field": "status", "op": "eq", "value": "served" },
+136-      "effects": [
+137-        { "type": "setField", "field": "summary", "fromField": "code" },
+138-        { "type": "addToField", "field": "points", "delta": 10 },
+--
+143-    {
+144-      "key": "order_void_blocked",
+145-      "trigger": { "entity": "order", "event": "transition" },
+146:      "conditions": { "field": "status", "op": "eq", "value": "void" },
+147-      "effects": [
+148-        { "type": "reject", "message": "Void is disabled in this example" }
+149-      ]
+--
+163-      "cards": [
+164-        { "key": "order_count", "title": "Orders", "type": "metric", "entity": "order", "aggregate": "count" },
+165-        { "key": "revenue", "title": "Revenue", "type": "metric", "entity": "order", "aggregate": "sum", "field": "total" },
+166:        { "key": "open_orders", "title": "Open orders", "type": "list", "entity": "order", "view": "order_board", "filter": { "field": "status", "op": "neq", "value": "served" }, "limit": 20 }
+167-      ]
+168-    }
+169-  ],

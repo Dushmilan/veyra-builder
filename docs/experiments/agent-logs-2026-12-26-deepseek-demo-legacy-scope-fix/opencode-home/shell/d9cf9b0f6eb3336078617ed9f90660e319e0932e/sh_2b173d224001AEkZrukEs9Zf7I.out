@@ -1,0 +1,30 @@
+cat: frontend/components/app/use-format-context.tsx: No such file or directory
+====
+frontend/components/app/record-detail.tsx:31:import { useFieldFormatContext } from "./use-format-context";
+frontend/components/app/record-detail.tsx:117:  const formatCtx = useFieldFormatContext(orgId, spec, entity);
+frontend/components/app/app-spec-context.tsx:4:  createContext,
+frontend/components/app/app-spec-context.tsx:31:const AppSpecContext = createContext<AppSpecContextValue | null>(null);
+frontend/components/app/use-format-context.ts:7:import type { FieldFormatContext } from "@/lib/app/format";
+frontend/components/app/use-format-context.ts:19:export function useFieldFormatContext(
+frontend/components/app/use-format-context.ts:23:): FieldFormatContext {
+frontend/components/app/field-value.tsx:10:  type FieldFormatContext,
+frontend/components/app/field-value.tsx:23:  context: FieldFormatContext;
+frontend/components/app/entity-view.tsx:38:import { useFieldFormatContext } from "./use-format-context";
+frontend/components/app/entity-view.tsx:127:  const formatCtx = useFieldFormatContext(orgId, spec, entity);
+frontend/components/app/entity-views.tsx:10:import type { FieldFormatContext } from "@/lib/app/format";
+frontend/components/app/entity-views.tsx:25:  formatCtx: FieldFormatContext;
+frontend/lib/app/format.ts:7:export interface FieldFormatContext {
+frontend/lib/app/format.ts:128:  ctx: FieldFormatContext = {},
+frontend/lib/app/format.ts:180:  ctx: FieldFormatContext,
+frontend/lib/app/format.ts:185:export function userDisplayLabel(id: string, ctx: FieldFormatContext): string {
+    <span className={field.type === "long_text" ? styles.longText : undefined}>
+      {text || "—"}
+    </span>
+  );
+}
+====
+16:export function isEmptyValue(value: unknown): boolean {
+23:export function numericValue(value: unknown): number | null {
+130:  if (isEmptyValue(value)) return "";
+136:      const n = numericValue(value);
+140:      const n = numericValue(value);

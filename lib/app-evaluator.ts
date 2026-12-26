@@ -50,6 +50,12 @@ export interface EvaluationStep {
   height?: number;
 }
 
+export interface DbStateAssertion {
+  label: string;
+  query: string;
+  expectRows: Array<Record<string, unknown>>;
+}
+
 export interface EvaluationTestPlan {
   version: 1;
   id: string;
@@ -59,6 +65,8 @@ export interface EvaluationTestPlan {
   steps: EvaluationStep[];
   expectedState?: Record<string, unknown>;
   stateProbe?: { method: string; path: string };
+  /** Read-only SQL assertions executed against the org database after steps. */
+  dbAssertions?: DbStateAssertion[];
   cleanup?: EvaluationStep[];
 }
 
@@ -87,6 +95,73 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function nonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+/**
+ * Strip SQL comments and quoted literals/identifiers so the read-only screen
+ * checks keywords/separators only in actual SQL syntax. A value such as
+ * 'update' or 'a;b' inside a string literal is data, not a write statement.
+ */
+function stripSqlNoise(query: string): string {
+  let out = "";
+  let i = 0;
+  while (i < query.length) {
+    const ch = query[i]!;
+    const next = query[i + 1];
+    if (ch === "-" && next === "-") {
+      i += 2;
+      while (i < query.length && query[i] !== "\n") i += 1;
+      out += " ";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      let depth = 1;
+      while (i < query.length && depth > 0) {
+        if (query[i] === "/" && query[i + 1] === "*") {
+          depth += 1;
+          i += 2;
+        } else if (query[i] === "*" && query[i + 1] === "/") {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      out += " ";
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      i += 1;
+      while (i < query.length) {
+        if (query[i] === ch) {
+          if (query[i + 1] === ch) {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        if (ch === "'" && query[i] === "\\") i += 1;
+        i += 1;
+      }
+      out += " '' ";
+      continue;
+    }
+    if (ch === "$") {
+      const tag = /^\$[A-Za-z_][A-Za-z0-9_]*\$|^\$\$/.exec(query.slice(i));
+      if (tag) {
+        const delimiter = tag[0];
+        const end = query.indexOf(delimiter, i + delimiter.length);
+        i = end < 0 ? query.length : end + delimiter.length;
+        out += " '' ";
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 function validateStep(raw: unknown, label: string, errors: string[]): raw is EvaluationStep {
@@ -168,6 +243,33 @@ export function validateEvaluationTestPlan(raw: unknown): PlanValidationResult {
       errors.push("plan.stateProbe must have method and path strings");
     }
   }
+  if (raw.dbAssertions !== undefined) {
+    if (!Array.isArray(raw.dbAssertions)) {
+      errors.push("plan.dbAssertions must be an array");
+    } else {
+      raw.dbAssertions.forEach((assertion, index) => {
+        const label = `plan.dbAssertions[${index}]`;
+        if (!isRecord(assertion)) {
+          errors.push(`${label}: assertion must be an object`);
+          return;
+        }
+        if (!nonEmptyString(assertion.label)) errors.push(`${label}.label: required`);
+        const query =
+          typeof assertion.query === "string" ? assertion.query.trim().replace(/;+\s*$/, "") : "";
+        const syntax = stripSqlNoise(query).trim();
+        if (
+          !/^(select|with)\b/i.test(syntax) ||
+          /;/.test(syntax) ||
+          /\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|into)\b/i.test(syntax)
+        ) {
+          errors.push(`${label}.query: must be a single read-only SELECT/WITH query`);
+        }
+        if (!Array.isArray(assertion.expectRows) || !assertion.expectRows.every(isRecord)) {
+          errors.push(`${label}.expectRows: must be an array of objects`);
+        }
+      });
+    }
+  }
   if (errors.length > 0) return { ok: false, errors };
   return { ok: true, errors: [], plan: raw as unknown as EvaluationTestPlan };
 }
@@ -194,6 +296,7 @@ export interface AppEvaluationReport {
   durationMs: number;
   ok: boolean;
   steps: StepResult[];
+  dbAssertions: StepResult[];
   cleanup: StepResult[];
   failures: string[];
   metadata?: Record<string, unknown>;
@@ -206,6 +309,13 @@ export interface EvaluateAppOptions {
   experienceId?: string | null;
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
+  /**
+   * Read-only SQL probe returning plain row objects; required for
+   * dbAssertions. The caller should enforce read-only execution at the
+   * database boundary (for example inside a READ ONLY transaction), since
+   * keyword screening alone cannot stop side-effecting SELECT functions.
+   */
+  dbProbe?: (query: string) => Promise<Array<Record<string, unknown>>>;
   sleep?: (ms: number) => Promise<void>;
   metadata?: Record<string, unknown>;
 }
@@ -390,6 +500,7 @@ export async function runEvaluationTestPlan(
       durationMs: Date.now() - startedMs,
       ok: false,
       steps: [],
+      dbAssertions: [],
       cleanup: [],
       failures: validated.errors,
       metadata: opts.metadata,
@@ -426,6 +537,47 @@ export async function runEvaluationTestPlan(
     steps.push(probe);
     if (!probe.ok) failures.push(`state probe: ${probe.message ?? "failed"}`);
   }
+  const dbAssertions: StepResult[] = [];
+  if (failures.length === 0 && plan.dbAssertions && plan.dbAssertions.length > 0) {
+    if (!opts.dbProbe) {
+      failures.push("dbAssertions require an injected read-only dbProbe");
+    } else {
+      for (let i = 0; i < plan.dbAssertions.length; i += 1) {
+        const assertion = plan.dbAssertions[i]!;
+        const started = Date.now();
+        let message: string | undefined;
+        let ok = true;
+        try {
+          const rows = await opts.dbProbe(assertion.query);
+          if (rows.length !== assertion.expectRows.length) {
+            ok = false;
+            message = `expected ${assertion.expectRows.length} row(s), got ${rows.length}`;
+          } else {
+            for (let j = 0; j < assertion.expectRows.length; j += 1) {
+              const diff = assertDeepSubset(assertion.expectRows[j]!, rows[j]);
+              if (diff) {
+                ok = false;
+                message = `row ${j}: ${diff}`;
+                break;
+              }
+            }
+          }
+        } catch (err) {
+          ok = false;
+          message = err instanceof Error ? err.message : String(err);
+        }
+        dbAssertions.push({
+          index: i,
+          label: assertion.label,
+          action: "evaluate",
+          ok,
+          durationMs: Date.now() - started,
+          ...(message ? { message } : {}),
+        });
+        if (!ok) failures.push(`db assertion ${i} (${assertion.label}): ${message ?? "failed"}`);
+      }
+    }
+  }
   const cleanup: StepResult[] = [];
   for (let i = 0; i < (plan.cleanup ?? []).length; i += 1) {
     const result = await runStep(plan.cleanup![i]!, i, page, baseUrl, opts);
@@ -446,6 +598,7 @@ export async function runEvaluationTestPlan(
     durationMs: finishedMs - startedMs,
     ok: failures.length === 0 && steps.every((step) => step.ok),
     steps,
+    dbAssertions,
     cleanup,
     failures,
     metadata: opts.metadata,

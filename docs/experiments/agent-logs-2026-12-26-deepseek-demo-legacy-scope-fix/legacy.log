@@ -1,0 +1,20 @@
+Cloning into bare repository '/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/mirror.git'...
+done.
+From /root/Modern-Clickup
+ * [new branch]      feat/builder-prereqs -> origin/feat/builder-prereqs
+ * [new branch]      master               -> origin/master
+Preparing worktree (new branch 'org/bench-legacy')
+npm WARN EBADENGINE Unsupported engine {
+npm WARN EBADENGINE   package: 'jsdom@31.2.0',
+npm WARN EBADENGINE   required: { node: '^22.22.2 || ^24.15.0 || >=26.0.0' },
+npm WARN EBADENGINE   current: { node: 'v22.22.1', npm: '9.2.0' }
+npm WARN EBADENGINE }
+npm WARN EBADENGINE Unsupported engine {
+npm WARN EBADENGINE   package: 'w3c-xmlserializer@6.0.0',
+npm WARN EBADENGINE   required: { node: '^22.22.2 || ^24.15.0 || >=26.0.0' },
+npm WARN EBADENGINE   current: { node: 'v22.22.1', npm: '9.2.0' }
+npm WARN EBADENGINE }
+npm WARN deprecated eslint@9.39.5: This version is no longer supported. Please see https://eslint.org/version-support for other options.
+Preparing worktree (detached HEAD 4f50df3)
+Preparing worktree (detached HEAD 863a161)
+[benchmark] arm legacy done: generate ok=true feedback status=completed

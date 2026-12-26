@@ -1,0 +1,859 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { AppEntity, AppRecord, AppSpec, AppView } from "@/lib/api/app";
+import {
+  listAppRecords,
+  transitionAppRecord,
+} from "@/lib/api/app";
+import { messageFor } from "@/lib/api/client";
+import { extractApiError } from "@/lib/app/form";
+import {
+  applyFilters,
+  recordSearchText,
+  sortRecords,
+} from "@/lib/app/records";
+import { useOrg } from "@/lib/org-context";
+import { Button, LinkButton } from "../ui/button";
+import { TextField } from "../ui/fields";
+import { Card, Page, PageHeader } from "../ui/layout";
+import { EmptyState, ErrorState, Loading, StatusMessage } from "../ui/states";
+import styles from "./app.module.css";
+import { useAppSpec } from "./app-spec-context";
+import {
+  BoardView,
+  CalendarView,
+  ListView,
+  TableView,
+} from "./entity-views";
+import { RecordForm } from "./record-form";
+import { useFieldFormatContext } from "./use-format-context";
+
+const PAGE_SIZE = 50;
+
+export function AppEntityView({
+  orgId,
+  entityKey,
+  initialView,
+}: {
+  orgId: string;
+  entityKey: string;
+  initialView?: string;
+}) {
+  const { spec, status, error, refresh } = useAppSpec(orgId);
+
+  if (status === "loading") {
+    return (
+      <Page>
+        <Loading label="Loading app" />
+      </Page>
+    );
+  }
+
+  if (status === "not_found" || !spec) {
+    if (status === "error") {
+      return (
+        <Page>
+          <ErrorState
+            title="Cannot load the app"
+            message={error ?? undefined}
+            action={
+              <Button variant="primary" onClick={refresh}>
+                Retry
+              </Button>
+            }
+          />
+        </Page>
+      );
+    }
+    return (
+      <Page>
+        <PageHeader title="App" description="Generated app records." />
+        <EmptyState
+          title="No app configured"
+          description="This organization does not have an app spec yet."
+        />
+      </Page>
+    );
+  }
+
+  const entity = (spec.entities ?? []).find((item) => item.key === entityKey);
+  if (!entity) {
+    return (
+      <Page>
+        <PageHeader title="Entity not found" />
+        <EmptyState
+          title="Unknown entity"
+          description={`No entity with key "${entityKey}" exists in this app.`}
+          action={<LinkButton href={`/orgs/${orgId}/app`}>Back to app</LinkButton>}
+        />
+      </Page>
+    );
+  }
+
+  return (
+    <EntityScreen
+      key={entity.key}
+      orgId={orgId}
+      spec={spec}
+      entity={entity}
+      initialView={initialView}
+    />
+  );
+}
+
+function EntityScreen({
+  orgId,
+  spec,
+  entity,
+  initialView,
+}: {
+  orgId: string;
+  spec: AppSpec;
+  entity: AppEntity;
+  initialView?: string;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { role } = useOrg();
+  const formatCtx = useFieldFormatContext(orgId, spec, entity);
+  const views = useMemo(() => {
+    const declared = Array.isArray(entity.views) ? entity.views : [];
+    if (declared.length > 0) return declared;
+    const fallback: AppView = {
+      key: "all",
+      name: entity.pluralName || entity.name,
+      type: "table",
+    };
+    return [fallback];
+  }, [entity]);
+  const [viewKey, setViewKey] = useState(() => {
+    if (initialView && views.some((view) => view.key === initialView)) {
+      return initialView;
+    }
+    return views[0]?.key ?? "all";
+  });
+  const activeView = views.find((view) => view.key === viewKey) ?? views[0]!;
+
+  const [records, setRecords] = useState<AppRecord[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [recordsState, setRecordsState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
+  const [recordsError, setRecordsError] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [search, setSearch] = useState("");
+  const [transitionError, setTransitionError] = useState<string | null>(null);
+  const [busyRecordIds, setBusyRecordIds] = useState<Set<string>>(new Set());
+  const ticket = useRef(0);
+
+  const reload = useCallback(() => {
+    const current = (ticket.current += 1);
+    setRecordsState("loading");
+    setRecordsError("");
+    setLoadMoreError(null);
+    void listAppRecords(orgId, entity.key, { limit: PAGE_SIZE })
+      .then((page) => {
+        if (ticket.current !== current) return;
+        setRecords(page.data);
+        setNextCursor(page.next_cursor);
+        setRecordsState("ready");
+      })
+      .catch((err: unknown) => {
+        if (ticket.current !== current) return;
+        setRecordsError(messageFor(err));
+        setRecordsState("error");
+      });
+  }, [orgId, entity.key]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) reload();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reload]);
+
+  const visibleRecords = useMemo(() => {
+    const workflowField = entity.workflow?.field;
+    const filtered = applyFilters(records, activeView.filters, workflowField);
+    const query = search.trim().toLowerCase();
+    const searched = query
+      ? filtered.filter((record) =>
+          recordSearchText(entity, record).includes(query),
+        )
+      : filtered;
+    return sortRecords(searched, activeView.sort, workflowField);
+  }, [records, activeView, search, entity]);
+
+  function chooseView(view: AppView) {
+    setViewKey(view.key);
+    const href = `${pathname}?view=${encodeURIComponent(view.key)}`;
+    router.replace(href, { scroll: false });
+  }
+
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const page = await listAppRecords(orgId, entity.key, {
+        limit: PAGE_SIZE,
+        cursor: nextCursor,
+      });
+      setRecords((prev) => {
+        const seen = new Set(prev.map((record) => record.id));
+        return [...prev, ...page.data.filter((record) => !seen.has(record.id))];
+      });
+      setNextCursor(page.next_cursor);
+    } catch (err: unknown) {
+      setLoadMoreError(messageFor(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  async function handleTransition(record: AppRecord, to: string) {
+    setTransitionError(null);
+    setBusyRecordIds((prev) => {
+      const next = new Set(prev);
+      next.add(record.id);
+      return next;
+    });
+    try {
+      const updated = await transitionAppRecord(
+        orgId,
+        entity.key,
+        record.id,
+        to,
+      );
+      setRecords((prev) =>
+        prev.map((item) => (item.id === record.id ? updated : item)),
+      );
+    } catch (err: unknown) {
+      const parsed = extractApiError(err);
+      setTransitionError(
+        parsed.detailLines.length > 0
+          ? `${parsed.message} (${parsed.detailLines.join("; ")})`
+          : parsed.message,
+      );
+    } finally {
+      setBusyRecordIds((prev) => {
+        const next = new Set(prev);
+        next.delete(record.id);
+        return next;
+      });
+    }
+  }
+
+  const plural = entity.pluralName || entity.name;
+  const transitionHandler = (record: AppRecord, to: string) => {
+    void handleTransition(record, to);
+  };
+
+  return (
+    <Page>
+      <PageHeader
+        eyebrow={
+          <Link href={`/orgs/${orgId}/app`} className={styles.backLink}>
+            {spec.app?.name || "App"}
+          </Link>
+        }
+        title={plural}
+        description={
+          recordsState === "ready"
+            ? `${records.length}${nextCursor ? "+" : ""} ${plural.toLowerCase()} loaded`
+            : entity.name
+        }
+        actions={
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            New {entity.name}
+          </Button>
+        }
+      />
+
+      {creating ? (
+        <Card title={`New ${entity.name}`}>
+          <RecordForm
+            key="create"
+            orgId={orgId}
+            spec={spec}
+            entity={entity}
+            onSaved={() => {
+              setCreating(false);
+              reload();
+            }}
+            onCancel={() => setCreating(false)}
+          />
+        </Card>
+      ) : null}
+
+      <div className={styles.toolbar}>
+        <div className={styles.viewTabs} role="tablist" aria-label="Views">
+          {views.map((view) => (
+            <button
+              key={view.key}
+              type="button"
+              role="tab"
+              aria-selected={activeView.key === view.key}
+              className={[
+                styles.viewTab,
+                activeView.key === view.key ? styles.viewTabActive : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              onClick={() => chooseView(view)}
+            >
+              {view.name}
+            </button>
+          ))}
+        </div>
+        <div className={styles.searchBox}>
+          <TextField
+            label="Search records"
+            hideLabel
+            type="search"
+            placeholder={`Search ${plural.toLowerCase()}…`}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+      </div>
+
+      {transitionError ? (
+        <StatusMessage tone="danger">{transitionError}</StatusMessage>
+      ) : null}
+
+      {recordsState === "loading" && records.length === 0 ? (
+        <Loading label={`Loading ${plural.toLowerCase()}`} />
+      ) : recordsState === "error" ? (
+        <ErrorState
+          title={`Cannot load ${plural.toLowerCase()}`}
+          message={recordsError}
+          action={
+            <Button variant="primary" onClick={reload}>
+              Retry
+            </Button>
+          }
+        />
+      ) : visibleRecords.length === 0 ? (
+        <EmptyState
+          title={
+            records.length === 0
+              ? `No ${plural.toLowerCase()} yet`
+              : "No matching records"
+          }
+          description={
+            records.length === 0
+              ? `Create the first ${entity.name.toLowerCase()} to get started.`
+              : search.trim()
+                ? "Try a different search or view."
+                : undefined
+          }
+          action={
+            records.length === 0 ? (
+              <Button variant="primary" onClick={() => setCreating(true)}>
+                New {entity.name}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <div
+          className={
+            activeView.type === "board" ? undefined : styles.viewPanel
+          }
+        >
+          {activeView.type === "board" ? (
+            <BoardView
+              orgId={orgId}
+              entity={entity}
+              view={activeView}
+              records={visibleRecords}
+              formatCtx={formatCtx}
+              role={role || undefined}
+              busyRecordIds={busyRecordIds}
+              onTransition={transitionHandler}
+            />
+          ) : activeView.type === "calendar" ? (
+            <CalendarView
+              orgId={orgId}
+              entity={entity}
+              view={activeView}
+              records={visibleRecords}
+              formatCtx={formatCtx}
+            />
+          ) : activeView.type === "list" ? (
+            <ListView
+              orgId={orgId}
+              entity={entity}
+              view={activeView}
+              records={visibleRecords}
+              formatCtx={formatCtx}
+            />
+          ) : (
+            <TableView
+              orgId={orgId}
+              entity={entity}
+              view={activeView}
+              records={visibleRecords}
+              formatCtx={formatCtx}
+            />
+          )}
+        </div>
+      )}
+
+      {loadMoreError ? (
+        <StatusMessage tone="danger">{loadMoreError}</StatusMessage>
+      ) : null}
+      {nextCursor && recordsState === "ready" ? (
+        <div className={styles.loadMore}>
+          <Button
+            variant="secondary"
+            onClick={() => void loadMore()}
+            disabled={loadingMore}
+          >
+            {loadingMore ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      ) : null}
+    </Page>
+  );
+}
+====
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import type {
+  AppEntity,
+  AppRecord,
+  AppView,
+} from "@/lib/api/app";
+import type { FieldFormatContext } from "@/lib/app/format";
+import { recordFieldValue, recordTitle, dateKeyOf } from "@/lib/app/records";
+import { allowedTransitions, stateLabel } from "@/lib/app/workflow";
+import { statusMark } from "@/lib/design";
+import { Button } from "../ui/button";
+import { Table } from "../ui/layout";
+import { FieldValue } from "./field-value";
+import { WorkflowStatusBadge } from "./status-badge";
+import styles from "./app.module.css";
+
+interface BaseViewProps {
+  orgId: string;
+  entity: AppEntity;
+  view: AppView;
+  records: AppRecord[];
+  formatCtx: FieldFormatContext;
+}
+
+function recordHref(orgId: string, entity: AppEntity, record: AppRecord): string {
+  return `/orgs/${orgId}/app/${encodeURIComponent(entity.key)}/${encodeURIComponent(record.id)}`;
+}
+
+export function TableView({
+  orgId,
+  entity,
+  view,
+  records,
+  formatCtx,
+}: BaseViewProps) {
+  const fieldByKey = new Map(entity.fields.map((field) => [field.key, field]));
+  const workflowField = entity.workflow?.field;
+  const requested = Array.isArray(view.columns) && view.columns.length > 0
+    ? view.columns
+    : entity.fields.map((field) => field.key);
+  const columns: string[] = [];
+  for (const key of requested) {
+    if (key === entity.titleField) continue;
+    if (entity.workflow && (key === "status" || key === workflowField)) continue;
+    if (!fieldByKey.has(key) || columns.includes(key)) continue;
+    columns.push(key);
+  }
+  const showStatus = Boolean(entity.workflow) || records.some((record) => record.status);
+
+  return (
+    <Table
+      label={`${entity.pluralName} table`}
+      head={
+        <tr>
+          <th scope="col">Name</th>
+          {showStatus ? <th scope="col">Status</th> : null}
+          {columns.map((key) => (
+            <th key={key} scope="col">
+              {fieldByKey.get(key)?.label ?? key}
+            </th>
+          ))}
+        </tr>
+      }
+    >
+      {records.map((record) => (
+        <tr key={record.id} data-testid="app-record-row">
+          <td>
+            <Link
+              href={recordHref(orgId, entity, record)}
+              className={styles.rowLink}
+            >
+              {recordTitle(entity, record)}
+            </Link>
+          </td>
+          {showStatus ? (
+            <td>
+              <WorkflowStatusBadge workflow={entity.workflow} status={record.status} />
+            </td>
+          ) : null}
+          {columns.map((key) => (
+            <td key={key}>
+              <FieldValue
+                orgId={orgId}
+                field={fieldByKey.get(key)!}
+                value={record.data?.[key]}
+                context={formatCtx}
+              />
+            </td>
+          ))}
+        </tr>
+      ))}
+    </Table>
+  );
+}
+
+export function ListView({
+  orgId,
+  entity,
+  view,
+  records,
+  formatCtx,
+}: BaseViewProps) {
+  const fieldByKey = new Map(entity.fields.map((field) => [field.key, field]));
+  const requested = Array.isArray(view.columns) && view.columns.length > 0
+    ? view.columns
+    : entity.fields.filter((field) => field.key !== entity.titleField).slice(0, 3).map((field) => field.key);
+  const fields = requested
+    .filter(
+      (key, index) =>
+        key !== entity.titleField &&
+        fieldByKey.has(key) &&
+        requested.indexOf(key) === index,
+    )
+    .map((key) => fieldByKey.get(key)!);
+
+  return (
+    <ul className={styles.listCards}>
+      {records.map((record) => (
+        <li key={record.id} className={styles.listCard} data-testid="app-record-row">
+          <div className={styles.listCardHead}>
+            <Link
+              href={recordHref(orgId, entity, record)}
+              className={styles.listTitle}
+            >
+              {recordTitle(entity, record)}
+            </Link>
+            <WorkflowStatusBadge workflow={entity.workflow} status={record.status} />
+          </div>
+          {fields.length > 0 ? (
+            <div className={styles.listMeta}>
+              {fields.map((field) => (
+                <span key={field.key} className={styles.metaItem}>
+                  <span className={styles.metaLabel}>{field.label}</span>
+                  <FieldValue
+                    orgId={orgId}
+                    field={field}
+                    value={record.data?.[field.key]}
+                    context={formatCtx}
+                  />
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+interface BoardColumn {
+  key: string;
+  label: string;
+  markIndex: number;
+}
+
+export function BoardView({
+  orgId,
+  entity,
+  view,
+  records,
+  formatCtx,
+  role,
+  busyRecordIds,
+  onTransition,
+}: BaseViewProps & {
+  role?: string;
+  busyRecordIds: Set<string>;
+  onTransition: (record: AppRecord, to: string) => void;
+}) {
+  const workflow = entity.workflow;
+  const workflowField = workflow?.field;
+  const groupFieldKey = view.groupBy;
+  const groupField = entity.fields.find((field) => field.key === groupFieldKey);
+
+  function columnKey(record: AppRecord): string {
+    if (workflow) return record.status ?? workflow.initial ?? "";
+    if (!groupFieldKey) return "";
+    const raw = recordFieldValue(record, groupFieldKey, workflowField);
+    if (Array.isArray(raw)) {
+      return raw.length > 0 && raw[0] != null ? String(raw[0]) : "";
+    }
+    return raw === null || raw === undefined ? "" : String(raw);
+  }
+
+  const columns = useMemo<BoardColumn[]>(() => {
+    if (workflow) {
+      const list: BoardColumn[] = workflow.states.map((state, index) => ({
+        key: state.key,
+        label: state.label,
+        markIndex: index,
+      }));
+      const seen = new Set(list.map((column) => column.key));
+      for (const record of records) {
+        const key = columnKey(record);
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          list.push({ key, label: key, markIndex: list.length });
+        }
+      }
+      return list;
+    }
+    if (groupFieldKey) {
+      if (groupField?.type === "select" && Array.isArray(groupField.options)) {
+        const list: BoardColumn[] = groupField.options.map((option, index) => ({
+          key: option,
+          label: option,
+          markIndex: index,
+        }));
+        if (records.some((record) => columnKey(record) === "")) {
+          list.push({ key: "", label: "Unassigned", markIndex: list.length });
+        }
+        return list;
+      }
+      const values = new Set<string>();
+      for (const record of records) values.add(columnKey(record));
+      return [...values]
+        .sort((a, b) => a.localeCompare(b))
+        .map((value, index) => ({
+          key: value,
+          label: value || "Unassigned",
+          markIndex: index,
+        }));
+    }
+    return [{ key: "", label: "All records", markIndex: 0 }];
+    // columnKey closes over the same workflow/groupFieldKey inputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workflow, groupFieldKey, groupField?.options, records]);
+
+  return (
+    <div className={styles.board} data-testid="app-board">
+      {columns.map((column) => {
+        const columnRecords = records.filter(
+          (record) => columnKey(record) === column.key,
+        );
+        return (
+          <section key={column.key || "__all"} className={styles.boardColumn}>
+            <header className={styles.boardColumnHeader}>
+              <span className={styles.boardColumnName}>
+                <span
+                  className={styles.columnMark}
+                  style={{ background: statusMark(column.markIndex) }}
+                  aria-hidden="true"
+                />
+                {workflow ? stateLabel(workflow, column.key) : column.label}
+              </span>
+              <span className={styles.boardColumnCount}>{columnRecords.length}</span>
+            </header>
+            <ul className={styles.boardCards}>
+              {columnRecords.map((record) => {
+                const transitions = workflow
+                  ? allowedTransitions(workflow, record.status, role)
+                  : [];
+                const busy = busyRecordIds.has(record.id);
+                return (
+                  <li
+                    key={record.id}
+                    className={styles.boardCard}
+                    aria-busy={busy || undefined}
+                    data-testid="app-record-card"
+                  >
+                    <Link
+                      href={recordHref(orgId, entity, record)}
+                      className={styles.boardCardTitle}
+                    >
+                      {recordTitle(entity, record)}
+                    </Link>
+                    <div className={styles.boardCardBadges}>
+                      <WorkflowStatusBadge
+                        workflow={workflow}
+                        status={record.status}
+                      />
+                    </div>
+                    {!workflow && groupFieldKey && groupField ? (
+                      <div className={styles.boardCardMeta}>
+                        <FieldValue
+                          orgId={orgId}
+                          field={groupField}
+                          value={record.data?.[groupFieldKey]}
+                          context={formatCtx}
+                        />
+                      </div>
+                    ) : null}
+                    {transitions.length > 0 ? (
+                      <div className={styles.transitionRow}>
+                        {transitions.map((transition) => (
+                          <Button
+                            key={transition.to}
+                            variant="secondary"
+                            className={styles.smallBtn}
+                            disabled={busy}
+                            onClick={() => onTransition(record, transition.to)}
+                          >
+                            {busy
+                              ? "Moving…"
+                              : `Move to ${stateLabel(workflow, transition.to)}`}
+                          </Button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+              {columnRecords.length === 0 ? (
+                <li className={styles.boardEmpty}>No records</li>
+              ) : null}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+export function CalendarView({
+  orgId,
+  entity,
+  view,
+  records,
+}: BaseViewProps) {
+  const dateField = view.dateField
+    ? entity.fields.find((field) => field.key === view.dateField)
+    : entity.fields.find(
+        (field) => field.type === "date" || field.type === "datetime",
+      );
+  const [month, setMonth] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+  });
+
+  if (!dateField) {
+    return (
+      <p className={styles.muted}>
+        This calendar view has no date field configured.
+      </p>
+    );
+  }
+
+  const [year, monthNumber] = month.split("-").map(Number);
+  const monthTitle = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+  }).format(new Date(year, monthNumber - 1, 1));
+
+  function shiftMonth(delta: number) {
+    const next = new Date(year, monthNumber - 1 + delta, 1);
+    setMonth(`${next.getFullYear()}-${pad(next.getMonth() + 1)}`);
+  }
+
+  const groups = new Map<string, AppRecord[]>();
+  for (const record of records) {
+    const dateKey = dateKeyOf(record.data?.[dateField.key]);
+    if (!dateKey || !dateKey.startsWith(`${month}-`)) continue;
+    const list = groups.get(dateKey) ?? [];
+    list.push(record);
+    groups.set(dateKey, list);
+  }
+  const dayKeys = [...groups.keys()].sort();
+
+  return (
+    <div className={styles.calendar} data-testid="app-calendar">
+      <div className={styles.calendarNav}>
+        <Button
+          variant="secondary"
+          className={styles.smallBtn}
+          onClick={() => shiftMonth(-1)}
+          aria-label="Previous month"
+        >
+          Previous
+        </Button>
+        <h2 className={styles.calendarTitle}>{monthTitle}</h2>
+        <Button
+          variant="secondary"
+          className={styles.smallBtn}
+          onClick={() => shiftMonth(1)}
+          aria-label="Next month"
+        >
+          Next
+        </Button>
+      </div>
+      {dayKeys.length === 0 ? (
+        <p className={styles.muted}>
+          No records with {dateField.label} in {monthTitle}.
+        </p>
+      ) : (
+        dayKeys.map((dayKey) => {
+          const [dayYear, dayMonth, day] = dayKey.split("-").map(Number);
+          const dayLabel = new Intl.DateTimeFormat("en-US", {
+            weekday: "short",
+            month: "short",
+            day: "numeric",
+          }).format(new Date(dayYear, dayMonth - 1, day));
+          return (
+            <section key={dayKey} className={styles.calendarDay}>
+              <h3 className={styles.calendarDayHead}>{dayLabel}</h3>
+              <ul className={styles.calendarList}>
+                {(groups.get(dayKey) ?? []).map((record) => (
+                  <li key={record.id} className={styles.calendarItem}>
+                    <Link
+                      href={recordHref(orgId, entity, record)}
+                      className={styles.rowLink}
+                    >
+                      {recordTitle(entity, record)}
+                    </Link>
+                    <WorkflowStatusBadge
+                      workflow={entity.workflow}
+                      status={record.status}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })
+      )}
+    </div>
+  );
+}

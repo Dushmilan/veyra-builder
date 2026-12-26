@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { TaskCalendar } from "./TaskCalendar";
+import type { Task } from "@/lib/api";
+
+function datedTask(overrides: Partial<Task> = {}): Task {
+  return {
+    id: "task-1",
+    organization_id: "org-1",
+    list_id: "list-1",
+    parent_task_id: null,
+    title: "Dated task",
+    description: "",
+    status: { id: "s1", name: "To Do", category: "not_started" },
+    priority: "medium",
+    start_at: null,
+    due_at: new Date(2026, 11, 12, 12, 0, 0).toISOString(),
+    tags: [],
+    completed_at: null,
+    archived_at: null,
+    created_by: null,
+    subtask_progress: null,
+    created_at: new Date(2026, 11, 1).toISOString(),
+    updated_at: new Date(2026, 11, 1).toISOString(),
+    assignee_ids: [],
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
+
+describe("TaskCalendar today marker", () => {
+  it("marks the viewer-local today cell", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 12, 12, 0, 0));
+import { defineConfig, devices } from "@playwright/test";
+
+// Single-chromium E2E for the Phase 2 slice. The API and web servers boot via
+// webServer below; STORAGE_BACKEND=fs keeps uploads local to the run.
+export default defineConfig({
+  testDir: "./e2e",
+  timeout: 90_000,
+  fullyParallel: false,
+  retries: 0,
+  use: {
+    baseURL: "http://localhost:3000",
+    trace: "retain-on-failure",
+  },
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  webServer: [
+    {
+      command: "go run ./cmd/api",
+      cwd: "../backend",
+      url: "http://localhost:8080/api/v1/health",
+      timeout: 180_000,
+      reuseExistingServer: true,
+      env: {
+        PORT: "8080",
+        DATABASE_URL: process.env.E2E_DATABASE_URL ?? "postgres://bop_app:devpassword@localhost:5433/bop?sslmode=disable",
+        REDIS_URL: process.env.E2E_REDIS_URL ?? "redis://localhost:6380/0",
+        STORAGE_BACKEND: "fs",
+        ATTACHMENT_DIR: process.env.E2E_ATTACHMENT_DIR ?? "/tmp/opencode/bop-e2e-attachments",
+        TRUST_PROXY_HEADERS: "true",
+        SESSION_TTL: "24h",
+        AUTH_RATE_LIMIT_MULTIPLIER: "1000",
+      },
+    },
+    {
+      command: "npm run build && npm start -- -p 3000",
+      url: "http://localhost:3000/",
+      timeout: 240_000,
+      reuseExistingServer: true,
+      env: {
+        API_URL: "http://localhost:8080",
+      },
+    },
+    {
+      command: "go run ./cmd/worker",
+      cwd: "../backend",
+      url: "http://127.0.0.1:8081/healthz",
+      timeout: 120_000,
+      reuseExistingServer: true,
+      env: {
+        DATABASE_URL: process.env.E2E_DATABASE_URL ?? "postgres://bop_app:devpassword@localhost:5433/bop?sslmode=disable",
+        REDIS_URL: process.env.E2E_REDIS_URL ?? "redis://localhost:6380/0",
+        REMINDER_INTERVAL: "2s",
+        REMINDER_LOOKAHEAD: "24h",
+        WORKER_HEALTH_ADDR: "127.0.0.1:8081",
+      },
+    },
+  ],
+});
+frontend/e2e/phase4.spec.ts
+frontend/e2e/settings-ui.spec.ts
+frontend/e2e/phase45-docs.spec.ts
+frontend/e2e/spaces.spec.ts
+frontend/e2e/phase3.spec.ts
+frontend/e2e/blocked-completion.spec.ts
+frontend/e2e/phase4-hardening.spec.ts
+frontend/e2e/a11y.spec.ts
+frontend/e2e/workspace-members.spec.ts
+frontend/e2e/support/provision.ts
+frontend/e2e/phase2.spec.ts
+frontend/e2e/README.md
+frontend/e2e/capture-ledger.spec.ts
+frontend/e2e/blocked-ownership.spec.ts
+frontend/e2e/my-work-filters.spec.ts
+frontend/e2e/phase45-calendar.spec.ts
+frontend/e2e/mobile-shell.spec.ts
+frontend/e2e/identity.spec.ts
+frontend/e2e/bulk-tasks.spec.ts
+frontend/e2e/mobile.spec.ts
+frontend/e2e/phase45-reports.spec.ts
+frontend/e2e/phase45-time.spec.ts
+frontend/e2e/task-gaps.spec.ts
+frontend/e2e/phase45-bulk-status.spec.ts
+frontend/e2e/phase46-live.spec.ts
+frontend/e2e/home-gating.spec.ts
+frontend/e2e/access.spec.ts

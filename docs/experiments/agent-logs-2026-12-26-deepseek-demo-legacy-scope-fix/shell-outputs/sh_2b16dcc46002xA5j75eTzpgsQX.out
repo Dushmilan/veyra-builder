@@ -1,0 +1,291 @@
+import { AppDashboard } from "@/components/app/app-dashboard";
+
+export default async function AppHomePage({
+  params,
+}: {
+  params: Promise<{ orgId: string }>;
+}) {
+  const { orgId } = await params;
+  return <AppDashboard orgId={orgId} />;
+}
+import { AppEntityView } from "@/components/app/entity-view";
+
+export default async function AppEntityPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ orgId: string; entityKey: string }>;
+  searchParams: Promise<{ view?: string | string[] }>;
+}) {
+  const { orgId, entityKey } = await params;
+  const query = await searchParams;
+  const initialView =
+    typeof query.view === "string" ? query.view : undefined;
+  return (
+    <AppEntityView
+      orgId={orgId}
+      entityKey={entityKey}
+      initialView={initialView}
+    />
+  );
+}
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { AppEntity, AppRecord, AppSpec, AppView } from "@/lib/api/app";
+import {
+  listAppRecords,
+  transitionAppRecord,
+} from "@/lib/api/app";
+import { messageFor } from "@/lib/api/client";
+import { extractApiError } from "@/lib/app/form";
+import {
+  applyFilters,
+  recordSearchText,
+  sortRecords,
+} from "@/lib/app/records";
+import { useOrg } from "@/lib/org-context";
+import { Button, LinkButton } from "../ui/button";
+import { TextField } from "../ui/fields";
+import { Card, Page, PageHeader } from "../ui/layout";
+import { EmptyState, ErrorState, Loading, StatusMessage } from "../ui/states";
+import styles from "./app.module.css";
+import { useAppSpec } from "./app-spec-context";
+import {
+  BoardView,
+  CalendarView,
+  ListView,
+  TableView,
+} from "./entity-views";
+import { RecordForm } from "./record-form";
+import { useFieldFormatContext } from "./use-format-context";
+
+const PAGE_SIZE = 50;
+
+export function AppEntityView({
+  orgId,
+  entityKey,
+  initialView,
+}: {
+  orgId: string;
+  entityKey: string;
+  initialView?: string;
+}) {
+  const { spec, status, error, refresh } = useAppSpec(orgId);
+
+  if (status === "loading") {
+    return (
+      <Page>
+        <Loading label="Loading app" />
+      </Page>
+    );
+  }
+
+  if (status === "not_found" || !spec) {
+    if (status === "error") {
+      return (
+        <Page>
+          <ErrorState
+            title="Cannot load the app"
+            message={error ?? undefined}
+            action={
+              <Button variant="primary" onClick={refresh}>
+                Retry
+              </Button>
+            }
+          />
+        </Page>
+      );
+    }
+    return (
+      <Page>
+        <PageHeader title="App" description="Generated app records." />
+        <EmptyState
+          title="No app configured"
+          description="This organization does not have an app spec yet."
+        />
+      </Page>
+    );
+  }
+
+  const entity = (spec.entities ?? []).find((item) => item.key === entityKey);
+  if (!entity) {
+    return (
+      <Page>
+        <PageHeader title="Entity not found" />
+        <EmptyState
+          title="Unknown entity"
+          description={`No entity with key "${entityKey}" exists in this app.`}
+          action={<LinkButton href={`/orgs/${orgId}/app`}>Back to app</LinkButton>}
+        />
+      </Page>
+    );
+  }
+
+  return (
+    <EntityScreen
+      key={entity.key}
+      orgId={orgId}
+      spec={spec}
+      entity={entity}
+      initialView={initialView}
+    />
+  );
+}
+
+function EntityScreen({
+  orgId,
+  spec,
+  entity,
+  initialView,
+}: {
+  orgId: string;
+  spec: AppSpec;
+  entity: AppEntity;
+  initialView?: string;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { role } = useOrg();
+  const formatCtx = useFieldFormatContext(orgId, spec, entity);
+  const views = useMemo(() => {
+    const declared = Array.isArray(entity.views) ? entity.views : [];
+    if (declared.length > 0) return declared;
+    const fallback: AppView = {
+      key: "all",
+      name: entity.pluralName || entity.name,
+      type: "table",
+    };
+    return [fallback];
+  }, [entity]);
+  const [viewKey, setViewKey] = useState(() => {
+    if (initialView && views.some((view) => view.key === initialView)) {
+      return initialView;
+    }
+    return views[0]?.key ?? "all";
+  });
+  const activeView = views.find((view) => view.key === viewKey) ?? views[0]!;
+
+  const [records, setRecords] = useState<AppRecord[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [recordsState, setRecordsState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
+  const [recordsError, setRecordsError] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [search, setSearch] = useState("");
+  const [transitionError, setTransitionError] = useState<string | null>(null);
+  const [busyRecordIds, setBusyRecordIds] = useState<Set<string>>(new Set());
+  const ticket = useRef(0);
+
+  const reload = useCallback(() => {
+    const current = (ticket.current += 1);
+    setRecordsState("loading");
+    setRecordsError("");
+    setLoadMoreError(null);
+    void listAppRecords(orgId, entity.key, { limit: PAGE_SIZE })
+      .then((page) => {
+        if (ticket.current !== current) return;
+        setRecords(page.data);
+        setNextCursor(page.next_cursor);
+        setRecordsState("ready");
+      })
+      .catch((err: unknown) => {
+        if (ticket.current !== current) return;
+        setRecordsError(messageFor(err));
+        setRecordsState("error");
+      });
+  }, [orgId, entity.key]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) reload();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reload]);
+
+  const visibleRecords = useMemo(() => {
+    const workflowField = entity.workflow?.field;
+    const filtered = applyFilters(records, activeView.filters, workflowField);
+    const query = search.trim().toLowerCase();
+    const searched = query
+      ? filtered.filter((record) =>
+          recordSearchText(entity, record).includes(query),
+        )
+      : filtered;
+    return sortRecords(searched, activeView.sort, workflowField);
+  }, [records, activeView, search, entity]);
+
+  function chooseView(view: AppView) {
+    setViewKey(view.key);
+    const href = `${pathname}?view=${encodeURIComponent(view.key)}`;
+    router.replace(href, { scroll: false });
+  }
+
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const page = await listAppRecords(orgId, entity.key, {
+        limit: PAGE_SIZE,
+        cursor: nextCursor,
+      });
+      setRecords((prev) => {
+        const seen = new Set(prev.map((record) => record.id));
+        return [...prev, ...page.data.filter((record) => !seen.has(record.id))];
+      });
+      setNextCursor(page.next_cursor);
+    } catch (err: unknown) {
+      setLoadMoreError(messageFor(err));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  async function handleTransition(record: AppRecord, to: string) {
+    setTransitionError(null);
+    setBusyRecordIds((prev) => {
+      const next = new Set(prev);
+      next.add(record.id);
+      return next;
+    });
+    try {
+      const updated = await transitionAppRecord(
+        orgId,
+        entity.key,
+        record.id,
+        to,
+      );
+      setRecords((prev) =>
+        prev.map((item) => (item.id === record.id ? updated : item)),
+      );
+    } catch (err: unknown) {
+      const parsed = extractApiError(err);
+      setTransitionError(
+        parsed.detailLines.length > 0
+          ? `${parsed.message} (${parsed.detailLines.join("; ")})`
+          : parsed.message,
+      );
+    } finally {
+      setBusyRecordIds((prev) => {
+        const next = new Set(prev);
+        next.delete(record.id);
+        return next;
+      });
+    }
+  }
+

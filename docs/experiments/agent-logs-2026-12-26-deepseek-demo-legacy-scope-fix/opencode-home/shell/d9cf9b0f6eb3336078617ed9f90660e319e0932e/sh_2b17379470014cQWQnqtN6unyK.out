@@ -1,0 +1,313 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { TaskCalendar } from "./TaskCalendar";
+import type { Task } from "@/lib/api";
+
+function datedTask(overrides: Partial<Task> = {}): Task {
+  return {
+    id: "task-1",
+    organization_id: "org-1",
+    list_id: "list-1",
+    parent_task_id: null,
+    title: "Dated task",
+    description: "",
+    status: { id: "s1", name: "To Do", category: "not_started" },
+    priority: "medium",
+    start_at: null,
+    due_at: new Date(2026, 11, 12, 12, 0, 0).toISOString(),
+    tags: [],
+    completed_at: null,
+    archived_at: null,
+    created_by: null,
+    subtask_progress: null,
+    created_at: new Date(2026, 11, 1).toISOString(),
+    updated_at: new Date(2026, 11, 1).toISOString(),
+    assignee_ids: [],
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
+
+describe("TaskCalendar today marker", () => {
+  it("marks the viewer-local today cell", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 12, 12, 0, 0));
+    const { container } = render(
+      <TaskCalendar
+        tasks={[]}
+        year={2026}
+        month={12}
+        mayUpdate={false}
+        onMonthChange={() => undefined}
+        onReschedule={() => Promise.resolve()}
+        onOpen={() => undefined}
+      />,
+    );
+    const today = container.querySelector('[data-day="2026-12-12"]');
+    const other = container.querySelector('[data-day="2026-12-13"]');
+    expect(today?.getAttribute("data-today")).toBe("true");
+    expect(other?.getAttribute("data-today")).toBeNull();
+  });
+});
+
+describe("TaskCalendar create on day", () => {
+  it("fires onCreateForDay with the clicked day key", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 12, 12, 0, 0));
+    const onCreateForDay = vi.fn();
+    const { container } = render(
+      <TaskCalendar
+        tasks={[]}
+        year={2026}
+        month={12}
+        mayUpdate
+        mayCreate
+        onMonthChange={() => undefined}
+        onReschedule={() => Promise.resolve()}
+        onUnschedule={() => Promise.resolve()}
+        onCreateForDay={onCreateForDay}
+        onOpen={() => undefined}
+      />,
+    );
+    const add = container.querySelector('[data-day="2026-12-20"] button[aria-label="Add task on 2026-12-20"]');
+    expect(add).not.toBeNull();
+    fireEvent.click(add!);
+====
+import { describe, expect, it } from "vitest";
+import { PreviewOverlayEnabled } from "./veyra-preview-overlay";
+
+describe("PreviewOverlayEnabled", () => {
+  it("is disabled unless the preview flag is exactly 1", async () => {
+    const original = process.env.NEXT_PUBLIC_VEYRA_PREVIEW;
+    try {
+      delete process.env.NEXT_PUBLIC_VEYRA_PREVIEW;
+      expect(PreviewOverlayEnabled()).toBe(false);
+      process.env.NEXT_PUBLIC_VEYRA_PREVIEW = "0";
+      expect(PreviewOverlayEnabled()).toBe(false);
+      process.env.NEXT_PUBLIC_VEYRA_PREVIEW = "1";
+      expect(PreviewOverlayEnabled()).toBe(true);
+    } finally {
+      if (original === undefined) {
+        delete process.env.NEXT_PUBLIC_VEYRA_PREVIEW;
+      } else {
+        process.env.NEXT_PUBLIC_VEYRA_PREVIEW = original;
+      }
+    }
+  });
+});
+====
+import { describe, expect, it } from "vitest";
+
+import { taskStatusLabel } from "./badge";
+
+describe("taskStatusLabel canonical Title Case", () => {
+  it("keeps canonical Title Case names as-is", () => {
+    expect(taskStatusLabel("To Do")).toBe("To Do");
+    expect(taskStatusLabel("In Progress")).toBe("In Progress");
+    expect(taskStatusLabel("Done")).toBe("Done");
+  });
+
+  it("maps legacy snake_case names to canonical Title Case", () => {
+    expect(taskStatusLabel("todo")).toBe("To Do");
+    expect(taskStatusLabel("in_progress")).toBe("In Progress");
+    expect(taskStatusLabel("done")).toBe("Done");
+  });
+});
+====
+150:.tableFooter {
+551:/* ---------- Ledger table ---------- */
+553:.tableScroll {
+559:.table {
+565:.table th {
+579:.table td {
+585:.table tbody td:first-child {
+591:.table tbody td:first-child button {
+600:.table tbody tr:hover td:first-child button,
+601:.table tbody tr:focus-within td:first-child button {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.muted {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.pushEnd {
+  margin-left: auto;
+}
+
+.growField {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.narrowField {
+  max-width: 220px;
+}
+
+.tableFooter {
+  margin-top: var(--space-3);
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.divider {
+  height: 1px;
+  background: var(--border);
+  border: 0;
+  margin: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* ---------- Buttons ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 140ms var(--ease), border-color 140ms var(--ease),
+    color 140ms var(--ease), transform 140ms var(--ease);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.linkBtn {
+  text-decoration: none;
+}
+
+.primary {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  text-decoration: none;
+}
+
+.secondary {
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--surface-muted);
+  border-color: var(--text-muted);
+  text-decoration: none;
+}
+
+.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+  min-height: 32px;
+  padding: 0 8px;
+}
+
+.ghost:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.danger {
+  background: var(--danger-soft);
+  border-color: transparent;
+  color: var(--danger);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--danger);
+  color: var(--surface-raised);
+}
+
+.btnSm {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.btnIcon {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
+/* ---------- Fields ---------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.labelHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.input,
+.textarea,

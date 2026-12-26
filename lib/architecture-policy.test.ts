@@ -11,6 +11,7 @@ import {
   classifyArchitectureDecision,
   collectArchitectureApprovalIssues,
   collectContractArchitectureIssues,
+  compareArchitectureArtifact,
   formatBaselineReferenceImplementationRules,
   formatBaselineReferencePolicyPrompt,
   formatQualityEvaluationRubricPrompt,
@@ -416,6 +417,42 @@ describe("baseline-as-reference architecture policy", () => {
     const rubric = formatQualityEvaluationRubricPrompt();
     expect(rubric).toMatch(/changed-file counts, baseline similarity and visual difference are NOT quality evidence/);
     expect(rubric).toMatch(/business_requirement_fidelity/);
+  });
+
+  test("compareArchitectureArtifact enforces exact approved-decision identity", () => {
+    const expected = validArtifact();
+    expect(compareArchitectureArtifact(JSON.parse(stableArchitectureJson(expected)), expected).ok).toBe(true);
+
+    const tampered = JSON.parse(JSON.stringify(expected)) as ArchitectureDecisions;
+    tampered.decisions[1].treatment = "retain";
+    const changed = compareArchitectureArtifact(tampered, expected);
+    expect(changed.ok).toBe(false);
+    expect(changed.issues.map((i) => i.path)).toContain(`${ARCHITECTURE_DECISIONS_PATH}:replace-collab-ui`);
+
+    const missing = { ...expected, decisions: expected.decisions.slice(0, 1) };
+    const missingResult = compareArchitectureArtifact(missing, expected);
+    expect(missingResult.ok).toBe(false);
+    expect(missingResult.issues.some((i) => i.message.includes('missing approved decision "replace-collab-ui"'))).toBe(true);
+
+    const extra = {
+      ...expected,
+      decisions: [
+        ...expected.decisions,
+        { ...expected.decisions[0], id: "unapproved-extra" },
+      ],
+    };
+    const extraResult = compareArchitectureArtifact(extra, expected);
+    expect(extraResult.ok).toBe(false);
+    expect(extraResult.issues.some((i) => i.message.includes('unapproved decision "unapproved-extra"'))).toBe(true);
+
+    const metadata = { ...expected, baselineRef: "other-branch" };
+    expect(compareArchitectureArtifact(metadata, expected).issues[0].message).toMatch(/metadata differs/);
+
+    expect(compareArchitectureArtifact(null, expected).ok).toBe(false);
+    expect(compareArchitectureArtifact({ schema: "bad" }, expected).ok).toBe(false);
+    expect(compareArchitectureArtifact(expected, { schema: "bad" }).issues[0].path).toBe(
+      "contract.architectureDecisions"
+    );
   });
 
   test("quality evaluation requires rubric evidence and rejects sole forbidden metrics", () => {

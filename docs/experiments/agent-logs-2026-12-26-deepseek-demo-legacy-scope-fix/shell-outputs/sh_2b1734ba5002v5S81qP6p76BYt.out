@@ -1,0 +1,588 @@
+// Baseline generic App Spec v1 client. All requests are same-origin under
+// /api/v1 and ride the HttpOnly session cookie through the shared client.
+import {
+  ApiRequestError,
+  apiDelete,
+  apiFetch,
+  apiFetchPage,
+  apiPatch,
+  apiPost,
+  type CursorPage,
+} from "./client";
+
+export type AppFieldType =
+  | "text"
+  | "long_text"
+  | "number"
+  | "currency"
+  | "boolean"
+  | "date"
+  | "datetime"
+  | "select"
+  | "multi_select"
+  | "relation"
+  | "user";
+
+export interface AppFieldConstraints {
+  min?: number;
+  max?: number;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+}
+
+export interface AppRelationSpec {
+  entity: string;
+  multiple?: boolean;
+}
+
+export interface AppField {
+  key: string;
+  label: string;
+  type: AppFieldType | string;
+  required?: boolean;
+  options?: string[];
+  relation?: AppRelationSpec;
+  default?: unknown;
+  constraints?: AppFieldConstraints;
+}
+
+export type WorkflowStateCategory =
+  | "not_started"
+  | "active"
+  | "done"
+  | "cancelled";
+
+export interface AppWorkflowState {
+  key: string;
+  label: string;
+  category: WorkflowStateCategory | string;
+}
+
+export interface AppWorkflowTransition {
+  from: string;
+  to: string;
+  roles?: string[];
+}
+
+export interface AppWorkflow {
+  field: string;
+  initial: string;
+  states: AppWorkflowState[];
+  transitions: AppWorkflowTransition[];
+}
+
+export type AppViewType = "table" | "list" | "board" | "calendar";
+
+export interface AppViewFilter {
+  field: string;
+  op: string;
+  value: unknown;
+}
+
+export interface AppViewSort {
+  field: string;
+  direction: "asc" | "desc";
+}
+
+export interface AppView {
+  key: string;
+  name: string;
+  type: AppViewType | string;
+  columns?: string[];
+  groupBy?: string;
+  dateField?: string;
+  filters?: AppViewFilter[];
+  sort?: AppViewSort[];
+}
+
+export type AppEntityPermissions = Record<string, string[]>;
+
+export interface AppEntity {
+  key: string;
+  name: string;
+  pluralName: string;
+  icon?: string;
+  titleField: string;
+  fields: AppField[];
+  workflow?: AppWorkflow;
+  views: AppView[];
+  permissions?: AppEntityPermissions;
+}
+
+export type DashboardCardType = "metric" | "list";
+export type DashboardAggregate = "count" | "sum" | "avg";
+
+export interface AppDashboardCard {
+  key: string;
+  title: string;
+  type: DashboardCardType | string;
+  entity: string;
+  aggregate?: DashboardAggregate | string;
+  field?: string;
+  filter?: unknown;
+  limit?: number;
+  view?: string;
+}
+
+export interface AppDashboard {
+  key: string;
+  name: string;
+  cards: AppDashboardCard[];
+}
+
+export interface AppNavigationItem {
+  label: string;
+  entity: string;
+  icon?: string;
+}
+
+export interface AppThemePalette {
+  background: string;
+  surface: string;
+  text: string;
+  textMuted: string;
+  accent: string;
+  accentForeground: string;
+  border: string;
+}
+
+export interface AppTheme {
+  palette: {
+    light: AppThemePalette;
+    dark: AppThemePalette;
+  };
+  typography?: "sans" | "serif" | "mixed" | string;
+  density?: "compact" | "comfortable" | "spacious" | string;
+  radius?: "sharp" | "soft" | "rounded" | string;
+}
+
+export interface AppSpec {
+  specVersion: number;
+  app: {
+    name: string;
+    tagline: string;
+    timezone: string;
+    currency: string;
+    theme?: AppTheme;
+  };
+  entities: AppEntity[];
+  rules?: unknown[];
+  dashboards?: AppDashboard[];
+  navigation?: AppNavigationItem[];
+}
+
+/** GET /app/spec unwraps the outer data envelope into this bundle. */
+export interface AppSpecBundle {
+  spec: AppSpec;
+  version: number;
+  hash: string;
+  updated_at: string;
+}
+
+export interface AppRecord {
+  id: string;
+  entity_key: string;
+  data: Record<string, unknown>;
+  status: string | null;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+  updated_by: string | null;
+}
+
+export interface ListAppRecordsOptions {
+  limit?: number;
+  cursor?: string | null;
+}
+
+function orgBase(orgId: string): string {
+  return `/api/v1/orgs/${encodeURIComponent(orgId)}/app`;
+}
+
+function entityBase(orgId: string, entityKey: string): string {
+  return `${orgBase(orgId)}/entities/${encodeURIComponent(entityKey)}`;
+}
+
+function recordPath(orgId: string, entityKey: string, recordId: string): string {
+  return `${entityBase(orgId, entityKey)}/records/${encodeURIComponent(recordId)}`;
+}
+
+function recordsQuery(options?: ListAppRecordsOptions): string {
+  if (!options) return "";
+  const params: string[] = [];
+  if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+    params.push(`limit=${encodeURIComponent(String(options.limit))}`);
+  }
+  if (options.cursor) {
+    params.push(`cursor=${encodeURIComponent(options.cursor)}`);
+  }
+  return params.length > 0 ? `?${params.join("&")}` : "";
+}
+
+/**
+ * Loads the active app spec. A missing spec (404 code app_spec_not_found) is
+ * represented as null so callers can hide generated navigation and show an
+ * empty state instead of an error.
+ */
+export async function getAppSpec(orgId: string): Promise<AppSpecBundle | null> {
+  try {
+    const bundle = await apiFetch<AppSpecBundle>(`${orgBase(orgId)}/spec`);
+    if (!bundle || typeof bundle !== "object" || !bundle.spec) return null;
+    return bundle;
+  } catch (err) {
+    if (err instanceof ApiRequestError && err.code === "app_spec_not_found") {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export function listAppRecords(
+  orgId: string,
+  entityKey: string,
+  options?: ListAppRecordsOptions,
+): Promise<CursorPage<AppRecord>> {
+  return apiFetchPage<AppRecord>(
+    `${entityBase(orgId, entityKey)}/records${recordsQuery(options)}`,
+  );
+}
+
+/**
+ * Convenience helper for dashboard/lookup reads: follows next_cursor until
+ * exhausted or maxRecords is reached. Mutating pages should use
+ * listAppRecords directly.
+ */
+export async function listAllAppRecords(
+  orgId: string,
+  entityKey: string,
+  maxRecords = 500,
+): Promise<AppRecord[]> {
+  const all: AppRecord[] = [];
+  let cursor: string | null = null;
+  while (all.length < maxRecords) {
+    const page = await listAppRecords(orgId, entityKey, {
+      limit: Math.min(100, Math.max(1, maxRecords - all.length)),
+      cursor,
+    });
+    all.push(...page.data);
+    if (!page.next_cursor || page.data.length === 0 || page.next_cursor === cursor) {
+      break;
+    }
+    cursor = page.next_cursor;
+  }
+  return all.slice(0, maxRecords);
+}
+
+export function getAppRecord(
+  orgId: string,
+  entityKey: string,
+  recordId: string,
+): Promise<AppRecord> {
+  return apiFetch<AppRecord>(recordPath(orgId, entityKey, recordId));
+}
+
+export function createAppRecord(
+  orgId: string,
+  entityKey: string,
+  data: Record<string, unknown>,
+): Promise<AppRecord> {
+  return apiPost<AppRecord>(`${entityBase(orgId, entityKey)}/records`, {
+    data,
+  });
+}
+
+export function updateAppRecord(
+  orgId: string,
+  entityKey: string,
+  recordId: string,
+  data: Record<string, unknown>,
+): Promise<AppRecord> {
+  return apiPatch<AppRecord>(recordPath(orgId, entityKey, recordId), {
+    data,
+  });
+}
+
+export function deleteAppRecord(
+  orgId: string,
+  entityKey: string,
+  recordId: string,
+): Promise<void> {
+  return apiDelete<void>(recordPath(orgId, entityKey, recordId));
+}
+
+export function transitionAppRecord(
+  orgId: string,
+  entityKey: string,
+  recordId: string,
+  to: string,
+): Promise<AppRecord> {
+  return apiPost<AppRecord>(`${recordPath(orgId, entityKey, recordId)}/transition`, {
+    to,
+  });
+}
+====
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { messageFor } from "@/lib/api/client";
+import { AppThemeStyle } from "./app-theme-style";
+import {
+  getAppSpec,
+  type AppSpec,
+  type AppSpecBundle,
+} from "@/lib/api/app";
+
+export type AppSpecStatus = "loading" | "ready" | "not_found" | "error";
+
+export interface AppSpecContextValue {
+  orgId: string;
+  bundle: AppSpecBundle | null;
+  spec: AppSpec | null;
+  status: AppSpecStatus;
+  error: string | null;
+  refresh: () => void;
+}
+
+const AppSpecContext = createContext<AppSpecContextValue | null>(null);
+
+// Shared org-scoped app spec: the org shell mounts one provider so the
+// sidebar navigation and generated app pages read the same fetched spec.
+export function AppSpecProvider({
+  orgId,
+  children,
+}: {
+  orgId: string;
+  children: ReactNode;
+}) {
+  const [bundle, setBundle] = useState<AppSpecBundle | null>(null);
+  const [status, setStatus] = useState<AppSpecStatus>("loading");
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const ticket = useRef(0);
+
+  useEffect(() => {
+    const current = (ticket.current += 1);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || ticket.current !== current) return;
+      setStatus("loading");
+      setError(null);
+    });
+    getAppSpec(orgId)
+      .then((next) => {
+        if (cancelled || ticket.current !== current) return;
+        setBundle(next);
+        setStatus(next ? "ready" : "not_found");
+      })
+      .catch((err: unknown) => {
+        if (cancelled || ticket.current !== current) return;
+        setBundle(null);
+        setError(messageFor(err));
+        setStatus("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId, nonce]);
+
+  const refresh = useCallback(() => {
+    setNonce((value) => value + 1);
+  }, []);
+
+  const value: AppSpecContextValue = {
+    orgId,
+    bundle,
+    spec: bundle?.spec ?? null,
+    status,
+    error,
+    refresh,
+  };
+
+  return (
+    <AppSpecContext.Provider value={value}>
+      <AppThemeStyle theme={bundle?.spec?.app?.theme} />
+      {children}
+    </AppSpecContext.Provider>
+  );
+}
+
+export function useAppSpec(orgId?: string): AppSpecContextValue {
+  const context = useContext(AppSpecContext);
+  if (context) return context;
+  // Safe fallback for isolated rendering (for example a standalone Sidebar in
+  // a unit test): behave as if no app spec exists.
+  return {
+    orgId: orgId ?? "",
+    bundle: null,
+    spec: null,
+    status: "not_found",
+    error: null,
+    refresh: () => undefined,
+  };
+}
+====
+/* VEYRA — "The working ledger".
+   Design language: Swiss grid discipline, library catalogue cards, and
+   account-ledger rules. One accent (vermilion) marks position and attention;
+   ink buttons carry actions. No gradients. Hairlines over shadows. */
+
+:root {
+  color-scheme: light;
+
+  /* Paper */
+  --bg: #f4f0e6;
+  --canvas: #f4f0e6;
+  --surface: #fbf8f0;
+  --surface-raised: #fffdf8;
+  --surface-muted: #efe9da;
+  --paper: #fbf8f0;
+
+  /* Ink */
+  --text: #14130f;
+  --ink: #14130f;
+  --text-soft: #2b2820;
+  --text-muted: #6a6559;
+  --graphite: #6a6559;
+  --graphite-soft: #918a7b;
+
+  /* Rules */
+  --border: #dad3c2;
+  --border-strong: #c4bba5;
+  --border-control: #a99e86;
+  --rule: #dad3c2;
+  --rule-strong: #c4bba5;
+
+  /* Signal */
+  --accent: #c8401f;
+  --accent-hover: #a93416;
+  --accent-text: #a93416;
+  --accent-soft: #f6e2d8;
+  --accent-ink: #9e3015;
+  --focus: #c8401f;
+  --on-accent: #fff8f2;
+
+  /* Semantic (muted, stamp-like) */
+  --danger: #8e1f1f;
+  --danger-soft: #f7e3df;
+  --success: #2e5d43;
+  --success-soft: #e7efe8;
+  --warning: #8a5a00;
+  --warning-soft: #f6ecd6;
+
+  /* Status marks, assigned by position */
+  --status-mark-0: #8a6a3b;
+  --status-mark-1: #546a3f;
+  --status-mark-2: #7a5a7f;
+  --status-mark-3: #4a5d7e;
+  --status-mark-4: #8e1f1f;
+  --status-mark-5: #5b7065;
+
+  /* Overlays, search hits, and event markers */
+  --mark-bg: #fff3b0;
+  --mark-text: #14130f;
+  --scrim: color-mix(in srgb, #14130f 32%, transparent);
+  --event-mark: #c8401f;
+
+  /* Shape and depth */
+  --radius-xs: 2px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-pop: 0 18px 44px -24px rgba(20, 19, 15, 0.42),
+    0 2px 8px -2px rgba(20, 19, 15, 0.12);
+  --shadow-sheet: 0 1px 0 rgba(20, 19, 15, 0.04),
+    0 16px 36px -28px rgba(20, 19, 15, 0.28);
+
+  /* Space */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 40px;
+  --space-8: 48px;
+  --space-9: 64px;
+  --space-10: 96px;
+
+  /* Type */
+  --font-ui: var(--font-geist, ui-sans-serif, system-ui, -apple-system,
+      "Segoe UI", Roboto, Helvetica, Arial, sans-serif);
+  --font-sans: var(--font-ui);
+  --font-display: var(--font-instrument-serif, Georgia, "Times New Roman",
+      serif);
+  --font-mono: var(--font-geist-mono, ui-monospace, SFMono-Regular, Menlo,
+      Consolas, monospace);
+
+  /* Layout */
+  --sidebar-width: 248px;
+  --topbar-height: 56px;
+  --margin-rail: 48px;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Paper — warm neutral charcoal, no olive cast */
+  --bg: #161311;
+  --canvas: #161311;
+  --surface: #1d1916;
+  --surface-raised: #252119;
+  --surface-muted: #211d19;
+  --paper: #161311;
+
+  /* Ink — off-white, readable without glare */
+  --text: #eae3d7;
+  --ink: #eae3d7;
+  --text-soft: #d0c8b9;
+  --text-muted: #a39a8c;
+  --graphite: #a39a8c;
+  --graphite-soft: #777063;
+
+AGENTS.md
+app
+components
+e2e
+eslint.config.mjs
+features
+lib
+next-env.d.ts
+next.config.ts
+node_modules
+package-lock.json
+package.json
+playwright.config.ts
+tsconfig.json
+tsconfig.tsbuildinfo
+vitest.config.ts
+import path from "node:path";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "."),
+    },
+  },
+  test: {
+    environment: "node",
+    include: [
+      "lib/**/*.test.ts",
+      "components/*.test.ts",
+      "components/*.test.tsx",
+      "components/ui/**/*.test.ts",
+      "components/views/**/*.test.tsx",
+    ],
+  },
+});

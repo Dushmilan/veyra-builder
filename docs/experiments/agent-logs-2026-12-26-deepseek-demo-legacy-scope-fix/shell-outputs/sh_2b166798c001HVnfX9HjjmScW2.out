@@ -1,0 +1,17 @@
+frontend/components/shell/org-shell.tsx:301:      <div className={styles.orgLayout} data-testid="app-shell" data-app-theme="">
+frontend/components/app/app-theme-style.tsx:4:/** Injects the org app.theme CSS variables scoped to [data-app-theme]. */
+frontend/components/app/app-theme-style.tsx:9:    <style data-testid="app-theme-style" data-app-theme-style="">
+frontend/lib/app-theme.test.ts:38:    expect(css).toContain("[data-app-theme]");
+frontend/lib/app-theme.test.ts:39:    expect(css).toContain('[data-theme="dark"] [data-app-theme]');
+frontend/lib/app-theme.ts:121:    `[data-app-theme] { ${light}; }`,
+frontend/lib/app-theme.ts:122:    `[data-theme="dark"] [data-app-theme] { ${dark}; }`,
+frontend/components/app/record-detail.tsx:26:import styles from "./app.module.css";
+frontend/components/app/app-theme-style.tsx:5:export function AppThemeStyle({ theme }: { theme?: AppTheme | null }) {
+frontend/components/app/status-badge.tsx:10:import styles from "./app.module.css";
+frontend/components/app/record-form.tsx:26:import styles from "./app.module.css";
+frontend/components/app/app-spec-context.tsx:13:import { AppThemeStyle } from "./app-theme-style";
+frontend/components/app/app-spec-context.tsx:88:      <AppThemeStyle theme={bundle?.spec?.app?.theme} />
+frontend/components/app/field-value.tsx:12:import styles from "./app.module.css";
+frontend/components/app/entity-view.tsx:29:import styles from "./app.module.css";
+frontend/components/app/entity-views.tsx:18:import styles from "./app.module.css";
+frontend/components/app/app-dashboard.tsx:23:import styles from "./app.module.css";

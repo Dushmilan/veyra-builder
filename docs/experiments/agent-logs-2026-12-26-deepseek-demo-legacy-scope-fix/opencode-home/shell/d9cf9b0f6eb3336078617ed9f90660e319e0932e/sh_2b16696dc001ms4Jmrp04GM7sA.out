@@ -1,0 +1,7 @@
+docs/app-spec/v1/README.md:299:See `docs/app-spec/v1/example.json` for a complete cafe/kitchen application
+frontend/components/shell/org-shell.tsx:28:import { AppSpecProvider } from "../app/app-spec-context";
+frontend/components/shell/sidebar.tsx:19:import { useAppSpec } from "../app/app-spec-context";
+frontend/components/app/record-detail.tsx:27:import { useAppSpec } from "./app-spec-context";
+frontend/components/app/entity-view.tsx:30:import { useAppSpec } from "./app-spec-context";
+frontend/components/app/app-dashboard.tsx:24:import { useAppSpec } from "./app-spec-context";
+backend/internal/appspec/validator/validator_test.go:497:	raw, err := os.ReadFile("../../../../docs/app-spec/v1/example.json")

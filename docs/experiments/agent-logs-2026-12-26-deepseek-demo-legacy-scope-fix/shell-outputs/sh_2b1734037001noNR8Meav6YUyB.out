@@ -1,0 +1,259 @@
+import { AppDashboard } from "@/components/app/app-dashboard";
+
+export default async function AppHomePage({
+  params,
+}: {
+  params: Promise<{ orgId: string }>;
+}) {
+  const { orgId } = await params;
+  return <AppDashboard orgId={orgId} />;
+}
+====
+import { AppEntityView } from "@/components/app/entity-view";
+
+export default async function AppEntityPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ orgId: string; entityKey: string }>;
+  searchParams: Promise<{ view?: string | string[] }>;
+}) {
+  const { orgId, entityKey } = await params;
+  const query = await searchParams;
+  const initialView =
+    typeof query.view === "string" ? query.view : undefined;
+  return (
+    <AppEntityView
+      orgId={orgId}
+      entityKey={entityKey}
+      initialView={initialView}
+    />
+  );
+}
+====
+import type { AppSpec } from "@/lib/api/app";
+
+export const WHOLESALE_ENTITY_KEYS = [
+  "wholesale_customer",
+  "coffee_product",
+  "wholesale_order",
+] as const;
+
+export function hasWholesaleEntities(
+  spec: AppSpec | null | undefined,
+): boolean {
+  if (!spec || !Array.isArray(spec.entities)) return false;
+  const keys = new Set(
+    spec.entities
+      .map((entity) => entity?.key)
+      .filter((key): key is string => typeof key === "string"),
+  );
+  return WHOLESALE_ENTITY_KEYS.every((key) => keys.has(key));
+}
+
+export function wholesaleSetupHref(orgId: string): string {
+  return `/orgs/${orgId}/app/setup`;
+}
+====
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
+import { useAppSpec } from "@/components/app/app-spec-context";
+import { Page, PageHeader } from "@/components/ui/layout";
+import { hasWholesaleEntities } from "@/features/wholesale/navigation";
+import styles from "./wholesale-page.module.css";
+
+export function WholesalePage({
+  orgId,
+  title,
+  description,
+  children,
+}: {
+  orgId: string;
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  const pathname = usePathname();
+  const { spec } = useAppSpec(orgId);
+  const appName = spec?.app?.name || "Copper Kettle Wholesale";
+  const wholesale = hasWholesaleEntities(spec);
+  const links = [
+    { href: `/orgs/${orgId}/app`, label: "Dashboard" },
+    ...(wholesale
+      ? [
+          {
+            href: `/orgs/${orgId}/app/wholesale_order`,
+            label: "Wholesale Orders",
+          },
+          {
+            href: `/orgs/${orgId}/app/wholesale_customer`,
+            label: "Wholesale Customers",
+          },
+          {
+            href: `/orgs/${orgId}/app/coffee_product`,
+            label: "Coffee Products",
+          },
+          { href: `/orgs/${orgId}/app/setup`, label: "Load Wholesale Data" },
+        ]
+      : [{ href: `/orgs/${orgId}/app/setup`, label: "Load Wholesale Data" }]),
+  ];
+
+  return (
+    <Page>
+      <div className={styles.frame} data-wholesale-theme="">
+        <PageHeader
+          eyebrow={appName}
+          title={title}
+          description={description}
+        />
+        <nav className={styles.quickLinks} aria-label="Wholesale navigation">
+          {links.map((link) => {
+            const active = pathname === link.href;
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                className={[
+                  styles.quickLink,
+                  active ? styles.quickLinkActive : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                aria-current={active ? "page" : undefined}
+              >
+                {link.label}
+              </Link>
+            );
+          })}
+        </nav>
+        {children}
+      </div>
+    </Page>
+  );
+}
+====
+.frame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+.quickLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.quickLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.quickLink:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.quickLink:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.quickLinkActive {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+====
+[
+  {
+    "entity": "coffee_product",
+    "id": "fe50c595-fc09-5bf5-8c3c-a93c2e8fcb4c",
+    "data": {
+      "name": "Copper Kettle House Blend",
+      "price_per_kg": 22,
+      "roast_level": "Medium"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "1e5853cf-c0e9-5198-bc94-c8dd26e75815",
+    "data": {
+      "name": "Sunrise Espresso",
+      "price_per_kg": 26,
+      "roast_level": "Medium-Dark"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "f7dd762c-0b1e-5166-b980-81db7e2c59ff",
+    "data": {
+      "name": "Highland Dark Roast",
+      "price_per_kg": 24,
+      "roast_level": "Dark"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "905e448b-1fc9-5c45-b851-7c5bb182dd59",
+    "data": {
+      "name": "Morning Light",
+      "price_per_kg": 28,
+      "roast_level": "Light"
+    }
+  },
+  {
+    "entity": "wholesale_customer",
+    "id": "8f87eae9-7faf-5dca-aef4-1b80a5512bda",
+    "data": {
+      "business_name": "Harborview Bistro",
+      "contact_name": "Maya Chen",
+      "email": "maya@harborviewbistro.example",
+      "phone": "555-0142"
+    }
+  },
+  {
+    "entity": "wholesale_customer",
+    "id": "8eaf19ca-4cdf-56cc-b76f-092b71b78687",
+    "data": {
+      "business_name": "Juniper Bakery & Cafe",
+      "contact_name": "Theo Alvarez",
+      "email": "theo@juniperbakery.example",
+      "phone": "555-0177"
+    }
+  },
+  {
+    "entity": "wholesale_customer",
+    "id": "b2967beb-1779-5886-9a53-111886512021",
+    "data": {
+      "business_name": "The Copper Spoon",
+      "contact_name": "Nadia Patel",
+      "email": "nadia@copperspoon.example",
+      "phone": "555-0193"
+    }
+  }
+]
+====
+app.json
+architecture.json
+seed.json

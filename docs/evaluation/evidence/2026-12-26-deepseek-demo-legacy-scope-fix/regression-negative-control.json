@@ -1,0 +1,267 @@
+{
+  "schema": "workflow-evaluation-run-1",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-26T09:51:15.194Z",
+  "versionSha": "863a161ef990a2277c5fee3ff68894b791cb49e2",
+  "orgId": "c555e670-81ca-5832-885f-02871a74524b",
+  "webUrl": "http://127.0.0.1:3200",
+  "reports": [
+    {
+      "evaluatorVersion": "app-evaluator-1",
+      "planId": "copper-kettle-wholesale-v2-workflow",
+      "planName": "Copper Kettle Wholesale — low stock, customer search and tenant-safe reads",
+      "planSha256": "0ea9078f0786755e3fa45da20dc5affe177aeb01fe214739a0cd557687d4f5b9",
+      "versionId": null,
+      "iterationId": null,
+      "experienceId": null,
+      "startedAt": "2026-12-26T09:51:14.441Z",
+      "finishedAt": "2026-12-26T09:51:15.154Z",
+      "durationMs": 713,
+      "ok": false,
+      "steps": [
+        {
+          "index": 0,
+          "label": "API readiness",
+          "action": "api",
+          "ok": true,
+          "durationMs": 5
+        },
+        {
+          "index": 1,
+          "label": "Open login",
+          "action": "goto",
+          "ok": true,
+          "durationMs": 40
+        },
+        {
+          "index": 2,
+          "label": "Enter operator email",
+          "action": "fill",
+          "ok": true,
+          "durationMs": 78
+        },
+        {
+          "index": 3,
+          "label": "Enter operator password",
+          "action": "fill",
+          "ok": true,
+          "durationMs": 7
+        },
+        {
+          "index": 4,
+          "label": "Submit login",
+          "action": "click",
+          "ok": true,
+          "durationMs": 35
+        },
+        {
+          "index": 5,
+          "label": "Redirected to app home",
+          "action": "expectUrl",
+          "ok": true,
+          "durationMs": 1
+        },
+        {
+          "index": 6,
+          "label": "Wait for dashboard content",
+          "action": "waitForSelector",
+          "ok": true,
+          "durationMs": 188
+        },
+        {
+          "index": 7,
+          "label": "Dashboard contains low-stock panel",
+          "action": "expectText",
+          "ok": true,
+          "durationMs": 13
+        },
+        {
+          "index": 8,
+          "label": "Dashboard preserves Open Orders panel",
+          "action": "expectText",
+          "ok": true,
+          "durationMs": 1
+        },
+        {
+          "index": 9,
+          "label": "Open wholesale customers",
+          "action": "goto",
+          "ok": true,
+          "durationMs": 44
+        },
+        {
+          "index": 10,
+          "label": "Search status rendered",
+          "action": "waitForSelector",
+          "ok": true,
+          "durationMs": 104
+        },
+        {
+          "index": 11,
+          "label": "All three seeded customers listed",
+          "action": "expectText",
+          "ok": true,
+          "durationMs": 17
+        },
+        {
+          "index": 12,
+          "label": "Search by case-insensitive substring",
+          "action": "fill",
+          "ok": true,
+          "durationMs": 9
+        },
+        {
+          "index": 13,
+          "label": "Wait for filtered results",
+          "action": "waitForSelector",
+          "ok": true,
+          "durationMs": 8
+        },
+        {
+          "index": 14,
+          "label": "Matching count tracks filtered rows",
+          "action": "expectText",
+          "ok": true,
+          "durationMs": 1
+        },
+        {
+          "index": 15,
+          "label": "Matching customer visible",
+          "action": "expectText",
+          "ok": true,
+          "durationMs": 1
+        },
+        {
+          "index": 16,
+          "label": "Non-matching customer hidden",
+          "action": "expectNoText",
+          "ok": true,
+          "durationMs": 3
+        },
+        {
+          "index": 17,
+          "label": "Unauthenticated API access refused",
+          "action": "evaluate",
+          "ok": true,
+          "durationMs": 7
+        },
+        {
+          "index": 18,
+          "label": "Return to dashboard",
+          "action": "goto",
+          "ok": true,
+          "durationMs": 36
+        },
+        {
+          "index": 19,
+          "label": "Wait for dashboard content after navigation",
+          "action": "waitForSelector",
+          "ok": true,
+          "durationMs": 99
+        },
+        {
+          "index": 20,
+          "label": "Dashboard state stable after navigation",
+          "action": "expectText",
+          "ok": true,
+          "durationMs": 12
+        }
+      ],
+      "dbAssertions": [
+        {
+          "index": 0,
+          "label": "Seeded wholesale customers persisted",
+          "action": "evaluate",
+          "ok": true,
+          "durationMs": 3
+        },
+        {
+          "index": 1,
+          "label": "Seeded coffee products and prices persisted",
+          "action": "evaluate",
+          "ok": false,
+          "durationMs": 0,
+          "message": "row 0: $.price_per_kg: expected \"22\", got \"19\""
+        }
+      ],
+      "cleanup": [],
+      "failures": [
+        "db assertion 1 (Seeded coffee products and prices persisted): row 0: $.price_per_kg: expected \"22\", got \"19\""
+      ],
+      "metadata": {
+        "fixturePath": "/root/veyra-builder-bench/docs/evaluation/workflows/copper-kettle-wholesale-v2.json",
+        "orgId": "c555e670-81ca-5832-885f-02871a74524b",
+        "versionSha": "863a161ef990a2277c5fee3ff68894b791cb49e2",
+        "browser": true
+      }
+    }
+  ],
+  "summary": {
+    "ok": false,
+    "plans": 1,
+    "passed": 0,
+    "failed": 1,
+    "stepsPassed": 21,
+    "stepsTotal": 21,
+    "dbAssertionsPassed": 1,
+    "dbAssertionsTotal": 2,
+    "failures": [
+      {
+        "planId": "copper-kettle-wholesale-v2-workflow",
+        "failure": "db assertion 1 (Seeded coffee products and prices persisted): row 0: $.price_per_kg: expected \"22\", got \"19\""
+      }
+    ]
+  },
+  "regression": {
+    "schema": "workflow-regression-1",
+    "ok": false,
+    "regressionDetected": true,
+    "baseline": {
+      "label": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/workflow-evaluation-baseline.json",
+      "versionIds": [
+        null
+      ]
+    },
+    "candidate": {
+      "label": "863a161ef990a2277c5fee3ff68894b791cb49e2",
+      "versionIds": [
+        null
+      ]
+    },
+    "summary": {
+      "baselinePlans": 1,
+      "candidatePlans": 1,
+      "passed": 0,
+      "failed": 1,
+      "newFailures": 1,
+      "resolvedFailures": 0
+    },
+    "newFailures": [
+      "copper-kettle-wholesale-v2-workflow: db:1:Seeded coffee products and prices persisted"
+    ],
+    "resolvedFailures": [],
+    "plans": [
+      {
+        "planId": "copper-kettle-wholesale-v2-workflow",
+        "planName": "Copper Kettle Wholesale — low stock, customer search and tenant-safe reads",
+        "planSha256": "0ea9078f0786755e3fa45da20dc5affe177aeb01fe214739a0cd557687d4f5b9",
+        "baselineOk": true,
+        "candidateOk": false,
+        "status": "new_failure",
+        "baselineFailedChecks": [],
+        "candidateFailedChecks": [
+          "db:1:Seeded coffee products and prices persisted"
+        ],
+        "newFailedChecks": [
+          "db:1:Seeded coffee products and prices persisted"
+        ],
+        "resolvedFailedChecks": [],
+        "baselineFailures": [],
+        "candidateFailures": [
+          "db assertion 1 (Seeded coffee products and prices persisted): row 0: $.price_per_kg: expected \"22\", got \"19\""
+        ]
+      }
+    ],
+    "reportDigest": "6b56da100538e0ea8c92ab5a918a8bbf6402efc97b166a1f8ac08ceac492a716"
+  }
+}

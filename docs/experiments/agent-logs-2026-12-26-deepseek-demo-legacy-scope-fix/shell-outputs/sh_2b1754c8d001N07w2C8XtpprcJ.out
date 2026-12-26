@@ -1,0 +1,4 @@
+RangeError: WebAssembly.instantiate(): Out of memory: Cannot allocate Wasm memory for new instance
+
+
+

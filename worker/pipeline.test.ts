@@ -43,6 +43,10 @@ import {
   type PlannedTask,
 } from "../lib/task-plan";
 import { readPlanContractStabilitySamples } from "../lib/plan-contract-stability";
+import {
+  ARCHITECTURE_DECISIONS_SCHEMA,
+  BASELINE_REFERENCE_POLICY_VERSION,
+} from "../lib/architecture-policy";
 
 // Isolated sqlite + data root (same pattern as worker/iterations.test.ts).
 process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-pipeline-${process.pid}.db`);
@@ -543,6 +547,132 @@ function harness(
 }
 
 describe("pipeline corrections and escalation", () => {
+  test("gates reject a missing committed architecture sidecar against the approved contract", async () => {
+    const { feedbackIds } = await seedOrg("arch-integrity-org");
+    const contract = contractFixture({
+      architectureDecisions: {
+        schema: ARCHITECTURE_DECISIONS_SCHEMA,
+        policyVersion: BASELINE_REFERENCE_POLICY_VERSION,
+        baselineRef: "feat/builder-prereqs",
+        decisions: [
+          {
+            id: "retain-runtime",
+            component: "app_spec_runtime",
+            treatment: "retain",
+            requirementRefs: ["R1"],
+            justification: "App Spec runtime retained.",
+            consequences: "No platform change.",
+            paths: ["app-spec/app.json"],
+          },
+        ],
+      },
+    });
+    const h = harness({ contract, implementShas: [SHA_B, SHA_C, SHA_D] });
+    const iterationId = createIteration("arch-integrity-org", feedbackIds);
+    await runPipeline({ iterationId, slug: "arch-integrity-org", kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(h.calls.promote).toEqual([]);
+    expect(iterationRow(iterationId).status).toBe("escalated");
+    const gateRow = getDb()
+      .prepare("SELECT artifact_json FROM iteration_stages WHERE iteration_id = ? AND stage = 'gates' ORDER BY id DESC LIMIT 1")
+      .get(iterationId) as { artifact_json: string } | undefined;
+    const gateArtifact = JSON.parse(gateRow?.artifact_json ?? "{}") as {
+      failures?: string[];
+      architectureDiagnostics?: unknown[];
+    };
+    expect(gateArtifact.failures?.some((f) => f.startsWith("architecture-artifact:"))).toBe(true);
+    expect((gateArtifact.architectureDiagnostics ?? []).length).toBeGreaterThan(0);
+  });
+
+  test("evaluation-only workflow regression hook attaches report to review artifact and never blocks promotion", async () => {
+    const { feedbackIds } = await seedOrg("workflow-regression-org");
+    const h = harness();
+    const hookCalls: Array<Record<string, unknown>> = [];
+    h.deps.workflowRegression = async (input) => {
+      hookCalls.push({
+        slug: input.slug,
+        kind: input.kind,
+        iterationId: input.iterationId,
+        versionId: input.versionId,
+        attempt: input.attempt,
+      });
+      return {
+        schema: "workflow-regression-1",
+        ok: false,
+        regressionDetected: true,
+        baseline: { label: "v1", versionIds: [1] },
+        candidate: { label: "v2", versionIds: [input.versionId] },
+        summary: { baselinePlans: 1, candidatePlans: 1, passed: 0, failed: 1, newFailures: 1, resolvedFailures: 0 },
+        newFailures: ["plan-a: step:1:search"],
+        resolvedFailures: [],
+        plans: [],
+        reportDigest: "0".repeat(64),
+      };
+    };
+    const iterationId = createIteration("workflow-regression-org", feedbackIds);
+    await runPipeline({ iterationId, slug: "workflow-regression-org", kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.promote).toHaveLength(1);
+    expect(hookCalls).toHaveLength(1);
+    expect(hookCalls[0]).toMatchObject({ slug: "workflow-regression-org", kind: "iteration", iterationId, attempt: 0 });
+    const reviewArtifact = stageArtifact(iterationId, "review");
+    expect(reviewArtifact?.workflowRegression).toMatchObject({
+      regressionDetected: true,
+      newFailures: ["plan-a: step:1:search"],
+    });
+    expect(reviewArtifact?.workflowRegressionError).toBeUndefined();
+  });
+
+  test("workflow regression hook failures stay evaluation-only and never block promotion", async () => {
+    const { feedbackIds } = await seedOrg("workflow-regression-error-org");
+    const h = harness();
+    h.deps.workflowRegression = async () => {
+      throw new Error("evaluation server unreachable");
+    };
+    const iterationId = createIteration("workflow-regression-error-org", feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug: "workflow-regression-error-org",
+      kind: "iteration",
+      feedbackIds,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.promote).toHaveLength(1);
+    const reviewArtifact = stageArtifact(iterationId, "review");
+    expect(reviewArtifact?.workflowRegression).toBeUndefined();
+    expect(reviewArtifact?.workflowRegressionError).toContain("evaluation server unreachable");
+  });
+
+  test("a hanging workflow regression hook times out and never blocks promotion", async () => {
+    const prev = process.env.BUILDER_WORKFLOW_REGRESSION_TIMEOUT_MS;
+    process.env.BUILDER_WORKFLOW_REGRESSION_TIMEOUT_MS = "25";
+    try {
+      const { feedbackIds } = await seedOrg("workflow-regression-timeout-org");
+      const h = harness();
+      h.deps.workflowRegression = () => new Promise(() => {});
+      const iterationId = createIteration("workflow-regression-timeout-org", feedbackIds);
+      await runPipeline({
+        iterationId,
+        slug: "workflow-regression-timeout-org",
+        kind: "iteration",
+        feedbackIds,
+        deps: h.deps,
+      });
+
+      expect(iterationRow(iterationId).status).toBe("completed");
+      expect(h.calls.promote).toHaveLength(1);
+      const reviewArtifact = stageArtifact(iterationId, "review");
+      expect(reviewArtifact?.workflowRegression).toBeUndefined();
+      expect(reviewArtifact?.workflowRegressionError).toContain("timed out after 25ms");
+    } finally {
+      if (prev === undefined) delete process.env.BUILDER_WORKFLOW_REGRESSION_TIMEOUT_MS;
+      else process.env.BUILDER_WORKFLOW_REGRESSION_TIMEOUT_MS = prev;
+    }
+  });
+
   test("gates fail twice then escalate; active untouched", async () => {
     const { versionId: v1, feedbackIds } = await seedOrg("gate-org");
     const h = harness({ implementShas: [SHA_B, SHA_C, SHA_D] });
@@ -4679,6 +4809,84 @@ describe("P2 parallel task worktrees", () => {
     ).toBe("P2 Clients");
     expect(gitIn(wt, ["status", "--porcelain"])).toBe("");
     for (const o of observed) expect(existsSync(o.worktree)).toBe(false);
+  });
+
+  test("iteration commits materialized architecture decisions before forking task worktrees", async () => {
+    const slug = "p2-parallel-arch-iteration";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const { feedbackIds } = await seedOrg(slug);
+    const contract: TaskContract = {
+      ...parallelContract(),
+      architectureDecisions: {
+        schema: ARCHITECTURE_DECISIONS_SCHEMA,
+        policyVersion: BASELINE_REFERENCE_POLICY_VERSION,
+        baselineRef: "feat/builder-prereqs",
+        decisions: [
+          {
+            id: "retain-runtime",
+            component: "app_spec_runtime",
+            treatment: "retain",
+            requirementRefs: ["R1"],
+            justification: "App Spec runtime retained.",
+            consequences: "No platform change.",
+            paths: ["app-spec/app.json"],
+          },
+        ],
+      },
+    };
+    const h = harness({ contract });
+    h.deps.implementMode = "tasks";
+    h.deps.taskParallelism = "on";
+    const observedArchitecture: Array<string | null> = [];
+    const origRun = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      if (args.role !== "implement") return origRun(args);
+      const taskWt = args.worktree!;
+      const architecturePath = join(taskWt, "app-spec", "architecture.json");
+      observedArchitecture.push(
+        existsSync(architecturePath) ? readFileSync(architecturePath, "utf8") : null
+      );
+      const taskId = taskIdFromPrompt(args.prompt);
+      mkdirSync(join(taskWt, "frontend", "app"), { recursive: true });
+      writeFileSync(join(taskWt, "frontend", "app", `${taskId}.txt`), `${taskId}\n`);
+      gitIn(taskWt, ["add", "-A"]);
+      gitIn(taskWt, ["commit", "-qm", `task ${taskId}`]);
+      return {
+        commitSha: gitIn(taskWt, ["rev-parse", "HEAD"]),
+        sessionId: `ses_${taskId}`,
+        usage: { input: 10, output: 5, total: 15 },
+        finalText: "done",
+        role: "implement",
+      };
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(observedArchitecture).toHaveLength(3);
+    for (const raw of observedArchitecture) {
+      expect(raw).not.toBeNull();
+      expect(JSON.parse(raw!).decisions[0].id).toBe("retain-runtime");
+    }
+    const artifact = stageArtifact(iterationId, "implement")!;
+    expect(artifact.taskParallelism).toMatchObject({
+      requested: true,
+      engaged: true,
+      appliedTaskIds: ["core-theme", "setup-flow", "integration"],
+    });
+    expect(artifact.taskParallelism.setupCommitSha).toBeTruthy();
+    expect(artifact.taskParallelism.baseSha).toBe(artifact.taskParallelism.setupCommitSha);
+    const committedArchitecture = JSON.parse(
+      gitIn(wt, ["show", `${artifact.commitSha}:app-spec/architecture.json`])
+    ) as { decisions: Array<{ id: string }> };
+    expect(committedArchitecture.decisions[0]!.id).toBe("retain-runtime");
+    const gatesArtifact = stageArtifact(iterationId, "gates")!;
+    expect(
+      (gatesArtifact.failures ?? []).filter((f: string) => f.startsWith("architecture-artifact:"))
+    ).toEqual([]);
+    expect(gitIn(wt, ["status", "--porcelain"])).toBe("");
   });
 
   test("dirty baseline falls back to sequential tasks without touching the worktree", async () => {

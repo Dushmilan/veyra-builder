@@ -1,0 +1,17 @@
+total 92
+drwxr-xr-x 8 root root  4096 Dec 26 08:09 .
+drwx------ 3 root root    60 Dec 26 08:09 ..
+-rw-r--r-- 1 root root   125 Dec 26 08:09 .git
+-rw-r--r-- 1 root root    39 Dec 26 08:09 .gitattributes
+drwxr-xr-x 3 root root  4096 Dec 26 08:09 .github
+-rw-r--r-- 1 root root   362 Dec 26 08:09 .gitignore
+-rw-r--r-- 1 root root  1129 Dec 26 08:09 AGENTS.md
+-rw-r--r-- 1 root root  6811 Dec 26 08:09 CLAUDE.md
+-rw-r--r-- 1 root root  2360 Dec 26 08:09 Makefile
+-rw-r--r-- 1 root root 31270 Dec 26 08:09 PRD.md
+-rw-r--r-- 1 root root  3423 Dec 26 08:09 README.md
+drwxr-xr-x 5 root root  4096 Dec 26 08:09 backend
+drwxr-xr-x 3 root root  4096 Dec 26 08:09 deploy
+drwxr-xr-x 8 root root  4096 Dec 26 08:09 docs
+drwxr-xr-x 6 root root  4096 Dec 26 08:09 frontend
+drwxr-xr-x 3 root root  4096 Dec 26 08:09 scripts

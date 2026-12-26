@@ -1,0 +1,137 @@
+import type { AppTheme } from "@/lib/api/app";
+import { appThemeCss } from "@/lib/app-theme";
+
+/** Injects the org app.theme CSS variables scoped to [data-app-theme]. */
+export function AppThemeStyle({ theme }: { theme?: AppTheme | null }) {
+  const css = appThemeCss(theme);
+  if (!css) return null;
+  return (
+    <style data-testid="app-theme-style" data-app-theme-style="">
+      {css}
+    </style>
+  );
+}
+import type { AppTheme } from "./api/app";
+
+export type { AppTheme };
+
+type HexColor = string;
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+function isValidTheme(theme: AppTheme | null | undefined): theme is AppTheme {
+  if (!theme || typeof theme !== "object" || !theme.palette) return false;
+  for (const mode of ["light", "dark"] as const) {
+    const palette = theme.palette[mode];
+    if (!palette || typeof palette !== "object") return false;
+    for (const key of [
+      "background",
+      "surface",
+      "text",
+      "textMuted",
+      "accent",
+      "accentForeground",
+      "border",
+    ] as const) {
+      const value = palette[key] as unknown;
+      if (typeof value !== "string" || !HEX_COLOR.test(value)) return false;
+    }
+  }
+  return true;
+}
+
+const RADII: Record<string, [string, string, string, string]> = {
+  sharp: ["0px", "2px", "4px", "6px"],
+  soft: ["2px", "6px", "10px", "14px"],
+  rounded: ["6px", "10px", "16px", "22px"],
+};
+
+const SPACING: Record<string, [string, string, string, string, string, string, string, string, string, string]> = {
+  compact: ["2px", "6px", "10px", "12px", "18px", "24px", "30px", "36px", "48px", "72px"],
+  comfortable: ["4px", "8px", "12px", "16px", "24px", "32px", "40px", "48px", "64px", "96px"],
+  spacious: ["4px", "10px", "16px", "20px", "30px", "40px", "50px", "60px", "80px", "112px"],
+};
+
+const SANS_STACK =
+  'var(--font-geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif)';
+const SERIF_STACK =
+  'Georgia, "Times New Roman", serif';
+const DISPLAY_SERIF_STACK =
+  'var(--font-instrument-serif, Georgia, "Times New Roman", serif)';
+const MONO_STACK =
+  'var(--font-geist-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)';
+
+function typographyVars(typography: string | undefined): string[] {
+  const mode = typography === "sans" || typography === "serif" ? typography : "mixed";
+  const ui = mode === "serif" ? SERIF_STACK : SANS_STACK;
+  const display =
+    mode === "sans" ? (SANS_STACK) : mode === "serif" ? SERIF_STACK : DISPLAY_SERIF_STACK;
+  return [
+    `--font-ui: ${ui}`,
+    `--font-sans: ${ui}`,
+    `--font-display: ${display}`,
+    `--font-mono: ${MONO_STACK}`,
+  ];
+}
+
+function paletteDeclarations(palette: AppTheme["palette"]["light"]): string[] {
+  const hex = (value: HexColor) => value.toLowerCase();
+  const bg = hex(palette.background);
+  const surface = hex(palette.surface);
+  const text = hex(palette.text);
+  const muted = hex(palette.textMuted);
+  const accent = hex(palette.accent);
+  const onAccent = hex(palette.accentForeground);
+  const border = hex(palette.border);
+  return [
+    `--bg: ${bg}`,
+    `--canvas: ${bg}`,
+    `--surface: ${surface}`,
+    `--surface-raised: ${surface}`,
+    `--surface-muted: color-mix(in srgb, ${surface} 86%, ${bg})`,
+    `--paper: ${surface}`,
+    `--text: ${text}`,
+    `--ink: ${text}`,
+    `--text-soft: ${text}`,
+    `--text-muted: ${muted}`,
+    `--graphite: ${muted}`,
+    `--graphite-soft: ${muted}`,
+    `--border: ${border}`,
+    `--rule: ${border}`,
+    `--border-strong: ${border}`,
+    `--border-control: ${border}`,
+    `--accent: ${accent}`,
+    `--accent-hover: ${accent}`,
+    `--accent-text: ${accent}`,
+    `--accent-ink: ${accent}`,
+    `--accent-soft: color-mix(in srgb, ${accent} 16%, ${surface})`,
+    `--focus: ${accent}`,
+    `--event-mark: ${accent}`,
+    `--on-accent: ${onAccent}`,
+  ];
+}
+
+/**
+ * Builds scoped CSS custom-property overrides for a customer app.theme.
+ * Returns empty string when no valid theme is present. Only validated hex
+ * colors and fixed enum values are emitted, so spec data cannot inject CSS.
+ */
+export function appThemeCss(theme: AppTheme | null | undefined): string {
+  if (!isValidTheme(theme)) return "";
+  const radius = RADII[theme.radius ?? "soft"] ?? RADII.soft!;
+  const spacing = SPACING[theme.density ?? "comfortable"] ?? SPACING.comfortable!;
+  const layout = [
+    `--radius-xs: ${radius[0]}`,
+    `--radius-sm: ${radius[1]}`,
+    `--radius-md: ${radius[2]}`,
+    `--radius-lg: ${radius[3]}`,
+    ...spacing.map((value, index) => `--space-${index + 1}: ${value}`),
+    ...typographyVars(theme.typography),
+  ];
+  const light = [...paletteDeclarations(theme.palette.light), ...layout].join("; ");
+  const dark = paletteDeclarations(theme.palette.dark).join("; ");
+  return [
+    `[data-app-theme] { ${light}; }`,
+    `[data-theme="dark"] [data-app-theme] { ${dark}; }`,
+  ].join("\n");
+}

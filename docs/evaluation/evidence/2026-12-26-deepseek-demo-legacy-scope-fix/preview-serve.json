@@ -1,0 +1,15 @@
+{
+  "sha": "863a161ef990a2277c5fee3ff68894b791cb49e2",
+  "slug": "bench-legacy",
+  "orgId": "c555e670-81ca-5832-885f-02871a74524b",
+  "apiPort": 8080,
+  "webPort": 3200,
+  "apiPid": 17288,
+  "webPid": 17297,
+  "apiUrl": "http://127.0.0.1:8080",
+  "webUrl": "http://127.0.0.1:3200",
+  "stateFile": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/preview-serve.json",
+  "startedAt": "2026-12-26T09:51:16.346Z",
+  "specSha256": "sha256:e7c59955a10e4a64aa375fa57164b174917ee4d723c4f23acf5f1ac5a13efb15",
+  "seedRows": 7
+}

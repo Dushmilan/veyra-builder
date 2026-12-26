@@ -1,0 +1,582 @@
+// Baseline generic App Spec v1 client. All requests are same-origin under
+// /api/v1 and ride the HttpOnly session cookie through the shared client.
+import {
+  ApiRequestError,
+  apiDelete,
+  apiFetch,
+  apiFetchPage,
+  apiPatch,
+  apiPost,
+  type CursorPage,
+} from "./client";
+
+export type AppFieldType =
+  | "text"
+  | "long_text"
+  | "number"
+  | "currency"
+  | "boolean"
+  | "date"
+  | "datetime"
+  | "select"
+  | "multi_select"
+  | "relation"
+  | "user";
+
+export interface AppFieldConstraints {
+  min?: number;
+  max?: number;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+}
+
+export interface AppRelationSpec {
+  entity: string;
+  multiple?: boolean;
+}
+
+export interface AppField {
+  key: string;
+  label: string;
+  type: AppFieldType | string;
+  required?: boolean;
+  options?: string[];
+  relation?: AppRelationSpec;
+  default?: unknown;
+  constraints?: AppFieldConstraints;
+}
+
+export type WorkflowStateCategory =
+  | "not_started"
+  | "active"
+  | "done"
+  | "cancelled";
+
+export interface AppWorkflowState {
+  key: string;
+  label: string;
+  category: WorkflowStateCategory | string;
+}
+
+export interface AppWorkflowTransition {
+  from: string;
+  to: string;
+  roles?: string[];
+}
+
+export interface AppWorkflow {
+  field: string;
+  initial: string;
+  states: AppWorkflowState[];
+  transitions: AppWorkflowTransition[];
+}
+
+export type AppViewType = "table" | "list" | "board" | "calendar";
+
+export interface AppViewFilter {
+  field: string;
+  op: string;
+  value: unknown;
+}
+
+export interface AppViewSort {
+  field: string;
+  direction: "asc" | "desc";
+}
+
+export interface AppView {
+  key: string;
+  name: string;
+  type: AppViewType | string;
+  columns?: string[];
+  groupBy?: string;
+  dateField?: string;
+  filters?: AppViewFilter[];
+  sort?: AppViewSort[];
+}
+
+export type AppEntityPermissions = Record<string, string[]>;
+
+export interface AppEntity {
+  key: string;
+  name: string;
+  pluralName: string;
+  icon?: string;
+  titleField: string;
+  fields: AppField[];
+  workflow?: AppWorkflow;
+  views: AppView[];
+  permissions?: AppEntityPermissions;
+}
+
+export type DashboardCardType = "metric" | "list";
+export type DashboardAggregate = "count" | "sum" | "avg";
+
+export interface AppDashboardCard {
+  key: string;
+  title: string;
+  type: DashboardCardType | string;
+  entity: string;
+  aggregate?: DashboardAggregate | string;
+  field?: string;
+  filter?: unknown;
+  limit?: number;
+  view?: string;
+}
+
+export interface AppDashboard {
+  key: string;
+  name: string;
+  cards: AppDashboardCard[];
+}
+
+export interface AppNavigationItem {
+  label: string;
+  entity: string;
+  icon?: string;
+}
+
+export interface AppThemePalette {
+  background: string;
+  surface: string;
+  text: string;
+  textMuted: string;
+  accent: string;
+  accentForeground: string;
+  border: string;
+}
+
+export interface AppTheme {
+  palette: {
+    light: AppThemePalette;
+    dark: AppThemePalette;
+  };
+  typography?: "sans" | "serif" | "mixed" | string;
+  density?: "compact" | "comfortable" | "spacious" | string;
+  radius?: "sharp" | "soft" | "rounded" | string;
+}
+
+export interface AppSpec {
+  specVersion: number;
+  app: {
+    name: string;
+    tagline: string;
+    timezone: string;
+    currency: string;
+    theme?: AppTheme;
+  };
+  entities: AppEntity[];
+  rules?: unknown[];
+  dashboards?: AppDashboard[];
+  navigation?: AppNavigationItem[];
+}
+
+/** GET /app/spec unwraps the outer data envelope into this bundle. */
+export interface AppSpecBundle {
+  spec: AppSpec;
+  version: number;
+  hash: string;
+  updated_at: string;
+}
+
+export interface AppRecord {
+  id: string;
+  entity_key: string;
+  data: Record<string, unknown>;
+  status: string | null;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+  updated_by: string | null;
+}
+
+export interface ListAppRecordsOptions {
+  limit?: number;
+  cursor?: string | null;
+}
+
+function orgBase(orgId: string): string {
+  return `/api/v1/orgs/${encodeURIComponent(orgId)}/app`;
+}
+
+function entityBase(orgId: string, entityKey: string): string {
+  return `${orgBase(orgId)}/entities/${encodeURIComponent(entityKey)}`;
+}
+
+function recordPath(orgId: string, entityKey: string, recordId: string): string {
+  return `${entityBase(orgId, entityKey)}/records/${encodeURIComponent(recordId)}`;
+}
+
+function recordsQuery(options?: ListAppRecordsOptions): string {
+  if (!options) return "";
+  const params: string[] = [];
+  if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+    params.push(`limit=${encodeURIComponent(String(options.limit))}`);
+  }
+  if (options.cursor) {
+    params.push(`cursor=${encodeURIComponent(options.cursor)}`);
+  }
+  return params.length > 0 ? `?${params.join("&")}` : "";
+}
+
+/**
+ * Loads the active app spec. A missing spec (404 code app_spec_not_found) is
+ * represented as null so callers can hide generated navigation and show an
+ * empty state instead of an error.
+ */
+export async function getAppSpec(orgId: string): Promise<AppSpecBundle | null> {
+  try {
+    const bundle = await apiFetch<AppSpecBundle>(`${orgBase(orgId)}/spec`);
+    if (!bundle || typeof bundle !== "object" || !bundle.spec) return null;
+    return bundle;
+  } catch (err) {
+    if (err instanceof ApiRequestError && err.code === "app_spec_not_found") {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export function listAppRecords(
+  orgId: string,
+  entityKey: string,
+  options?: ListAppRecordsOptions,
+): Promise<CursorPage<AppRecord>> {
+  return apiFetchPage<AppRecord>(
+    `${entityBase(orgId, entityKey)}/records${recordsQuery(options)}`,
+  );
+}
+
+/**
+ * Convenience helper for dashboard/lookup reads: follows next_cursor until
+ * exhausted or maxRecords is reached. Mutating pages should use
+ * listAppRecords directly.
+ */
+export async function listAllAppRecords(
+  orgId: string,
+  entityKey: string,
+  maxRecords = 500,
+): Promise<AppRecord[]> {
+// Dashboard card data computation for the generic App Spec renderer. The
+// backend contract for baseline exposes only record CRUD (no aggregate
+// endpoint), so metrics are computed client-side over the fetched records.
+// This is intentionally simple and bounded; large datasets should later move
+// to a server-side aggregate endpoint without changing the card contract.
+import type {
+  AppDashboardCard,
+  AppEntity,
+  AppRecord,
+  AppViewFilter,
+} from "@/lib/api/app";
+import { isEmptyValue, numericValue } from "./format";
+import { applyFilters, recordFieldValue, sortRecords } from "./records";
+
+function normalizeCardFilter(filter: unknown): AppViewFilter[] {
+  if (!filter) return [];
+  if (Array.isArray(filter)) {
+    return filter.filter(
+      (item): item is AppViewFilter =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as AppViewFilter).field === "string",
+    );
+  }
+  if (
+    typeof filter === "object" &&
+    filter !== null &&
+    typeof (filter as AppViewFilter).field === "string"
+  ) {
+    return [filter as AppViewFilter];
+  }
+  return [];
+}
+
+export function filterRecordsForCard(
+  records: AppRecord[],
+  card: AppDashboardCard,
+  entity: AppEntity | undefined,
+): AppRecord[] {
+  const workflowField = entity?.workflow?.field;
+  const view = entity?.views?.find((candidate) => candidate.key === card.view);
+  const filters = [
+    ...(view?.filters ?? []).map((condition) => ({
+      field: condition.field,
+      op: condition.op,
+      value: condition.value,
+    })),
+    ...normalizeCardFilter(card.filter),
+  ];
+  let result = applyFilters(records, filters, workflowField);
+  if (view?.sort?.length) {
+    result = sortRecords(result, view.sort, workflowField);
+  }
+  if (typeof card.limit === "number" && card.limit > 0) {
+    result = result.slice(0, card.limit);
+  }
+  return result;
+}
+
+export function computeMetric(
+  records: AppRecord[],
+  card: AppDashboardCard,
+  entity: AppEntity | undefined,
+): number | null {
+  const filtered = filterRecordsForCard(records, card, entity);
+  const aggregate = (card.aggregate || "count").toLowerCase();
+  if (aggregate === "count") return filtered.length;
+  const fieldKey = card.field || "";
+  const values: number[] = [];
+  for (const record of filtered) {
+    const raw = recordFieldValue(record, fieldKey, entity?.workflow?.field);
+    if (isEmptyValue(raw)) continue;
+    const n = numericValue(raw);
+    if (n !== null) values.push(n);
+  }
+  if (aggregate === "sum") {
+    return values.reduce((total, value) => total + value, 0);
+  }
+  if (aggregate === "avg") {
+    if (values.length === 0) return null;
+    return values.reduce((total, value) => total + value, 0) / values.length;
+  }
+  return null;
+}
+
+export function listRecordsForCard(
+  records: AppRecord[],
+  card: AppDashboardCard,
+  entity: AppEntity | undefined,
+): AppRecord[] {
+  return filterRecordsForCard(
+    records,
+    {
+      ...card,
+      limit: card.limit ?? 5,
+    },
+    entity,
+  );
+}
+// Generic record query helpers shared by entity views, boards, calendars, and
+// dashboard cards. These operate client-side on records already fetched from
+// the /app/entities/{key}/records endpoints.
+import type {
+  AppEntity,
+  AppRecord,
+  AppViewFilter,
+  AppViewSort,
+} from "@/lib/api/app";
+import { formatDay } from "@/lib/views/dates";
+import { isEmptyValue, numericValue } from "./format";
+
+export function recordFieldValue(
+  record: AppRecord,
+  fieldKey: string,
+  workflowField?: string,
+): unknown {
+  if (fieldKey === "status") return record.status;
+  if (workflowField && fieldKey === workflowField) return record.status;
+  if (!record.data || typeof record.data !== "object") return null;
+  return record.data[fieldKey] ?? null;
+}
+
+export function recordTitle(entity: AppEntity | undefined, record: AppRecord): string {
+  if (!entity) return record.id;
+  const raw = recordFieldValue(record, entity.titleField, entity.workflow?.field);
+  if (!isEmptyValue(raw)) {
+    if (typeof raw === "string") return raw;
+    if (typeof raw === "number" || typeof raw === "boolean") return String(raw);
+    try {
+      return JSON.stringify(raw);
+    } catch {
+      return record.id;
+    }
+  }
+  return record.id;
+}
+
+function comparable(value: unknown): string | number | boolean | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) return value.map((item) => String(item)).join(",");
+  if (typeof value === "string") return value;
+  return JSON.stringify(value);
+}
+
+function canonicalEqual(left: unknown, right: unknown): boolean {
+  const a = comparable(left);
+  const b = comparable(right);
+  if (a === null || b === null) return a === b;
+  if (typeof a === "number" || typeof b === "number") {
+    const an = numericValue(a);
+    const bn = numericValue(b);
+    if (an !== null && bn !== null) return an === bn;
+  }
+  return String(a) === String(b);
+}
+
+export function matchesCondition(
+  record: AppRecord,
+  condition: AppViewFilter,
+  workflowField?: string,
+): boolean {
+  const actual = recordFieldValue(record, condition.field, workflowField);
+  const expected = condition.value;
+  const op = (condition.op || "eq").toLowerCase();
+
+  switch (op) {
+    case "eq":
+    case "equals":
+    case "=":
+      return canonicalEqual(actual, expected);
+    case "neq":
+    case "ne":
+    case "not_equals":
+    case "!=":
+      return !canonicalEqual(actual, expected);
+    case "contains":
+    case "includes": {
+      if (Array.isArray(actual)) {
+        return actual.some((item) => canonicalEqual(item, expected));
+      }
+      return String(actual ?? "")
+        .toLowerCase()
+        .includes(String(expected ?? "").toLowerCase());
+    }
+    case "not_contains":
+      if (Array.isArray(actual)) {
+        return !actual.some((item) => canonicalEqual(item, expected));
+      }
+      return !String(actual ?? "")
+        .toLowerCase()
+        .includes(String(expected ?? "").toLowerCase());
+    case "in": {
+      const list = Array.isArray(expected) ? expected : [expected];
+      return list.some((candidate) => canonicalEqual(actual, candidate));
+    }
+    case "not_in": {
+      const list = Array.isArray(expected) ? expected : [expected];
+      return !list.some((candidate) => canonicalEqual(actual, candidate));
+    }
+    case "gt":
+    case ">": {
+      const a = numericValue(actual);
+      const b = numericValue(expected);
+      if (a !== null && b !== null) return a > b;
+      return String(actual ?? "") > String(expected ?? "");
+    }
+    case "gte":
+    case ">=": {
+      const a = numericValue(actual);
+      const b = numericValue(expected);
+      if (a !== null && b !== null) return a >= b;
+      return String(actual ?? "") >= String(expected ?? "");
+    }
+    case "lt":
+    case "<": {
+      const a = numericValue(actual);
+      const b = numericValue(expected);
+      if (a !== null && b !== null) return a < b;
+      return String(actual ?? "") < String(expected ?? "");
+    }
+    case "lte":
+    case "<=": {
+      const a = numericValue(actual);
+      const b = numericValue(expected);
+      if (a !== null && b !== null) return a <= b;
+      return String(actual ?? "") <= String(expected ?? "");
+    }
+    case "is_empty":
+    case "empty":
+      return isEmptyValue(actual);
+    case "is_not_empty":
+    case "not_empty":
+      return !isEmptyValue(actual);
+    case "starts_with":
+      return String(actual ?? "")
+        .toLowerCase()
+        .startsWith(String(expected ?? "").toLowerCase());
+    default:
+      // Unknown operators from a newer spec are ignored rather than hiding
+      // every record in the view.
+      return true;
+  }
+}
+
+export function applyFilters(
+  records: AppRecord[],
+  filters: AppViewFilter[] | null | undefined,
+  workflowField?: string,
+): AppRecord[] {
+  if (!filters || filters.length === 0) return records;
+  return records.filter((record) =>
+    filters.every((condition) => matchesCondition(record, condition, workflowField)),
+  );
+}
+
+export function sortRecords(
+  records: AppRecord[],
+  sorts: AppViewSort[] | null | undefined,
+  workflowField?: string,
+): AppRecord[] {
+  if (!sorts || sorts.length === 0) return records;
+  const copy = [...records];
+  copy.sort((left, right) => {
+    for (const sort of sorts) {
+      const a = recordFieldValue(left, sort.field, workflowField);
+      const b = recordFieldValue(right, sort.field, workflowField);
+      const aEmpty = isEmptyValue(a);
+      const bEmpty = isEmptyValue(b);
+      if (aEmpty && bEmpty) continue;
+      if (aEmpty) return 1;
+      if (bEmpty) return -1;
+      const an = numericValue(a);
+      const bn = numericValue(b);
+      let diff: number;
+      if (an !== null && bn !== null) {
+        diff = an - bn;
+      } else {
+        diff = String(a).localeCompare(String(b), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        });
+      }
+      if (diff !== 0) return sort.direction === "desc" ? -diff : diff;
+    }
+    return 0;
+  });
+  return copy;
+}
+
+export function recordSearchText(entity: AppEntity, record: AppRecord): string {
+  const parts: string[] = [recordTitle(entity, record), record.status ?? ""];
+  for (const field of entity.fields) {
+    const raw = record.data?.[field.key];
+    if (Array.isArray(raw)) {
+      parts.push(...raw.map((item) => String(item)));
+    } else if (raw !== null && raw !== undefined && typeof raw !== "object") {
+      parts.push(String(raw));
+    }
+  }
+  return parts.join(" ").toLowerCase();
+}
+
+/** YYYY-MM-DD local date key for date/datetime field values. */
+export function dateKeyOf(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    const dateOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnly) return trimmed;
+    const day = formatDay(trimmed);
+    return day || null;
+  }
+  if (typeof value === "number") {
+    const day = formatDay(new Date(value).toISOString());
+    return day || null;
+  }
+  return null;
+}
+
+export function monthKeyOfDateKey(dateKey: string): string {
+  return dateKey.slice(0, 7);
+}

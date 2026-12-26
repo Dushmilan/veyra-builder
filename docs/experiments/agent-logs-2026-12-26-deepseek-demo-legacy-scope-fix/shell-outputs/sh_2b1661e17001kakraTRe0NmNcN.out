@@ -1,0 +1,107 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { messageFor } from "@/lib/api/client";
+import { AppThemeStyle } from "./app-theme-style";
+import {
+  getAppSpec,
+  type AppSpec,
+  type AppSpecBundle,
+} from "@/lib/api/app";
+
+export type AppSpecStatus = "loading" | "ready" | "not_found" | "error";
+
+export interface AppSpecContextValue {
+  orgId: string;
+  bundle: AppSpecBundle | null;
+  spec: AppSpec | null;
+  status: AppSpecStatus;
+  error: string | null;
+  refresh: () => void;
+}
+
+const AppSpecContext = createContext<AppSpecContextValue | null>(null);
+
+// Shared org-scoped app spec: the org shell mounts one provider so the
+// sidebar navigation and generated app pages read the same fetched spec.
+export function AppSpecProvider({
+  orgId,
+  children,
+}: {
+  orgId: string;
+  children: ReactNode;
+}) {
+  const [bundle, setBundle] = useState<AppSpecBundle | null>(null);
+  const [status, setStatus] = useState<AppSpecStatus>("loading");
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const ticket = useRef(0);
+
+  useEffect(() => {
+    const current = (ticket.current += 1);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || ticket.current !== current) return;
+      setStatus("loading");
+      setError(null);
+    });
+    getAppSpec(orgId)
+      .then((next) => {
+        if (cancelled || ticket.current !== current) return;
+        setBundle(next);
+        setStatus(next ? "ready" : "not_found");
+      })
+      .catch((err: unknown) => {
+        if (cancelled || ticket.current !== current) return;
+        setBundle(null);
+        setError(messageFor(err));
+        setStatus("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId, nonce]);
+
+  const refresh = useCallback(() => {
+    setNonce((value) => value + 1);
+  }, []);
+
+  const value: AppSpecContextValue = {
+    orgId,
+    bundle,
+    spec: bundle?.spec ?? null,
+    status,
+    error,
+    refresh,
+  };
+
+  return (
+    <AppSpecContext.Provider value={value}>
+      <AppThemeStyle theme={bundle?.spec?.app?.theme} />
+      {children}
+    </AppSpecContext.Provider>
+  );
+}
+
+export function useAppSpec(orgId?: string): AppSpecContextValue {
+  const context = useContext(AppSpecContext);
+  if (context) return context;
+  // Safe fallback for isolated rendering (for example a standalone Sidebar in
+  // a unit test): behave as if no app spec exists.
+  return {
+    orgId: orgId ?? "",
+    bundle: null,
+    spec: null,
+    status: "not_found",
+    error: null,
+    refresh: () => undefined,
+  };
+}

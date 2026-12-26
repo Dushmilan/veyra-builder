@@ -1,0 +1,499 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { messageFor } from "@/lib/api/client";
+import { Button } from "@/components/ui/button";
+import { TextField } from "@/components/ui/fields";
+import { StatusMessage } from "@/components/ui/states";
+import {
+  cloneCoffeeProductRows,
+  cloneWholesaleCustomerRows,
+  type CoffeeProductSetupRow,
+  type WholesaleCustomerSetupRow,
+} from "@/features/wholesale/setup-data";
+import {
+  hasRowErrors,
+  submitWholesaleSetup,
+  validateSetupRows,
+  type CoffeeProductField,
+  type RowErrors,
+  type SetupSubmitSummary,
+  type WholesaleCustomerField,
+} from "@/features/wholesale/setup";
+import styles from "./setup-form.module.css";
+
+const COFFEE_COLUMNS: {
+  key: CoffeeProductField;
+  label: string;
+  type?: string;
+  inputMode?: "decimal" | "text";
+  placeholder?: string;
+}[] = [
+  { key: "name", label: "Product Name", placeholder: "Coffee name" },
+  { key: "roast_level", label: "Roast Level", placeholder: "Light, Medium, Dark" },
+  {
+    key: "price_per_kg",
+    label: "Price per Kilogram",
+    type: "number",
+    inputMode: "decimal",
+    placeholder: "0.00",
+  },
+];
+
+const CUSTOMER_COLUMNS: {
+  key: WholesaleCustomerField;
+  label: string;
+  type?: string;
+  inputMode?: "email" | "tel" | "text";
+  placeholder?: string;
+}[] = [
+  { key: "business_name", label: "Business Name", placeholder: "Business name" },
+  { key: "contact_name", label: "Contact Name", placeholder: "Contact name" },
+  {
+    key: "email",
+    label: "Email",
+    type: "email",
+    inputMode: "email",
+    placeholder: "name@business.example",
+  },
+  {
+    key: "phone",
+    label: "Phone",
+    type: "tel",
+    inputMode: "tel",
+    placeholder: "555-0100",
+  },
+];
+
+type CoffeeErrors = RowErrors<CoffeeProductField>[];
+type CustomerErrors = RowErrors<WholesaleCustomerField>[];
+
+export function WholesaleSetupForm({ orgId }: { orgId: string }) {
+  const [products, setProducts] = useState<CoffeeProductSetupRow[]>(() =>
+    cloneCoffeeProductRows(),
+  );
+  const [customers, setCustomers] = useState<WholesaleCustomerSetupRow[]>(() =>
+    cloneWholesaleCustomerRows(),
+  );
+  const [productErrors, setProductErrors] = useState<CoffeeErrors>([]);
+  const [customerErrors, setCustomerErrors] = useState<CustomerErrors>([]);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<SetupSubmitSummary | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  function updateProduct(index: number, key: CoffeeProductField, value: string) {
+    setProducts((rows) =>
+      rows.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, [key]: value } : row,
+      ),
+    );
+    setProductErrors((rows) =>
+      rows.map((row, rowIndex) => {
+        if (rowIndex !== index) return row;
+        const next = { ...row };
+        delete next[key];
+        return next;
+      }),
+    );
+    setSummary(null);
+  }
+
+  function updateCustomer(
+    index: number,
+    key: WholesaleCustomerField,
+    value: string,
+  ) {
+    setCustomers((rows) =>
+      rows.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, [key]: value } : row,
+      ),
+    );
+    setCustomerErrors((rows) =>
+      rows.map((row, rowIndex) => {
+        if (rowIndex !== index) return row;
+        const next = { ...row };
+        delete next[key];
+        return next;
+      }),
+    );
+    setSummary(null);
+  }
+====
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.sectionHeader {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.sectionDescription {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.tableScroll {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table th {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.table td {
+  padding: var(--space-2);
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table tbody tr:hover {
+  background: color-mix(in srgb, var(--surface-muted) 55%, transparent);
+}
+
+.actionsCell {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.emptyRow {
+  padding: var(--space-4);
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.sectionActions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.submitBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.messages {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 720px) {
+  .table {
+    min-width: 560px;
+  }
+
+  .submitBar {
+    align-items: stretch;
+  }
+}
+====
+"use client";
+
+import Link from "next/link";
+import type { AppField } from "@/lib/api/app";
+import {
+  formatFieldValue,
+  isEmptyValue,
+  relationDisplayLabel,
+  relationValueIds,
+  type FieldFormatContext,
+} from "@/lib/app/format";
+import styles from "./app.module.css";
+
+export function FieldValue({
+  orgId,
+  field,
+  value,
+  context,
+}: {
+  orgId: string;
+  field: AppField;
+  value: unknown;
+  context: FieldFormatContext;
+}) {
+  if (isEmptyValue(value)) {
+    return <span className={styles.emptyValue}>—</span>;
+  }
+
+  if (field.type === "relation") {
+    const ids = relationValueIds(field, value);
+    if (ids.length > 0) {
+      const target = field.relation?.entity;
+      return (
+        <span>
+          {ids.map((id, index) => {
+            const label = relationDisplayLabel(id, target, context);
+            return (
+              <span key={id}>
+                {index > 0 ? ", " : null}
+                {target ? (
+                  <Link
+                    href={`/orgs/${orgId}/app/${encodeURIComponent(target)}/${encodeURIComponent(id)}`}
+                    className={styles.relationLink}
+                  >
+                    {label}
+                  </Link>
+                ) : (
+                  label
+                )}
+              </span>
+            );
+          })}
+        </span>
+      );
+    }
+  }
+
+  const text = formatFieldValue(field, value, context);
+  return (
+    <span className={field.type === "long_text" ? styles.longText : undefined}>
+====
+// Typed client for the /api/v1 backend. All requests are same-origin: the
+// Next.js rewrite proxies /api/v1 to the Go API, so the HttpOnly bop_session
+// cookie rides along and no token ever reaches JavaScript.
+
+export type ErrorKind =
+  | "not_found"
+  | "forbidden"
+  | "unauthenticated"
+  | "validation"
+  | "unavailable"
+  | "unknown";
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+interface ErrorEnvelope {
+  error: ApiErrorBody;
+}
+
+export class ApiRequestError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+  readonly kind: ErrorKind;
+  readonly requestId?: string;
+
+  constructor(status: number, body: ApiErrorBody, kind?: ErrorKind, requestId?: string) {
+    super(body.message);
+    this.name = "ApiRequestError";
+    this.status = status;
+    this.code = body.code;
+    this.details = body.details;
+    this.kind = kind ?? kindFor(status);
+    this.requestId = requestId;
+  }
+}
+
+// LastFailedRequestId remembers the X-Request-ID of the most recent failed
+// API call so the feedback portal can attach it to error reports.
+let lastFailedRequestId: string | null = null;
+
+export function getLastRequestId(): string | null {
+  if (lastFailedRequestId) return lastFailedRequestId;
+  try {
+    return sessionStorage.getItem("bop_last_request_id");
+  } catch {
+    return null;
+  }
+}
+
+function rememberRequestId(id: string | null) {
+  if (!id) return;
+  lastFailedRequestId = id;
+  try {
+    sessionStorage.setItem("bop_last_request_id", id);
+  } catch {
+    // Storage may be unavailable (SSR, private mode); the in-memory copy stands.
+====
+/* VEYRA shared primitives. Paper, rules, and three typographic voices. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-7) var(--space-8) var(--space-8);
+  width: 100%;
+}
+
+.pageNarrow {
+  max-width: 68ch;
+}
+
+.pageForm {
+  max-width: 760px;
+}
+
+.centerWrap {
+  max-width: 62ch;
+  margin: var(--space-8) auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.folio {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.folio::before {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: var(--accent);
+}
+
+.pageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.pageHeaderMain {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.title {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 2.6vw, 36px);
+  line-height: 1.08;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+.subtitle {
+  color: var(--text-muted);
+  font-size: 13.5px;
+  max-width: 68ch;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-muted) 55%, transparent);
+}
+
+.cardTitle {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cardBody {
+  padding: var(--space-4) var(--space-4);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.stackSm {
+  display: flex;

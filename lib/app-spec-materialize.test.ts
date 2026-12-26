@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from "vitest";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { materializeAppSpecInWorktree } from "./app-spec-materialize";
+import {
+  materializeAppSpecInWorktree,
+  materializeArchitectureDecisionsInWorktree,
+} from "./app-spec-materialize";
 import {
   ARCHITECTURE_DECISIONS_PATH,
   ARCHITECTURE_DECISIONS_SCHEMA,
@@ -239,5 +242,63 @@ describe("deterministic app-spec materialization", () => {
     expect(readFileSync(join(dir, ARCHITECTURE_DECISIONS_PATH), "utf8")).toContain(
       "Human edited justification"
     );
+  });
+
+  test("iteration materialization replaces stale sidecar from the approved feedback contract", () => {
+    const dir = worktree();
+    const decisions: ArchitectureDecisions = {
+      schema: ARCHITECTURE_DECISIONS_SCHEMA,
+      policyVersion: BASELINE_REFERENCE_POLICY_VERSION,
+      baselineRef: "feat/builder-prereqs",
+      decisions: [
+        {
+          id: "retain-runtime",
+          component: "app_spec_runtime",
+          treatment: "retain",
+          requirementRefs: ["R1"],
+          justification: "Runtime contract retained.",
+          consequences: "No platform change.",
+          paths: ["app-spec/app.json"],
+        },
+      ],
+    };
+    const contract = {
+      objective: "x",
+      requirements: [],
+      affectedPages: [],
+      reuseComponents: [],
+      allowedPaths: ["frontend/**", "app-spec/**"],
+      protectedPaths: [],
+      exclusions: [],
+      acceptanceCriteria: [],
+      testRequirements: [],
+      architectureDecisions: decisions,
+    };
+    // Existing previous-version sidecar with a stale decision.
+    mkdirSync(join(dir, "app-spec"), { recursive: true });
+    writeFileSync(
+      join(dir, ARCHITECTURE_DECISIONS_PATH),
+      JSON.stringify({ ...decisions, baselineRef: "stale-version" }, null, 2),
+      "utf8"
+    );
+    const res = materializeArchitectureDecisionsInWorktree({ worktree: dir, contract });
+    expect(res).toMatchObject({
+      ok: true,
+      status: "materialized",
+      architectureStatus: "written",
+      files: [ARCHITECTURE_DECISIONS_PATH],
+    });
+    expect(JSON.parse(readFileSync(join(dir, ARCHITECTURE_DECISIONS_PATH), "utf8"))).toEqual(decisions);
+    expect(materializeArchitectureDecisionsInWorktree({ worktree: dir, contract }).status).toBe("unchanged");
+    expect(materializeArchitectureDecisionsInWorktree({ worktree: dir, contract: null }).status).toBe("skipped");
+    expect(
+      materializeArchitectureDecisionsInWorktree({
+        worktree: dir,
+        contract: {
+          ...contract,
+          architectureDecisions: { schema: "bad" } as unknown as ArchitectureDecisions,
+        },
+      }).status
+    ).toBe("failed");
   });
 });

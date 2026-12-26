@@ -1,0 +1,267 @@
+frontend/components/shell/org-shell.tsx:301:      <div className={styles.orgLayout} data-testid="app-shell" data-app-theme="">
+frontend/components/app/app-theme-style.tsx:4:/** Injects the org app.theme CSS variables scoped to [data-app-theme]. */
+frontend/components/app/app-theme-style.tsx:9:    <style data-testid="app-theme-style" data-app-theme-style="">
+frontend/lib/app-theme.test.ts:38:    expect(css).toContain("[data-app-theme]");
+frontend/lib/app-theme.test.ts:39:    expect(css).toContain('[data-theme="dark"] [data-app-theme]');
+frontend/lib/app-theme.ts:121:    `[data-app-theme] { ${light}; }`,
+frontend/lib/app-theme.ts:122:    `[data-theme="dark"] [data-app-theme] { ${dark}; }`,
+import {
+  createAppRecord,
+  listAllAppRecords,
+  type AppRecord,
+} from "@/lib/api/app";
+import type {
+  CoffeeProductSetupRow,
+  WholesaleCustomerSetupRow,
+} from "./setup-data";
+
+export interface CoffeeProductDraft {
+  name: string;
+  roast_level: string;
+  price_per_kg: string | number;
+}
+
+export interface WholesaleCustomerDraft {
+  business_name: string;
+  contact_name: string;
+  email: string;
+  phone: string;
+}
+
+export type CoffeeProductField = "name" | "roast_level" | "price_per_kg";
+export type WholesaleCustomerField =
+  | "business_name"
+  | "contact_name"
+  | "email"
+  | "phone";
+
+export type RowErrors<K extends string> = Partial<Record<K, string>>;
+
+export interface SetupValidationResult {
+  products: RowErrors<CoffeeProductField>[];
+  customers: RowErrors<WholesaleCustomerField>[];
+  valid: boolean;
+}
+
+export interface SetupPlan {
+  productsToCreate: CoffeeProductDraft[];
+  customersToCreate: WholesaleCustomerDraft[];
+  skippedProducts: number;
+  skippedCustomers: number;
+}
+
+export interface SetupSubmitSummary {
+  created: number;
+  skipped: number;
+  createdProducts: number;
+  createdCustomers: number;
+  skippedProducts: number;
+  skippedCustomers: number;
+}
+
+export interface SetupSubmitDeps {
+  listAll?: (
+    orgId: string,
+    entityKey: string,
+    maxRecords?: number,
+  ) => Promise<AppRecord[]>;
+  create?: (
+    orgId: string,
+    entityKey: string,
+    data: Record<string, unknown>,
+  ) => Promise<AppRecord>;
+}
+
+function trimmed(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return "";
+}
+
+export function normalizeSetupKey(value: unknown): string {
+  return trimmed(value).toLowerCase();
+}
+
+export const normalizeKey = normalizeSetupKey;
+
+export function validatePricePerKg(value: unknown): string | null {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    return "Price per Kilogram must be a finite number.";
+  }
+  const raw = trimmed(value);
+  if (!raw) return "Price per Kilogram is required.";
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) {
+    return "Price per Kilogram must be a finite number.";
+  }
+  if (parsed < 0) {
+    return "Price per Kilogram must be zero or greater.";
+  }
+  return null;
+}
+
+export function validateCoffeeProductRow(
+  row: CoffeeProductDraft,
+): RowErrors<CoffeeProductField> {
+  const errors: RowErrors<CoffeeProductField> = {};
+  if (!trimmed(row.name)) errors.name = "Product Name is required.";
+  if (!trimmed(row.roast_level)) errors.roast_level = "Roast Level is required.";
+  const priceError = validatePricePerKg(row.price_per_kg);
+  if (priceError) errors.price_per_kg = priceError;
+  return errors;
+}
+
+export const validateCoffeeProductDraft = validateCoffeeProductRow;
+
+export function validateWholesaleCustomerRow(
+  row: WholesaleCustomerDraft,
+): RowErrors<WholesaleCustomerField> {
+  const errors: RowErrors<WholesaleCustomerField> = {};
+  if (!trimmed(row.business_name)) {
+    errors.business_name = "Business Name is required.";
+  }
+  if (!trimmed(row.contact_name)) {
+    errors.contact_name = "Contact Name is required.";
+  }
+  if (!trimmed(row.email)) errors.email = "Email is required.";
+  if (!trimmed(row.phone)) errors.phone = "Phone is required.";
+  return errors;
+}
+
+export const validateWholesaleCustomerDraft = validateWholesaleCustomerRow;
+
+export function hasRowErrors(errors: Record<string, string | undefined>): boolean {
+  return Object.values(errors).some((message) => Boolean(message));
+}
+
+export function validateSetupRows(
+  products: CoffeeProductDraft[],
+  customers: WholesaleCustomerDraft[],
+): SetupValidationResult {
+  const productErrors = products.map((row) => validateCoffeeProductRow(row));
+  const customerErrors = customers.map((row) =>
+    validateWholesaleCustomerRow(row),
+  );
+  const valid =
+    !productErrors.some(hasRowErrors) && !customerErrors.some(hasRowErrors);
+  return {
+    products: productErrors,
+    customers: customerErrors,
+    valid,
+  };
+}
+
+export function planSetupCreates(
+  products: CoffeeProductDraft[],
+  customers: WholesaleCustomerDraft[],
+  existingProductNames: Iterable<unknown>,
+  existingCustomerNames: Iterable<unknown>,
+): SetupPlan {
+  const knownProducts = new Set(
+    Array.from(existingProductNames, normalizeSetupKey).filter(Boolean),
+  );
+  const knownCustomers = new Set(
+    Array.from(existingCustomerNames, normalizeSetupKey).filter(Boolean),
+  );
+  const productsToCreate: CoffeeProductDraft[] = [];
+  const customersToCreate: WholesaleCustomerDraft[] = [];
+  let skippedProducts = 0;
+  let skippedCustomers = 0;
+
+  for (const row of products) {
+    const key = normalizeSetupKey(row.name);
+    if (!key || knownProducts.has(key)) {
+      skippedProducts += 1;
+      continue;
+    }
+    knownProducts.add(key);
+    productsToCreate.push(row);
+  }
+
+  for (const row of customers) {
+    const key = normalizeSetupKey(row.business_name);
+    if (!key || knownCustomers.has(key)) {
+      skippedCustomers += 1;
+      continue;
+    }
+    knownCustomers.add(key);
+    customersToCreate.push(row);
+  }
+
+  return {
+    productsToCreate,
+    customersToCreate,
+    skippedProducts,
+    skippedCustomers,
+  };
+}
+
+export const buildSetupPlan = planSetupCreates;
+
+export function coffeeProductPayload(
+  row: CoffeeProductDraft,
+): Record<string, unknown> {
+  return {
+    name: trimmed(row.name),
+    roast_level: trimmed(row.roast_level),
+    price_per_kg: Number(trimmed(row.price_per_kg)),
+  };
+}
+
+export function wholesaleCustomerPayload(
+  row: WholesaleCustomerDraft,
+): Record<string, unknown> {
+  return {
+    business_name: trimmed(row.business_name),
+    contact_name: trimmed(row.contact_name),
+    email: trimmed(row.email),
+    phone: trimmed(row.phone),
+  };
+}
+
+export function existingProductNames(records: AppRecord[]): string[] {
+  return records.map((record) => trimmed(record.data?.name));
+}
+
+export function existingCustomerNames(records: AppRecord[]): string[] {
+  return records.map((record) => trimmed(record.data?.business_name));
+}
+
+/**
+ * Refetches existing wholesale records, then appends only rows whose natural
+ * key (product name / business name, trimmed and case-insensitive) is missing.
+ * Existing records are never patched or deleted.
+ */
+export async function submitWholesaleSetup(
+  orgId: string,
+  products: (CoffeeProductDraft | CoffeeProductSetupRow)[],
+  customers: WholesaleCustomerDraft[],
+  deps: SetupSubmitDeps = {},
+): Promise<SetupSubmitSummary> {
+  const listAll = deps.listAll ?? listAllAppRecords;
+  const create = deps.create ?? createAppRecord;
+
+  const [existingProducts, existingCustomers] = await Promise.all([
+    listAll(orgId, "coffee_product", 500),
+    listAll(orgId, "wholesale_customer", 500),
+  ]);
+
+  const plan = planSetupCreates(
+    products,
+    customers,
+    existingProductNames(existingProducts),
+    existingCustomerNames(existingCustomers),
+  );
+
+  for (const row of plan.productsToCreate) {
+    await create(orgId, "coffee_product", coffeeProductPayload(row));
+  }
+  for (const row of plan.customersToCreate) {
+    await create(orgId, "wholesale_customer", wholesaleCustomerPayload(row));
+  }
+
+  return {
+    created: plan.productsToCreate.length + plan.customersToCreate.length,
+    skipped: plan.skippedProducts + plan.skippedCustomers,

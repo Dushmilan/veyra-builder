@@ -1,0 +1,300 @@
+// Baseline generic App Spec v1 client. All requests are same-origin under
+// /api/v1 and ride the HttpOnly session cookie through the shared client.
+import {
+  ApiRequestError,
+  apiDelete,
+  apiFetch,
+  apiFetchPage,
+  apiPatch,
+  apiPost,
+  type CursorPage,
+} from "./client";
+
+export type AppFieldType =
+  | "text"
+  | "long_text"
+  | "number"
+  | "currency"
+  | "boolean"
+  | "date"
+  | "datetime"
+  | "select"
+  | "multi_select"
+  | "relation"
+  | "user";
+
+export interface AppFieldConstraints {
+  min?: number;
+  max?: number;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+}
+
+export interface AppRelationSpec {
+  entity: string;
+  multiple?: boolean;
+}
+
+export interface AppField {
+  key: string;
+  label: string;
+  type: AppFieldType | string;
+  required?: boolean;
+  options?: string[];
+  relation?: AppRelationSpec;
+  default?: unknown;
+  constraints?: AppFieldConstraints;
+}
+
+export type WorkflowStateCategory =
+  | "not_started"
+  | "active"
+  | "done"
+  | "cancelled";
+
+export interface AppWorkflowState {
+  key: string;
+  label: string;
+  category: WorkflowStateCategory | string;
+}
+
+export interface AppWorkflowTransition {
+  from: string;
+  to: string;
+  roles?: string[];
+}
+
+export interface AppWorkflow {
+  field: string;
+  initial: string;
+  states: AppWorkflowState[];
+  transitions: AppWorkflowTransition[];
+}
+
+export type AppViewType = "table" | "list" | "board" | "calendar";
+
+export interface AppViewFilter {
+  field: string;
+  op: string;
+  value: unknown;
+}
+
+export interface AppViewSort {
+  field: string;
+  direction: "asc" | "desc";
+}
+
+export interface AppView {
+  key: string;
+  name: string;
+  type: AppViewType | string;
+  columns?: string[];
+  groupBy?: string;
+  dateField?: string;
+  filters?: AppViewFilter[];
+  sort?: AppViewSort[];
+}
+
+export type AppEntityPermissions = Record<string, string[]>;
+
+export interface AppEntity {
+  key: string;
+  name: string;
+  pluralName: string;
+  icon?: string;
+  titleField: string;
+  fields: AppField[];
+  workflow?: AppWorkflow;
+  views: AppView[];
+  permissions?: AppEntityPermissions;
+}
+
+export type DashboardCardType = "metric" | "list";
+export type DashboardAggregate = "count" | "sum" | "avg";
+
+export interface AppDashboardCard {
+  key: string;
+  title: string;
+  type: DashboardCardType | string;
+  entity: string;
+  aggregate?: DashboardAggregate | string;
+  field?: string;
+  filter?: unknown;
+  limit?: number;
+  view?: string;
+}
+
+export interface AppDashboard {
+  key: string;
+  name: string;
+  cards: AppDashboardCard[];
+}
+
+export interface AppNavigationItem {
+  label: string;
+  entity: string;
+  icon?: string;
+}
+
+export interface AppThemePalette {
+  background: string;
+  surface: string;
+  text: string;
+  textMuted: string;
+  accent: string;
+  accentForeground: string;
+  border: string;
+}
+
+export interface AppTheme {
+  palette: {
+    light: AppThemePalette;
+    dark: AppThemePalette;
+  };
+  typography?: "sans" | "serif" | "mixed" | string;
+  density?: "compact" | "comfortable" | "spacious" | string;
+  radius?: "sharp" | "soft" | "rounded" | string;
+}
+
+export interface AppSpec {
+  specVersion: number;
+  app: {
+    name: string;
+    tagline: string;
+    timezone: string;
+    currency: string;
+    theme?: AppTheme;
+  };
+  entities: AppEntity[];
+  rules?: unknown[];
+  dashboards?: AppDashboard[];
+  navigation?: AppNavigationItem[];
+}
+
+/** GET /app/spec unwraps the outer data envelope into this bundle. */
+export interface AppSpecBundle {
+  spec: AppSpec;
+  version: number;
+  hash: string;
+  updated_at: string;
+}
+
+export interface AppRecord {
+  id: string;
+  entity_key: string;
+  data: Record<string, unknown>;
+  status: string | null;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+  updated_by: string | null;
+}
+
+export interface ListAppRecordsOptions {
+  limit?: number;
+  cursor?: string | null;
+}
+
+function orgBase(orgId: string): string {
+  return `/api/v1/orgs/${encodeURIComponent(orgId)}/app`;
+}
+
+function entityBase(orgId: string, entityKey: string): string {
+  return `${orgBase(orgId)}/entities/${encodeURIComponent(entityKey)}`;
+}
+
+function recordPath(orgId: string, entityKey: string, recordId: string): string {
+  return `${entityBase(orgId, entityKey)}/records/${encodeURIComponent(recordId)}`;
+}
+
+function recordsQuery(options?: ListAppRecordsOptions): string {
+  if (!options) return "";
+  const params: string[] = [];
+  if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+    params.push(`limit=${encodeURIComponent(String(options.limit))}`);
+  }
+  if (options.cursor) {
+    params.push(`cursor=${encodeURIComponent(options.cursor)}`);
+  }
+  return params.length > 0 ? `?${params.join("&")}` : "";
+}
+
+/**
+ * Loads the active app spec. A missing spec (404 code app_spec_not_found) is
+ * represented as null so callers can hide generated navigation and show an
+ * empty state instead of an error.
+ */
+export async function getAppSpec(orgId: string): Promise<AppSpecBundle | null> {
+  try {
+    const bundle = await apiFetch<AppSpecBundle>(`${orgBase(orgId)}/spec`);
+    if (!bundle || typeof bundle !== "object" || !bundle.spec) return null;
+    return bundle;
+  } catch (err) {
+    if (err instanceof ApiRequestError && err.code === "app_spec_not_found") {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export function listAppRecords(
+  orgId: string,
+  entityKey: string,
+  options?: ListAppRecordsOptions,
+): Promise<CursorPage<AppRecord>> {
+  return apiFetchPage<AppRecord>(
+    `${entityBase(orgId, entityKey)}/records${recordsQuery(options)}`,
+  );
+}
+
+/**
+ * Convenience helper for dashboard/lookup reads: follows next_cursor until
+ * exhausted or maxRecords is reached. Mutating pages should use
+ * listAppRecords directly.
+ */
+export async function listAllAppRecords(
+  orgId: string,
+  entityKey: string,
+  maxRecords = 500,
+): Promise<AppRecord[]> {
+  const all: AppRecord[] = [];
+  let cursor: string | null = null;
+  while (all.length < maxRecords) {
+    const page = await listAppRecords(orgId, entityKey, {
+      limit: Math.min(100, Math.max(1, maxRecords - all.length)),
+      cursor,
+    });
+    all.push(...page.data);
+    if (!page.next_cursor || page.data.length === 0 || page.next_cursor === cursor) {
+      break;
+    }
+    cursor = page.next_cursor;
+  }
+  return all.slice(0, maxRecords);
+}
+
+export function getAppRecord(
+  orgId: string,
+  entityKey: string,
+  recordId: string,
+): Promise<AppRecord> {
+  return apiFetch<AppRecord>(recordPath(orgId, entityKey, recordId));
+}
+
+export function createAppRecord(
+  orgId: string,
+  entityKey: string,
+  data: Record<string, unknown>,
+): Promise<AppRecord> {
+  return apiPost<AppRecord>(`${entityBase(orgId, entityKey)}/records`, {
+    data,
+  });
+}
+
+export function updateAppRecord(
+  orgId: string,
+  entityKey: string,
+  recordId: string,
+  data: Record<string, unknown>,
+): Promise<AppRecord> {

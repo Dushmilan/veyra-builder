@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "id": "copper-kettle-wholesale-v2-workflow",
+  "name": "Copper Kettle Wholesale — low stock, customer search and tenant-safe reads",
+  "baseUrl": "http://127.0.0.1:3200",
+  "steps": [
+    { "action": "api", "method": "GET", "path": "/api/v1/readyz", "expectStatus": 200, "label": "API readiness" },
+    { "action": "goto", "path": "/login?next=/orgs/${orgId}/app", "label": "Open login" },
+    { "action": "fill", "selector": "input[type=\"email\"]", "value": "${email}", "label": "Enter operator email" },
+    { "action": "fill", "selector": "input[type=\"password\"]", "value": "${password}", "label": "Enter operator password" },
+    { "action": "click", "selector": "button[type=\"submit\"]", "label": "Submit login" },
+    { "action": "expectUrl", "path": "/orgs/${orgId}/app", "label": "Redirected to app home" },
+    { "action": "waitForSelector", "selector": "text=LOW STOCK", "label": "Wait for dashboard content" },
+    { "action": "expectText", "text": "LOW STOCK", "label": "Dashboard contains low-stock panel" },
+    { "action": "expectText", "text": "OPEN WHOLESALE ORDERS", "label": "Dashboard preserves Open Orders panel" },
+    { "action": "goto", "path": "/orgs/${orgId}/app/wholesale_customer", "label": "Open wholesale customers" },
+    { "action": "waitForSelector", "selector": "[data-testid=\"customer-match-count\"]", "label": "Search status rendered" },
+    { "action": "expectText", "text": "3 matching customers", "label": "All three seeded customers listed" },
+    { "action": "fill", "selector": "input[placeholder=\"Search by business name…\"]", "value": "copper", "label": "Search by case-insensitive substring" },
+    { "action": "waitForSelector", "selector": "text=1 matching customer", "label": "Wait for filtered results" },
+    { "action": "expectText", "text": "1 matching customer", "label": "Matching count tracks filtered rows" },
+    { "action": "expectText", "text": "The Copper Spoon", "label": "Matching customer visible" },
+    { "action": "expectNoText", "text": "Juniper Bakery", "label": "Non-matching customer hidden" },
+    {
+      "action": "evaluate",
+      "script": "(async () => { const r = await fetch('/api/v1/auth/me', { credentials: 'omit' }); return { status: r.status }; })()",
+      "expect": { "status": 401 },
+      "label": "Unauthenticated API access refused"
+    },
+    { "action": "goto", "path": "/orgs/${orgId}/app", "label": "Return to dashboard" },
+    { "action": "waitForSelector", "selector": "text=LOW STOCK", "label": "Wait for dashboard content after navigation" },
+    { "action": "expectText", "text": "LOW STOCK", "label": "Dashboard state stable after navigation" }
+  ],
+  "dbAssertions": [
+    {
+      "label": "Seeded wholesale customers persisted",
+      "query": "SELECT data->>'business_name' AS business_name FROM app_records WHERE organization_id = '${orgId}' AND entity_key = 'wholesale_customer' AND deleted_at IS NULL ORDER BY 1",
+      "expectRows": [
+        { "business_name": "Harborview Bistro" },
+        { "business_name": "Juniper Bakery & Cafe" },
+        { "business_name": "The Copper Spoon" }
+      ]
+    },
+    {
+      "label": "Seeded coffee products and prices persisted",
+      "query": "SELECT data->>'name' AS name, data->>'price_per_kg' AS price_per_kg FROM app_records WHERE organization_id = '${orgId}' AND entity_key = 'coffee_product' AND deleted_at IS NULL ORDER BY 1",
+      "expectRows": [
+        { "name": "Copper Kettle House Blend", "price_per_kg": "22" },
+        { "name": "Highland Dark Roast", "price_per_kg": "24" },
+        { "name": "Morning Light", "price_per_kg": "28" },
+        { "name": "Sunrise Espresso", "price_per_kg": "26" }
+      ]
+    }
+  ]
+}

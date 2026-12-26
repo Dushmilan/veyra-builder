@@ -276,3 +276,51 @@ export function materializeAppSpecInWorktree(
   };
   return result;
 }
+
+/**
+ * Iteration ownership of the canonical architecture sidecar. App Spec and
+ * seed files remain model-owned during feedback iterations, but the
+ * architecture decision artifact is derived from the approved feedback
+ * contract and written by the pipeline before the implementer starts.
+ * Replaces the previous version's sidecar; an implementer edit is caught by
+ * the gates-stage integrity check against the same contract.
+ */
+export function materializeArchitectureDecisionsInWorktree(input: {
+  worktree: string;
+  contract?: TaskContract | null;
+}): MaterializeAppSpecResult {
+  const decisions = input.contract?.architectureDecisions;
+  if (decisions === undefined) {
+    return emptyResult("skipped", "no architectureDecisions in iteration contract");
+  }
+  const inspected = validateArchitectureDecisions(decisions);
+  if (!inspected.ok || !inspected.artifact) {
+    return emptyResult("failed", "invalid architecture decisions for materialization", {
+      error: inspected.issues.map((issue) => issue.message).join("; "),
+    });
+  }
+  if (!existsSync(input.worktree) || !existsSync(join(input.worktree, ".git"))) {
+    return emptyResult("skipped", "worktree absent or not a linked git checkout");
+  }
+  const json = `${JSON.stringify(inspected.artifact, null, 2)}\n`;
+  const path = join(input.worktree, ARCHITECTURE_DECISIONS_PATH);
+  try {
+    if (existsSync(path) && readFileSync(path, "utf8") === json) {
+      return {
+        ...emptyResult("unchanged"),
+        architectureStatus: "unchanged",
+      };
+    }
+    mkdirSync(join(input.worktree, "app-spec"), { recursive: true });
+    writeFileSync(path, json, "utf8");
+    return {
+      ...emptyResult("materialized"),
+      architectureStatus: "written",
+      files: [ARCHITECTURE_DECISIONS_PATH],
+    };
+  } catch (err) {
+    return emptyResult("failed", "failed to write canonical architecture decisions", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}

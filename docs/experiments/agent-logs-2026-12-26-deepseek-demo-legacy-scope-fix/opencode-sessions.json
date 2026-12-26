@@ -1,0 +1,93 @@
+[
+  {
+    "id": "ses_d4e9a2e31ffePRkZ092yvzJfcT",
+    "title": "Copper Kettle wholesale preview build",
+    "model": "{\"id\":\"deepseek-v4.1-flash\",\"providerID\":\"opencode-go\"}",
+    "agent": null,
+    "directory": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/legacy/data/worktrees/bench-legacy",
+    "time_created": 1798272569814,
+    "time_updated": 1798272751688,
+    "tokens_input": 44736,
+    "tokens_output": 9881,
+    "tokens_reasoning": 16556,
+    "cost": 0
+  },
+  {
+    "id": "ses_d4e976484ffemTcQusGgOI7KDR",
+    "title": "Copper Kettle setup flow contract",
+    "model": "{\"id\":\"deepseek-v4.1-flash\",\"providerID\":\"opencode-go\"}",
+    "agent": null,
+    "directory": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/legacy/data/worktrees/bench-legacy",
+    "time_created": 1798272752524,
+    "time_updated": 1798272792184,
+    "tokens_input": 19862,
+    "tokens_output": 6142,
+    "tokens_reasoning": 1654,
+    "cost": 0
+  },
+  {
+    "id": "ses_d4e969c19ffeB5KQzH1cXZKx0Q",
+    "title": "Copper Kettle wholesale setup flow",
+    "model": "{\"id\":\"deepseek-v4.1-flash\",\"providerID\":\"opencode-go\"}",
+    "agent": null,
+    "directory": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/legacy/data/worktrees/bench-legacy",
+    "time_created": 1798272803829,
+    "time_updated": 1798272995248,
+    "tokens_input": 82308,
+    "tokens_output": 12786,
+    "tokens_reasoning": 13787,
+    "cost": 0
+  },
+  {
+    "id": "ses_d4e93687fffe6i1tNyWgwm1j5g",
+    "title": "Dashboard low-stock panel and customer search",
+    "model": "{\"id\":\"deepseek-v4.1-flash\",\"providerID\":\"opencode-go\"}",
+    "agent": null,
+    "directory": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/legacy/data/worktrees/bench-legacy",
+    "time_created": 1798273013639,
+    "time_updated": 1798273076437,
+    "tokens_input": 4636,
+    "tokens_output": 1884,
+    "tokens_reasoning": 7544,
+    "cost": 0
+  },
+  {
+    "id": "ses_d4e926bdbffemCFx9XGSr3xc44",
+    "title": "Wholesale dashboard and customer search",
+    "model": "{\"id\":\"deepseek-v4.1-flash\",\"providerID\":\"opencode-go\"}",
+    "agent": null,
+    "directory": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/legacy/data/worktrees/bench-legacy",
+    "time_created": 1798273078323,
+    "time_updated": 1798273398820,
+    "tokens_input": 70645,
+    "tokens_output": 10800,
+    "tokens_reasoning": 23441,
+    "cost": 0
+  },
+  {
+    "id": "ses_d4e8d846dffespzbgFLXbzATkl",
+    "title": "Wholesale Dashboard and Customer Search",
+    "model": "{\"id\":\"deepseek-v4.1-flash\",\"providerID\":\"opencode-go\"}",
+    "agent": null,
+    "directory": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/legacy/data/worktrees/bench-legacy",
+    "time_created": 1798273399715,
+    "time_updated": 1798273444168,
+    "tokens_input": 25520,
+    "tokens_output": 8605,
+    "tokens_reasoning": 1283,
+    "cost": 0
+  },
+  {
+    "id": "ses_d4e8cd365ffe0XhtmBGsFG8vTF",
+    "title": "Wholesale low-stock panel and customer search",
+    "model": "{\"id\":\"deepseek-v4.1-flash\",\"providerID\":\"opencode-go\"}",
+    "agent": null,
+    "directory": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/legacy/data/worktrees/bench-legacy",
+    "time_created": 1798273445025,
+    "time_updated": 1798273622079,
+    "tokens_input": 65974,
+    "tokens_output": 18122,
+    "tokens_reasoning": 6414,
+    "cost": 0
+  }
+]

@@ -1,0 +1,178 @@
+import { describe, expect, it } from "vitest";
+
+import { taskStatusLabel } from "./badge";
+
+describe("taskStatusLabel canonical Title Case", () => {
+  it("keeps canonical Title Case names as-is", () => {
+    expect(taskStatusLabel("To Do")).toBe("To Do");
+    expect(taskStatusLabel("In Progress")).toBe("In Progress");
+    expect(taskStatusLabel("Done")).toBe("Done");
+  });
+
+  it("maps legacy snake_case names to canonical Title Case", () => {
+    expect(taskStatusLabel("todo")).toBe("To Do");
+    expect(taskStatusLabel("in_progress")).toBe("In Progress");
+    expect(taskStatusLabel("done")).toBe("Done");
+  });
+});
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { DependencyChips } from "./DependencyChips";
+import type { BoardCounterpart } from "@/lib/views/dependencies";
+
+function counterpart(
+  overrides: Partial<BoardCounterpart> = {},
+): BoardCounterpart {
+  return {
+    id: "blocker-1",
+    title: "Blocker One",
+    type: "blocked_by",
+    state: "awaiting_ack",
+    ...overrides,
+  };
+}
+
+afterEach(cleanup);
+
+describe("DependencyChips", () => {
+  it("renders nothing when both directions are empty", () => {
+    const { container } = render(
+      <DependencyChips
+        orgId="org-1"
+        blockedBy={[]}
+        blocks={[]}
+        onBoard={() => true}
+        onJump={() => undefined}
+      />,
+    );
+    expect(container.textContent).toBe("");
+  });
+
+  it("labels singular and plural counts", () => {
+    render(
+      <DependencyChips
+        orgId="org-1"
+        blockedBy={[counterpart()]}
+        blocks={[
+          counterpart({ id: "b-2", title: "Two" }),
+          counterpart({ id: "b-3", title: "Three" }),
+        ]}
+        onBoard={() => true}
+        onJump={() => undefined}
+      />,
+    );
+    expect(screen.getByText("Blocked by 1")).toBeDefined();
+    expect(screen.getByText("Blocking 2")).toBeDefined();
+  });
+
+  it("expands to counterpart titles and jumps to on-board cards", () => {
+    const onJump = vi.fn();
+    render(
+      <DependencyChips
+        orgId="org-1"
+        blockedBy={[counterpart()]}
+        blocks={[]}
+        onBoard={(id) => id === "blocker-1"}
+        onJump={onJump}
+      />,
+    );
+    fireEvent.click(screen.getByText("Blocked by 1"));
+    const entry = screen.getByText("Blocker One");
+    expect(entry.tagName).toBe("BUTTON");
+    fireEvent.click(entry);
+    expect(onJump).toHaveBeenCalledWith("blocker-1");
+  });
+
+  it("links off-board counterparts to the task page", () => {
+    render(
+      <DependencyChips
+        orgId="org-1"
+        blockedBy={[counterpart({ id: "far", title: "Far Away" })]}
+        blocks={[]}
+        onBoard={() => false}
+        onJump={() => undefined}
+      />,
+    );
+access.test.ts
+activity.test.ts
+activity.ts
+api
+app
+app-theme.test.ts
+app-theme.ts
+arrival-announcer.test.ts
+arrival-announcer.ts
+auth-validation.test.ts
+auth-validation.ts
+bulk-archive.test.ts
+bulk-archive.ts
+capture.test.ts
+capture.ts
+design.test.ts
+design.ts
+field-keys.test.ts
+field-keys.ts
+format.ts
+latest.test.ts
+latest.ts
+list-prefs.test.ts
+list-prefs.ts
+my-work-filters.test.ts
+my-work-filters.ts
+my-work.test.ts
+my-work.ts
+notification-event.test.ts
+notification-event.ts
+notification-groups.test.ts
+notification-groups.ts
+notification-seen.test.ts
+notification-seen.ts
+notifications-context.tsx
+org-context.tsx
+page-titles.test.ts
+page-titles.ts
+palette-rank.test.ts
+palette-rank.ts
+permissions.ts
+recents.ts
+redirect.ts
+sample-seed.test.ts
+sample-seed.ts
+session.tsx
+space-presets.test.ts
+space-presets.ts
+task-events.ts
+tasks
+time-format.test.ts
+use-is-mobile.test.ts
+use-is-mobile.ts
+use-notifications.ts
+use-org-members.test.ts
+use-org-members.ts
+use-task-events.test.ts
+use-task-events.ts
+views
+export * from "./client";
+export * from "./auth";
+export * from "./orgs";
+export * from "./members";
+export * from "./workspaces";
+export * from "./navigation";
+export * from "./access";
+export * from "./normalize";
+export * from "./tasks";
+export * from "./views";
+export * from "./config";
+export * from "./settings";
+export * from "./notifications";
+export * from "./dashboard";
+export * from "./documents";
+export * from "./search";
+export * from "./app";
+frontend/app/globals.css:102:[data-theme="dark"] {
+frontend/app/globals.css:206:  [data-theme="dark"] body::before {
+frontend/components/theme/theme-toggle.tsx:6:// Theme state lives on <html data-theme>, set before paint by the root layout
+frontend/components/theme/theme-toggle.module.css:31::global(html[data-theme="dark"]) .moon {
+frontend/components/theme/theme-toggle.module.css:35::global(html[data-theme="dark"]) .sun {

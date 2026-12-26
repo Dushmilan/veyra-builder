@@ -1,0 +1,82 @@
+frontend/lib/api/app.ts:92:  columns?: string[];
+frontend/lib/api/app.ts:113:export type DashboardCardType = "metric" | "list";
+frontend/lib/api/app.ts:116:export interface AppDashboardCard {
+frontend/lib/api/app.ts:119:  type: DashboardCardType | string;
+frontend/lib/api/app.ts:131:  cards: AppDashboardCard[];
+frontend/components/app/record-detail.tsx:24:import { Card, Page, PageHeader } from "../ui/layout";
+frontend/components/app/record-detail.tsx:285:        <Card title={`Edit ${entity.name}`}>
+frontend/components/app/record-detail.tsx:298:        </Card>
+frontend/components/app/record-detail.tsx:302:        <Card
+frontend/components/app/record-detail.tsx:339:        </Card>
+frontend/components/app/record-detail.tsx:342:      <Card title="Details">
+frontend/components/app/record-detail.tsx:362:      </Card>
+frontend/components/app/record-form.tsx:52:  const [search, setSearch] = useState("");
+frontend/components/app/record-form.tsx:53:  const query = search.trim().toLowerCase();
+frontend/components/app/record-form.tsx:79:          type="search"
+frontend/components/app/record-form.tsx:83:          value={search}
+frontend/components/app/record-form.tsx:126:        type="search"
+frontend/components/app/record-form.tsx:130:        value={search}
+frontend/components/app/entity-view.tsx:27:import { Card, Page, PageHeader } from "../ui/layout";
+frontend/components/app/entity-view.tsx:155:  const [search, setSearch] = useState("");
+frontend/components/app/entity-view.tsx:192:    const query = search.trim().toLowerCase();
+frontend/components/app/entity-view.tsx:193:    const searched = query
+frontend/components/app/entity-view.tsx:198:    return sortRecords(searched, activeView.sort, workflowField);
+frontend/components/app/entity-view.tsx:199:  }, [records, activeView, search, entity]);
+frontend/components/app/entity-view.tsx:288:        <Card title={`New ${entity.name}`}>
+frontend/components/app/entity-view.tsx:300:        </Card>
+frontend/components/app/entity-view.tsx:323:        <div className={styles.searchBox}>
+frontend/components/app/entity-view.tsx:327:            type="search"
+frontend/components/app/entity-view.tsx:329:            value={search}
+frontend/components/app/entity-view.tsx:361:              : search.trim()
+frontend/components/app/entity-view.tsx:362:                ? "Try a different search or view."
+frontend/components/app/entity-views.tsx:41:  const requested = Array.isArray(view.columns) && view.columns.length > 0
+frontend/components/app/entity-views.tsx:42:    ? view.columns
+frontend/components/app/entity-views.tsx:44:  const columns: string[] = [];
+frontend/components/app/entity-views.tsx:48:    if (!fieldByKey.has(key) || columns.includes(key)) continue;
+frontend/components/app/entity-views.tsx:49:    columns.push(key);
+frontend/components/app/entity-views.tsx:60:          {columns.map((key) => (
+frontend/components/app/entity-views.tsx:83:          {columns.map((key) => (
+frontend/components/app/entity-views.tsx:107:  const requested = Array.isArray(view.columns) && view.columns.length > 0
+frontend/components/app/entity-views.tsx:108:    ? view.columns
+frontend/components/app/entity-views.tsx:120:    <ul className={styles.listCards}>
+frontend/components/app/entity-views.tsx:122:        <li key={record.id} className={styles.listCard} data-testid="app-record-row">
+frontend/components/app/entity-views.tsx:123:          <div className={styles.listCardHead}>
+frontend/components/app/entity-views.tsx:188:  const columns = useMemo<BoardColumn[]>(() => {
+frontend/components/app/entity-views.tsx:234:      {columns.map((column) => {
+frontend/components/app/entity-views.tsx:251:            <ul className={styles.boardCards}>
+frontend/components/app/entity-views.tsx:260:                    className={styles.boardCard}
+frontend/components/app/entity-views.tsx:266:                      className={styles.boardCardTitle}
+frontend/components/app/entity-views.tsx:270:                    <div className={styles.boardCardBadges}>
+frontend/components/app/entity-views.tsx:277:                      <div className={styles.boardCardMeta}>
+frontend/components/app/app-dashboard.tsx:7:  AppDashboardCard,
+frontend/components/app/app-dashboard.tsx:16:  listRecordsForCard,
+frontend/components/app/app-dashboard.tsx:21:import { Card, Page, PageHeader } from "../ui/layout";
+frontend/components/app/app-dashboard.tsx:27:const EMPTY_CARDS: AppDashboardCard[] = [];
+frontend/components/app/app-dashboard.tsx:71:  card: AppDashboardCard,
+frontend/components/app/app-dashboard.tsx:94:  card: AppDashboardCard;
+frontend/components/app/app-dashboard.tsx:107:function DashboardCardView({
+frontend/components/app/app-dashboard.tsx:116:  card: AppDashboardCard;
+frontend/components/app/app-dashboard.tsx:122:      <Card title={card.title}>
+frontend/components/app/app-dashboard.tsx:126:      </Card>
+frontend/components/app/app-dashboard.tsx:136:      <Card
+frontend/components/app/app-dashboard.tsx:150:      </Card>
+frontend/components/app/app-dashboard.tsx:154:  const listRecords = listRecordsForCard(records, card, entity);
+frontend/components/app/app-dashboard.tsx:156:    <Card
+frontend/components/app/app-dashboard.tsx:184:    </Card>
+frontend/components/app/app-dashboard.tsx:325:                <DashboardCardView
+frontend/components/app/app.module.css:104:.searchBox {
+frontend/components/app/app.module.css:213:.listCards {
+frontend/components/app/app.module.css:222:.listCard {
+frontend/components/app/app.module.css:229:.listCardHead {
+frontend/components/app/app.module.css:328:.boardCards {
+frontend/components/app/app.module.css:338:.boardCard {
+frontend/components/app/app.module.css:345:.boardCardTitle {
+frontend/components/app/app.module.css:355:.boardCardTitle:hover {
+frontend/components/app/app.module.css:361:.boardCardBadges {
+frontend/components/app/app.module.css:369:.boardCardMeta {
+frontend/components/app/app.module.css:375:.boardCard .transitionRow {
+frontend/components/app/app.module.css:467:  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+frontend/components/app/app.module.css:531:  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+frontend/components/app/app.module.css:563:  .searchBox {
+backend/internal/appspec/domain/spec.go:254:type Dashboard struct {
+backend/internal/appspec/domain/spec.go:261:type Card struct {

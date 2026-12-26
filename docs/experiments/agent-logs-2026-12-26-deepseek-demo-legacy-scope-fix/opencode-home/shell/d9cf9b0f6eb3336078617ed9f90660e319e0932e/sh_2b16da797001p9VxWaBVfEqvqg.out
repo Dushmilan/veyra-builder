@@ -1,0 +1,147 @@
+total 96
+drwxr-xr-x 9 root root  4096 Dec 26 08:13 .
+drwx------ 3 root root    60 Dec 26 08:17 ..
+-rw-r--r-- 1 root root   125 Dec 26 08:09 .git
+-rw-r--r-- 1 root root    39 Dec 26 08:09 .gitattributes
+drwxr-xr-x 3 root root  4096 Dec 26 08:09 .github
+-rw-r--r-- 1 root root   362 Dec 26 08:09 .gitignore
+-rw-r--r-- 1 root root  1129 Dec 26 08:09 AGENTS.md
+-rw-r--r-- 1 root root  6811 Dec 26 08:09 CLAUDE.md
+-rw-r--r-- 1 root root  2360 Dec 26 08:09 Makefile
+-rw-r--r-- 1 root root 31270 Dec 26 08:09 PRD.md
+-rw-r--r-- 1 root root  3423 Dec 26 08:09 README.md
+drwxr-xr-x 2 root root  4096 Dec 26 08:13 app-spec
+drwxr-xr-x 5 root root  4096 Dec 26 08:09 backend
+drwxr-xr-x 3 root root  4096 Dec 26 08:09 deploy
+drwxr-xr-x 8 root root  4096 Dec 26 08:09 docs
+drwxr-xr-x 9 root root  4096 Dec 26 08:15 frontend
+drwxr-xr-x 3 root root  4096 Dec 26 08:09 scripts
+app-spec:
+total 32
+drwxr-xr-x 2 root root 4096 Dec 26 08:13 .
+drwxr-xr-x 9 root root 4096 Dec 26 08:13 ..
+-rw-r--r-- 1 root root 5845 Dec 26 08:13 app.json
+-rw-r--r-- 1 root root 8205 Dec 26 08:13 architecture.json
+-rw-r--r-- 1 root root 1623 Dec 26 08:13 seed.json
+
+frontend:
+total 556
+drwxr-xr-x   9 root root   4096 Dec 26 08:15 .
+drwxr-xr-x   9 root root   4096 Dec 26 08:13 ..
+drwxr-xr-x   7 root root   4096 Dec 26 08:16 .next
+-rw-r--r--   1 root root   1028 Dec 26 08:09 AGENTS.md
+drwxr-xr-x   9 root root   4096 Dec 26 08:09 app
+drwxr-xr-x  20 root root   4096 Dec 26 08:15 components
+drwxr-xr-x   3 root root   4096 Dec 26 08:09 e2e
+-rw-r--r--   1 root root    309 Dec 26 08:09 eslint.config.mjs
+drwxr-xr-x   3 root root   4096 Dec 26 08:15 features
+drwxr-xr-x   6 root root   4096 Dec 26 08:09 lib
+-rw-r--r--   1 root root    288 Dec 26 08:09 next-env.d.ts
+-rw-r--r--   1 root root   1552 Dec 26 08:09 next.config.ts
+drwxr-xr-x 343 root root  12288 Dec 26 08:13 node_modules
+-rw-r--r--   1 root root 276158 Dec 26 08:09 package-lock.json
+-rw-r--r--   1 root root    834 Dec 26 08:09 package.json
+-rw-r--r--   1 root root   1896 Dec 26 08:09 playwright.config.ts
+-rw-r--r--   1 root root    699 Dec 26 08:09 tsconfig.json
+-rw-r--r--   1 root root 211581 Dec 26 08:16 tsconfig.tsbuildinfo
+-rw-r--r--   1 root root    415 Dec 26 08:09 vitest.config.ts
+frontend/components/app/app-dashboard.tsx
+frontend/components/app/app-spec-context.tsx
+frontend/components/app/app-theme-style.tsx
+frontend/components/app/app.module.css
+frontend/components/app/entity-records-cache.ts
+frontend/components/app/entity-view.tsx
+frontend/components/app/entity-views.tsx
+frontend/components/app/field-value.tsx
+frontend/components/app/record-detail.tsx
+frontend/components/app/record-form.tsx
+frontend/components/app/status-badge.tsx
+frontend/components/app/use-format-context.ts
+frontend/components/blocked/blocked-view.tsx
+frontend/components/brand/brand.module.css
+frontend/components/brand/brand.tsx
+frontend/components/capture/capture.module.css
+frontend/components/capture/quick-capture.tsx
+frontend/components/config/FieldConfigList.tsx
+frontend/components/config/StatusConfigList.tsx
+frontend/components/config/TemplateApplyDialog.tsx
+frontend/components/config/TemplateList.tsx
+frontend/components/dashboard/dashboard-view.tsx
+frontend/components/dashboard/dashboard.module.css
+frontend/components/dashboard/reports-view.tsx
+frontend/components/dashboard/workload-view.tsx
+frontend/components/docs/doc-detail-view.tsx
+frontend/components/docs/docs-view.tsx
+frontend/components/home/home-view.tsx
+frontend/components/home/home.module.css
+frontend/components/marketing/landing.module.css
+frontend/components/marketing/landing.tsx
+frontend/components/notifications/notification-bell.tsx
+frontend/components/notifications/notification-drawer.tsx
+frontend/components/notifications/notification-history-list.tsx
+frontend/components/notifications/notifications.module.css
+frontend/components/notifications/watch-button.tsx
+frontend/components/org/activity.module.css
+frontend/components/org/hierarchy-dialogs.tsx
+frontend/components/org/mention-input.tsx
+frontend/components/org/my-work.module.css
+frontend/components/org/my-work.tsx
+frontend/components/org/scope-members.tsx
+frontend/components/org/task-detail-view.tsx
+frontend/components/org/task-list-view.tsx
+frontend/components/org/timesheets-view.tsx
+frontend/components/org/workspace-members.tsx
+frontend/components/org/workspace-view.tsx
+frontend/components/search/search-view.tsx
+frontend/components/search/search.module.css
+frontend/components/shell/app-frame.tsx
+frontend/components/shell/command-palette.tsx
+frontend/components/shell/nav-ui.tsx
+frontend/components/shell/org-shell.tsx
+frontend/components/shell/palette.module.css
+frontend/components/shell/route-title.tsx
+frontend/components/shell/shell.module.css
+frontend/components/shell/shortcuts-dialog.tsx
+frontend/components/shell/sidebar.tsx
+frontend/components/shell/user-menu.tsx
+frontend/components/tasks/TaskDetailPanel.tsx
+frontend/components/tasks/bulk-bar.tsx
+frontend/components/tasks/linked-docs.tsx
+frontend/components/tasks/panel-sections.tsx
+frontend/components/tasks/subtask-progress.tsx
+frontend/components/tasks/task-editors.tsx
+frontend/components/tasks/time-tracker.tsx
+frontend/components/theme/theme-toggle.module.css
+frontend/components/theme/theme-toggle.tsx
+frontend/components/ui/aria-live.tsx
+frontend/components/ui/badge.test.ts
+frontend/components/ui/badge.tsx
+frontend/components/ui/button.tsx
+frontend/components/ui/confirm-dialog.tsx
+frontend/components/ui/disclosure.tsx
+frontend/components/ui/fields.tsx
+frontend/components/ui/icons.tsx
+frontend/components/ui/layout.tsx
+frontend/components/ui/states.tsx
+frontend/components/ui/toast.test.ts
+frontend/components/ui/toast.tsx
+frontend/components/ui/ui.module.css
+frontend/components/ui/use-modal-dialog.ts
+frontend/components/veyra-preview-overlay.test.ts
+frontend/components/veyra-preview-overlay.tsx
+frontend/components/views/ColumnPicker.tsx
+frontend/components/views/DependencyChips.test.tsx
+frontend/components/views/DependencyChips.tsx
+frontend/components/views/FilterBuilder.tsx
+frontend/components/views/GroupControl.tsx
+frontend/components/views/SavedViewMenu.tsx
+frontend/components/views/SortBuilder.tsx
+frontend/components/views/TaskBoard.tsx
+frontend/components/views/TaskCalendar.test.tsx
+frontend/components/views/TaskCalendar.tsx
+frontend/components/views/TaskTable.tsx
+frontend/components/views/ViewSwitcher.tsx
+frontend/components/views/ViewToolbar.tsx
+frontend/components/views/custom-fields.tsx
+frontend/components/views/inline-edit.tsx
+frontend/components/views/task-cells.tsx

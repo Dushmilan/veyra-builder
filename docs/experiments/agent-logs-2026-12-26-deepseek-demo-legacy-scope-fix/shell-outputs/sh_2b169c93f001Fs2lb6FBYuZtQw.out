@@ -1,0 +1,102 @@
+aria-live.tsx
+badge.test.ts
+badge.tsx
+button.tsx
+confirm-dialog.tsx
+disclosure.tsx
+fields.tsx
+icons.tsx
+layout.tsx
+states.tsx
+toast.test.ts
+toast.tsx
+ui.module.css
+use-modal-dialog.ts
+app-dashboard.tsx
+app-spec-context.tsx
+app-theme-style.tsx
+app.module.css
+entity-records-cache.ts
+entity-view.tsx
+entity-views.tsx
+field-value.tsx
+record-detail.tsx
+record-form.tsx
+status-badge.tsx
+use-format-context.ts
+frontend/components/veyra-preview-overlay.test.ts
+frontend/components/ui/badge.test.ts
+frontend/components/ui/toast.test.ts
+frontend/components/views/TaskCalendar.test.tsx
+frontend/components/views/DependencyChips.test.tsx
+frontend/node_modules/tsconfig-paths/src/__tests__/try-path.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/match-path-sync.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/match-path-async.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/filesystem.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/config-loader.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/mapping-entry.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/tsconfig-loader.test.ts
+frontend/node_modules/tsconfig-paths/lib/__tests__/match-path-sync.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/try-path.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/config-loader.test.js
+frontend/node_modules/tsconfig-paths/lib/__tests__/match-path-async.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/config-loader.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/tsconfig-loader.test.js
+frontend/node_modules/tsconfig-paths/lib/__tests__/config-loader.test.d.ts
+frontend/node_modules/tsconfig-paths/lib/__tests__/try-path.test.d.ts
+frontend/node_modules/tsconfig-paths/lib/__tests__/filesystem.test.js
+frontend/node_modules/tsconfig-paths/lib/__tests__/match-path-sync.test.js
+frontend/node_modules/tsconfig-paths/lib/__tests__/tsconfig-loader.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/match-path-async.test.d.ts
+frontend/node_modules/tsconfig-paths/lib/__tests__/filesystem.test.d.ts
+frontend/node_modules/tsconfig-paths/lib/__tests__/mapping-entry.test.js
+frontend/node_modules/tsconfig-paths/lib/__tests__/tsconfig-loader.test.d.ts
+frontend/node_modules/tsconfig-paths/lib/__tests__/match-path-async.test.js
+frontend/node_modules/tsconfig-paths/lib/__tests__/try-path.test.js
+frontend/node_modules/tsconfig-paths/lib/__tests__/filesystem.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/mapping-entry.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/mapping-entry.test.d.ts
+frontend/node_modules/tsconfig-paths/lib/__tests__/match-path-sync.test.d.ts
+frontend/node_modules/zod/src/v3/tests/object-augmentation.test.ts
+frontend/node_modules/zod/src/v3/tests/nativeEnum.test.ts
+frontend/node_modules/zod/src/v3/tests/promise.test.ts
+frontend/node_modules/zod/src/v3/tests/nan.test.ts
+frontend/node_modules/zod/src/v3/tests/readonly.test.ts
+frontend/node_modules/zod/src/v3/tests/generics.test.ts
+frontend/node_modules/zod/src/v3/tests/firstparty.test.ts
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "next": "16.5.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^20.17.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.0",
+    "jsdom": "^31.2.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

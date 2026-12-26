@@ -1,0 +1,223 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    "allowJs": false,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}
+[recordId]
+page.tsx
+"use client";
+
+import { useEffect, useState } from "react";
+import { listAllAppRecords, type AppRecord } from "@/lib/api/app";
+import { messageFor } from "@/lib/api/client";
+
+const resolved = new Map<string, AppRecord[]>();
+const pending = new Map<string, Promise<AppRecord[]>>();
+
+function cacheKey(orgId: string, entityKey: string, maxRecords: number): string {
+  return `${orgId}\u0000${entityKey}\u0000${maxRecords}`;
+}
+
+export function loadEntityRecords(
+  orgId: string,
+  entityKey: string,
+  maxRecords = 300,
+): Promise<AppRecord[]> {
+  const key = cacheKey(orgId, entityKey, maxRecords);
+  const hit = resolved.get(key);
+  if (hit) return Promise.resolve(hit);
+  const inFlight = pending.get(key);
+  if (inFlight) return inFlight;
+  const promise = listAllAppRecords(orgId, entityKey, maxRecords)
+    .then((records) => {
+      resolved.set(key, records);
+      pending.delete(key);
+      return records;
+    })
+    .catch((err: unknown) => {
+      pending.delete(key);
+      throw err;
+    });
+  pending.set(key, promise);
+  return promise;
+}
+
+export interface EntityRecordsState {
+  key: string;
+  records: AppRecord[];
+  loading: boolean;
+  error: string | null;
+}
+
+export function useEntityRecords(
+  orgId: string,
+  entityKey: string,
+  maxRecords = 300,
+): EntityRecordsState {
+  const key = cacheKey(orgId, entityKey, maxRecords);
+  const [snapshot, setSnapshot] = useState<EntityRecordsState>(() => {
+    const hit = resolved.get(key);
+    return {
+      key,
+      records: hit ?? [],
+      loading: !hit,
+      error: null,
+    };
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    const hit = resolved.get(key);
+    if (hit) {
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        setSnapshot({ key, records: hit, loading: false, error: null });
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (!entityKey) {
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        setSnapshot({ key, records: [], loading: false, error: null });
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    loadEntityRecords(orgId, entityKey, maxRecords)
+      .then((records) => {
+        if (cancelled) return;
+        setSnapshot({ key, records, loading: false, error: null });
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setSnapshot({
+          key,
+          records: [],
+          loading: false,
+          error: messageFor(err),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, orgId, entityKey, maxRecords]);
+
+// Typed client for the /api/v1 backend. All requests are same-origin: the
+// Next.js rewrite proxies /api/v1 to the Go API, so the HttpOnly bop_session
+// cookie rides along and no token ever reaches JavaScript.
+
+export type ErrorKind =
+  | "not_found"
+  | "forbidden"
+  | "unauthenticated"
+  | "validation"
+  | "unavailable"
+  | "unknown";
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+interface ErrorEnvelope {
+  error: ApiErrorBody;
+}
+
+export class ApiRequestError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+  readonly kind: ErrorKind;
+  readonly requestId?: string;
+
+  constructor(status: number, body: ApiErrorBody, kind?: ErrorKind, requestId?: string) {
+    super(body.message);
+    this.name = "ApiRequestError";
+    this.status = status;
+    this.code = body.code;
+    this.details = body.details;
+    this.kind = kind ?? kindFor(status);
+    this.requestId = requestId;
+  }
+}
+
+// LastFailedRequestId remembers the X-Request-ID of the most recent failed
+// API call so the feedback portal can attach it to error reports.
+let lastFailedRequestId: string | null = null;
+
+export function getLastRequestId(): string | null {
+  if (lastFailedRequestId) return lastFailedRequestId;
+  try {
+    return sessionStorage.getItem("bop_last_request_id");
+  } catch {
+    return null;
+  }
+}
+
+function rememberRequestId(id: string | null) {
+  if (!id) return;
+  lastFailedRequestId = id;
+  try {
+    sessionStorage.setItem("bop_last_request_id", id);
+  } catch {
+    // Storage may be unavailable (SSR, private mode); the in-memory copy stands.
+  }
+}
+
+export function rememberFailedRequestId(id: string | null) {
+  rememberRequestId(id);
+}
+
+// Status -> UI state. 404 is the single "not visible to you" answer the API
+// gives for both missing and cross-tenant resources, so the UI never maps it to
+// anything more specific.
+function kindFor(status: number): ErrorKind {
+  if (status === 401) return "unauthenticated";
+  if (status === 403) return "forbidden";
+  if (status === 404) return "not_found";
+  if (status === 400 || status === 409 || status === 422) return "validation";
+  if (status === 502 || status === 503 || status === 504) return "unavailable";
+  return "unknown";
+}
+
+export interface CursorPage<T> {

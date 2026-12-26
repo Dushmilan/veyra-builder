@@ -1,0 +1,302 @@
+import type { AppSpec } from "@/lib/api/app";
+
+export const WHOLESALE_ENTITY_KEYS = [
+  "wholesale_customer",
+  "coffee_product",
+  "wholesale_order",
+] as const;
+
+export function hasWholesaleEntities(
+  spec: AppSpec | null | undefined,
+): boolean {
+  if (!spec || !Array.isArray(spec.entities)) return false;
+  const keys = new Set(
+    spec.entities
+      .map((entity) => entity?.key)
+      .filter((key): key is string => typeof key === "string"),
+  );
+  return WHOLESALE_ENTITY_KEYS.every((key) => keys.has(key));
+}
+
+export function wholesaleSetupHref(orgId: string): string {
+  return `/orgs/${orgId}/app/setup`;
+}
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { messageFor } from "@/lib/api/client";
+import { Button } from "@/components/ui/button";
+import { TextField } from "@/components/ui/fields";
+import { StatusMessage } from "@/components/ui/states";
+import {
+  cloneCoffeeProductRows,
+  cloneWholesaleCustomerRows,
+  type CoffeeProductSetupRow,
+  type WholesaleCustomerSetupRow,
+} from "@/features/wholesale/setup-data";
+import {
+  hasRowErrors,
+  submitWholesaleSetup,
+  validateSetupRows,
+  type CoffeeProductField,
+  type RowErrors,
+  type SetupSubmitSummary,
+  type WholesaleCustomerField,
+} from "@/features/wholesale/setup";
+import styles from "./setup-form.module.css";
+
+const COFFEE_COLUMNS: {
+  key: CoffeeProductField;
+  label: string;
+  type?: string;
+  inputMode?: "decimal" | "text";
+  placeholder?: string;
+}[] = [
+  { key: "name", label: "Product Name", placeholder: "Coffee name" },
+  { key: "roast_level", label: "Roast Level", placeholder: "Light, Medium, Dark" },
+  {
+    key: "price_per_kg",
+    label: "Price per Kilogram",
+    type: "number",
+    inputMode: "decimal",
+    placeholder: "0.00",
+  },
+];
+
+const CUSTOMER_COLUMNS: {
+  key: WholesaleCustomerField;
+  label: string;
+  type?: string;
+  inputMode?: "email" | "tel" | "text";
+  placeholder?: string;
+}[] = [
+  { key: "business_name", label: "Business Name", placeholder: "Business name" },
+  { key: "contact_name", label: "Contact Name", placeholder: "Contact name" },
+  {
+    key: "email",
+    label: "Email",
+    type: "email",
+    inputMode: "email",
+    placeholder: "name@business.example",
+  },
+  {
+    key: "phone",
+    label: "Phone",
+    type: "tel",
+    inputMode: "tel",
+    placeholder: "555-0100",
+  },
+];
+
+type CoffeeErrors = RowErrors<CoffeeProductField>[];
+type CustomerErrors = RowErrors<WholesaleCustomerField>[];
+
+export function WholesaleSetupForm({ orgId }: { orgId: string }) {
+  const [products, setProducts] = useState<CoffeeProductSetupRow[]>(() =>
+    cloneCoffeeProductRows(),
+  );
+  const [customers, setCustomers] = useState<WholesaleCustomerSetupRow[]>(() =>
+    cloneWholesaleCustomerRows(),
+  );
+  const [productErrors, setProductErrors] = useState<CoffeeErrors>([]);
+  const [customerErrors, setCustomerErrors] = useState<CustomerErrors>([]);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<SetupSubmitSummary | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  function updateProduct(index: number, key: CoffeeProductField, value: string) {
+    setProducts((rows) =>
+      rows.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, [key]: value } : row,
+      ),
+    );
+    setProductErrors((rows) =>
+      rows.map((row, rowIndex) => {
+        if (rowIndex !== index) return row;
+        const next = { ...row };
+        delete next[key];
+        return next;
+      }),
+    );
+    setSummary(null);
+  }
+
+  function updateCustomer(
+    index: number,
+    key: WholesaleCustomerField,
+    value: string,
+  ) {
+    setCustomers((rows) =>
+      rows.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, [key]: value } : row,
+      ),
+    );
+    setCustomerErrors((rows) =>
+      rows.map((row, rowIndex) => {
+        if (rowIndex !== index) return row;
+        const next = { ...row };
+        delete next[key];
+        return next;
+      }),
+    );
+    setSummary(null);
+  }
+
+  function addProduct() {
+    setProducts((rows) => [
+      ...rows,
+      { name: "", roast_level: "", price_per_kg: "" },
+    ]);
+    setProductErrors((rows) => [...rows, {}]);
+    setSummary(null);
+  }
+
+  function removeProduct(index: number) {
+    setProducts((rows) => rows.filter((_, rowIndex) => rowIndex !== index));
+    setProductErrors((rows) =>
+      rows.filter((_, rowIndex) => rowIndex !== index),
+    );
+    setSummary(null);
+  }
+
+  function addCustomer() {
+    setCustomers((rows) => [
+      ...rows,
+      { business_name: "", contact_name: "", email: "", phone: "" },
+    ]);
+    setCustomerErrors((rows) => [...rows, {}]);
+    setSummary(null);
+  }
+
+  function removeCustomer(index: number) {
+    setCustomers((rows) => rows.filter((_, rowIndex) => rowIndex !== index));
+    setCustomerErrors((rows) =>
+      rows.filter((_, rowIndex) => rowIndex !== index),
+    );
+    setSummary(null);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setFormError(null);
+    setSummary(null);
+    const validation = validateSetupRows(products, customers);
+    setProductErrors(validation.products);
+    setCustomerErrors(validation.customers);
+    if (!validation.valid) {
+      setFormError("Fix the highlighted fields before loading wholesale data.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await submitWholesaleSetup(orgId, products, customers);
+      setSummary(result);
+    } catch (err: unknown) {
+      setFormError(messageFor(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const hasAnyError =
+    productErrors.some(hasRowErrors) || customerErrors.some(hasRowErrors);
+
+  return (
+    <form className={styles.form} onSubmit={handleSubmit} noValidate>
+      <section
+        className={styles.section}
+        aria-labelledby="setup-coffee-products-heading"
+      >
+        <div className={styles.sectionHeader}>
+          <h2 id="setup-coffee-products-heading" className={styles.sectionTitle}>
+            Current Coffee Products
+          </h2>
+          <p className={styles.sectionDescription}>
+            Load the coffee products available for wholesale orders.
+          </p>
+        </div>
+        <div className={styles.tableScroll}>
+          <table
+            className={styles.table}
+            aria-label="Current Coffee Products"
+          >
+            <thead>
+              <tr>
+                {COFFEE_COLUMNS.map((column) => (
+                  <th key={column.key} scope="col">
+                    {column.label}
+                  </th>
+                ))}
+                <th scope="col">
+                  <span className={styles.srOnly}>Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {products.length === 0 ? (
+                <tr>
+                  <td colSpan={COFFEE_COLUMNS.length + 1} className={styles.emptyRow}>
+                    No coffee products to load.
+                  </td>
+                </tr>
+              ) : (
+                products.map((row, index) => (
+                  <tr key={index}>
+                    {COFFEE_COLUMNS.map((column) => (
+                      <td key={column.key}>
+                        <TextField
+                          label={`${column.label} row ${index + 1}`}
+                          hideLabel
+                          type={column.type ?? "text"}
+                          inputMode={column.inputMode}
+                          placeholder={column.placeholder}
+                          min={column.type === "number" ? 0 : undefined}
+                          step={column.type === "number" ? "any" : undefined}
+                          value={String(row[column.key] ?? "")}
+                          onChange={(event) =>
+                            updateProduct(index, column.key, event.target.value)
+                          }
+                          error={productErrors[index]?.[column.key]}
+                          autoComplete="off"
+                          required
+                        />
+                      </td>
+                    ))}
+                    <td className={styles.actionsCell}>
+                      <Button
+                        variant="ghost"
+                        aria-label={`Remove coffee product row ${index + 1}`}
+                        onClick={() => removeProduct(index)}
+                      >
+                        Remove
+                      </Button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className={styles.sectionActions}>
+          <Button variant="secondary" onClick={addProduct}>
+            Add coffee product
+import { WholesalePage } from "@/components/wholesale/wholesale-page";
+import { WholesaleSetupForm } from "@/components/wholesale/setup-form";
+
+export default async function WholesaleSetupPage({
+  params,
+}: {
+  params: Promise<{ orgId: string }>;
+}) {
+  const { orgId } = await params;
+  return (
+    <WholesalePage
+      orgId={orgId}
+      title="Load Wholesale Data"
+      description="Load the coffee products and wholesale customers you already work with. Existing records are skipped, never changed or deleted."
+    >
+      <WholesaleSetupForm orgId={orgId} />
+    </WholesalePage>
+  );
+}

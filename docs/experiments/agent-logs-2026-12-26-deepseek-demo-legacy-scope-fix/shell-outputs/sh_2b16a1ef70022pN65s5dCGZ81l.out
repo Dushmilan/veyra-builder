@@ -1,0 +1,37 @@
+import { AppEntityView } from "@/components/app/entity-view";
+
+export default async function AppEntityPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ orgId: string; entityKey: string }>;
+  searchParams: Promise<{ view?: string | string[] }>;
+}) {
+  const { orgId, entityKey } = await params;
+  const query = await searchParams;
+  const initialView =
+    typeof query.view === "string" ? query.view : undefined;
+  return (
+    <AppEntityView
+      orgId={orgId}
+      entityKey={entityKey}
+      initialView={initialView}
+    />
+  );
+}
+frontend/e2e/settings-ui.spec.ts:14:// manager settings gate (sidebar gear link, direct-URL not-found state).
+frontend/e2e/settings-ui.spec.ts:77:  // The sidebar gear Settings link is visible to admins and active here.
+frontend/e2e/settings-ui.spec.ts:249:  // The sidebar gear Settings link is gated on update:organization.
+frontend/e2e/README.md:23:  sidebar Settings link active state for admins, and the manager gate
+frontend/e2e/README.md:87:- `app-shell` — org shell root (sidebar + content)
+frontend/e2e/mobile.spec.ts:131:test("sidebar groups use product language with a single org echo", async ({
+README.md
+a11y.spec.ts
+access.spec.ts
+blocked-completion.spec.ts
+blocked-ownership.spec.ts
+bulk-tasks.spec.ts
+capture-ledger.spec.ts
+home-gating.spec.ts
+identity.spec.ts
+mobile-shell.spec.ts

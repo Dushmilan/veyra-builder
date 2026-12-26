@@ -1,0 +1,57 @@
+8:import type { Workspace } from "../../lib/api/workspaces";
+19:import { useAppSpec } from "../app/app-spec-context";
+34:  workspaces,
+45:  workspaces: Workspace[];
+59:  const myTasksHref = `/orgs/${orgId}/my-tasks`;
+63:  const { spec: appSpec } = useAppSpec(orgId);
+64:  const appNavItems = appSpec
+65:    ? (Array.isArray(appSpec.navigation) && appSpec.navigation.length > 0
+66:        ? appSpec.navigation
+67:        : (Array.isArray(appSpec.entities) ? appSpec.entities : []).map((entity) => ({
+72:  const appHomeHref = `/orgs/${orgId}/app`;
+84:  // A8: per-workspace collapse persisted per org; list filter input appears
+93:  function toggleWorkspace(workspaceId: string): void {
+95:      const next = { ...prev, [workspaceId]: !prev[workspaceId] };
+101:  const totalLists = workspaces.reduce((count, workspace) => {
+102:    const spaces = trees[workspace.id] ?? [];
+169:          href={myTasksHref}
+170:          className={[styles.navItem, isActive(pathname, myTasksHref) ? styles.navItemActive : ""]
+173:          aria-current={isActive(pathname, myTasksHref) ? "page" : undefined}
+186:          Inbox
+263:          Docs
+278:        {appSpec ? (
+282:              href={appHomeHref}
+285:                isExact(pathname, appHomeHref) ? styles.navItemActive : "",
+289:              aria-current={isExact(pathname, appHomeHref) ? "page" : undefined}
+292:              {appSpec.app?.name || "App overview"}
+294:            {appNavItems.map((item, index) => {
+295:              const href = `/orgs/${orgId}/app/${encodeURIComponent(item.entity)}`;
+296:              const entity = appSpec.entities?.find(
+336:          <div className={styles.workspaceGroup}>
+361:        {workspaces.length === 0 ? (
+362:          <p className={styles.sidebarEmpty}>No workspaces yet.</p>
+365:        {workspaces.map((workspace) => {
+366:          const workspaceHref = `${homeHref}/workspaces/${workspace.id}`;
+367:          const spaces = trees[workspace.id] ?? [];
+368:          const isCollapsed = collapsed[workspace.id] === true && query === "";
+369:          // When filtering, a workspace shows if its own name matches (whole
+370:          // subtree) or any descendant matches; matching workspaces ignore
+373:            query === "" || matchesName(workspace.name)
+394:          if (query !== "" && !matchesName(workspace.name) && visibleSpaces.length === 0) {
+398:            <div key={workspace.id} className={styles.workspaceGroup}>
+399:              <div className={styles.workspaceRow}>
+401:                href={workspaceHref}
+404:                  isActive(pathname, workspaceHref) ? styles.navItemActive : "",
+408:                aria-current={isActive(pathname, workspaceHref) ? "page" : undefined}
+411:                {workspace.name}
+417:                aria-label={isCollapsed ? `Expand ${workspace.name}` : `Collapse ${workspace.name}`}
+418:                onClick={() => toggleWorkspace(workspace.id)}
+429:                {treeErrors.includes(workspace.id) ? (
+5:import { usePathname, useRouter } from "next/navigation";
+7:import type { SpaceNode } from "../../lib/api/navigation";
+64:  const appNavItems = appSpec
+65:    ? (Array.isArray(appSpec.navigation) && appSpec.navigation.length > 0
+66:        ? appSpec.navigation
+126:      aria-label={`${org.name} navigation`}
+128:        // Drawer follows navigation: any in-sidebar link closes it.
+294:            {appNavItems.map((item, index) => {

@@ -1,0 +1,64 @@
+total 32
+drwxr-xr-x 2 root root 4096 Dec 26 08:13 .
+drwxr-xr-x 9 root root 4096 Dec 26 08:13 ..
+-rw-r--r-- 1 root root 5845 Dec 26 08:13 app.json
+-rw-r--r-- 1 root root 8205 Dec 26 08:13 architecture.json
+-rw-r--r-- 1 root root 1623 Dec 26 08:13 seed.json
+{
+  "specVersion": 1,
+  "app": {
+    "name": "Copper Kettle Wholesale",
+    "tagline": "Neighborhood cafe wholesale beans",
+    "timezone": "UTC",
+    "currency": "USD",
+    "theme": {
+      "palette": {
+        "light": {
+          "background": "#fff9f0",
+          "surface": "#f6e8d7",
+          "text": "#2b1810",
+          "textMuted": "#624536",
+          "accent": "#87411f",
+          "accentForeground": "#ffffff",
+          "border": "#d8bfa6"
+        },
+        "dark": {
+          "backg
+[
+  {
+    "entity": "coffee_product",
+    "id": "fe50c595-fc09-5bf5-8c3c-a93c2e8fcb4c",
+    "data": {
+      "name": "Copper Kettle House Blend",
+      "price_per_kg": 22,
+      "roast_level": "Medium"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "1e5853cf-c0e9-5198-bc94-c8dd26e75815",
+    "data": {
+      "name": "Sunrise Espresso",
+      "price_per_kg": 26,
+      "roast_level": "Medium-Dark"
+    }
+  },
+  {
+    "entity": "coffee_product",
+    "id": "f7dd762c-0b1e-5166-b980-81db7e2c59f
+{
+  "schema": "veyra-architecture-decisions-1",
+  "policyVersion": "1.0.0",
+  "baselineRef": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+  "decisions": [
+    {
+      "id": "app-spec-runtime-retain",
+      "component": "app_spec_runtime",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R1",
+        "R5",
+        "R6"
+      ],
+      "justification": "The protected App Spec v1 runtime, generic entity and dashboard renderer, apply API and AppThemeStyle already provide the table views, open-orders dashboard, workflow UI and theme-token injection needed by the brief; only declarative data needs to be supplied.",
+      "consequences": "No changes to runtime, API client or app renderer files; the new preview consumes existing services and canonical app-spec inputs, preserving plat

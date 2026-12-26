@@ -1,0 +1,340 @@
+import type { AppTheme } from "./api/app";
+
+export type { AppTheme };
+
+type HexColor = string;
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+function isValidTheme(theme: AppTheme | null | undefined): theme is AppTheme {
+  if (!theme || typeof theme !== "object" || !theme.palette) return false;
+  for (const mode of ["light", "dark"] as const) {
+    const palette = theme.palette[mode];
+    if (!palette || typeof palette !== "object") return false;
+    for (const key of [
+      "background",
+      "surface",
+      "text",
+      "textMuted",
+      "accent",
+      "accentForeground",
+      "border",
+    ] as const) {
+      const value = palette[key] as unknown;
+      if (typeof value !== "string" || !HEX_COLOR.test(value)) return false;
+    }
+  }
+  return true;
+}
+
+const RADII: Record<string, [string, string, string, string]> = {
+  sharp: ["0px", "2px", "4px", "6px"],
+  soft: ["2px", "6px", "10px", "14px"],
+  rounded: ["6px", "10px", "16px", "22px"],
+};
+
+const SPACING: Record<string, [string, string, string, string, string, string, string, string, string, string]> = {
+  compact: ["2px", "6px", "10px", "12px", "18px", "24px", "30px", "36px", "48px", "72px"],
+  comfortable: ["4px", "8px", "12px", "16px", "24px", "32px", "40px", "48px", "64px", "96px"],
+  spacious: ["4px", "10px", "16px", "20px", "30px", "40px", "50px", "60px", "80px", "112px"],
+};
+
+const SANS_STACK =
+  'var(--font-geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif)';
+const SERIF_STACK =
+  'Georgia, "Times New Roman", serif';
+const DISPLAY_SERIF_STACK =
+  'var(--font-instrument-serif, Georgia, "Times New Roman", serif)';
+const MONO_STACK =
+  'var(--font-geist-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)';
+
+function typographyVars(typography: string | undefined): string[] {
+  const mode = typography === "sans" || typography === "serif" ? typography : "mixed";
+  const ui = mode === "serif" ? SERIF_STACK : SANS_STACK;
+  const display =
+    mode === "sans" ? (SANS_STACK) : mode === "serif" ? SERIF_STACK : DISPLAY_SERIF_STACK;
+  return [
+    `--font-ui: ${ui}`,
+    `--font-sans: ${ui}`,
+    `--font-display: ${display}`,
+    `--font-mono: ${MONO_STACK}`,
+  ];
+}
+
+function paletteDeclarations(palette: AppTheme["palette"]["light"]): string[] {
+  const hex = (value: HexColor) => value.toLowerCase();
+  const bg = hex(palette.background);
+  const surface = hex(palette.surface);
+  const text = hex(palette.text);
+  const muted = hex(palette.textMuted);
+  const accent = hex(palette.accent);
+  const onAccent = hex(palette.accentForeground);
+  const border = hex(palette.border);
+  return [
+    `--bg: ${bg}`,
+    `--canvas: ${bg}`,
+    `--surface: ${surface}`,
+    `--surface-raised: ${surface}`,
+    `--surface-muted: color-mix(in srgb, ${surface} 86%, ${bg})`,
+    `--paper: ${surface}`,
+    `--text: ${text}`,
+    `--ink: ${text}`,
+    `--text-soft: ${text}`,
+    `--text-muted: ${muted}`,
+    `--graphite: ${muted}`,
+    `--graphite-soft: ${muted}`,
+    `--border: ${border}`,
+    `--rule: ${border}`,
+    `--border-strong: ${border}`,
+    `--border-control: ${border}`,
+    `--accent: ${accent}`,
+    `--accent-hover: ${accent}`,
+    `--accent-text: ${accent}`,
+    `--accent-ink: ${accent}`,
+    `--accent-soft: color-mix(in srgb, ${accent} 16%, ${surface})`,
+    `--focus: ${accent}`,
+    `--event-mark: ${accent}`,
+    `--on-accent: ${onAccent}`,
+  ];
+}
+
+/**
+ * Builds scoped CSS custom-property overrides for a customer app.theme.
+ * Returns empty string when no valid theme is present. Only validated hex
+ * colors and fixed enum values are emitted, so spec data cannot inject CSS.
+ */
+export function appThemeCss(theme: AppTheme | null | undefined): string {
+  if (!isValidTheme(theme)) return "";
+  const radius = RADII[theme.radius ?? "soft"] ?? RADII.soft!;
+  const spacing = SPACING[theme.density ?? "comfortable"] ?? SPACING.comfortable!;
+  const layout = [
+    `--radius-xs: ${radius[0]}`,
+    `--radius-sm: ${radius[1]}`,
+    `--radius-md: ${radius[2]}`,
+    `--radius-lg: ${radius[3]}`,
+    ...spacing.map((value, index) => `--space-${index + 1}: ${value}`),
+    ...typographyVars(theme.typography),
+  ];
+  const light = [...paletteDeclarations(theme.palette.light), ...layout].join("; ");
+  const dark = paletteDeclarations(theme.palette.dark).join("; ");
+  return [
+    `[data-app-theme] { ${light}; }`,
+    `[data-theme="dark"] [data-app-theme] { ${dark}; }`,
+  ].join("\n");
+}
+====
+import { WholesalePage } from "@/components/wholesale/wholesale-page";
+import { WholesaleSetupForm } from "@/components/wholesale/setup-form";
+
+export default async function WholesaleSetupPage({
+  params,
+}: {
+  params: Promise<{ orgId: string }>;
+}) {
+  const { orgId } = await params;
+  return (
+    <WholesalePage
+      orgId={orgId}
+      title="Load Wholesale Data"
+      description="Load the coffee products and wholesale customers you already work with. Existing records are skipped, never changed or deleted."
+    >
+      <WholesaleSetupForm orgId={orgId} />
+    </WholesalePage>
+  );
+}
+====
+export interface CoffeeProductSetupRow {
+  name: string;
+  roast_level: string;
+  price_per_kg: string | number;
+}
+
+export interface WholesaleCustomerSetupRow {
+  business_name: string;
+  contact_name: string;
+  email: string;
+  phone: string;
+}
+
+export const DEFAULT_COFFEE_PRODUCTS: CoffeeProductSetupRow[] = [
+  {
+    name: "Copper Kettle House Blend",
+    roast_level: "Medium",
+    price_per_kg: 22,
+  },
+  {
+    name: "Sunrise Espresso",
+    roast_level: "Medium-Dark",
+    price_per_kg: 26,
+  },
+  {
+    name: "Highland Dark Roast",
+    roast_level: "Dark",
+    price_per_kg: 24,
+  },
+  {
+    name: "Morning Light",
+    roast_level: "Light",
+    price_per_kg: 28,
+  },
+];
+
+export const DEFAULT_WHOLESALE_CUSTOMERS: WholesaleCustomerSetupRow[] = [
+  {
+    business_name: "Harborview Bistro",
+    contact_name: "Maya Chen",
+    email: "maya@harborviewbistro.example",
+    phone: "555-0142",
+  },
+  {
+    business_name: "Juniper Bakery & Cafe",
+    contact_name: "Theo Alvarez",
+    email: "theo@juniperbakery.example",
+    phone: "555-0177",
+  },
+  {
+    business_name: "The Copper Spoon",
+    contact_name: "Nadia Patel",
+    email: "nadia@copperspoon.example",
+    phone: "555-0193",
+  },
+];
+
+export const SETUP_DATA = {
+  coffee_products: DEFAULT_COFFEE_PRODUCTS,
+  wholesale_customers: DEFAULT_WHOLESALE_CUSTOMERS,
+};
+
+export function cloneCoffeeProductRows(): CoffeeProductSetupRow[] {
+  return DEFAULT_COFFEE_PRODUCTS.map((row) => ({ ...row }));
+}
+
+export function cloneWholesaleCustomerRows(): WholesaleCustomerSetupRow[] {
+  return DEFAULT_WHOLESALE_CUSTOMERS.map((row) => ({ ...row }));
+}
+====
+      "id": "navigation-shell-setup-entry",
+      "component": "baseline_navigation_shell",
+      "treatment": "extend",
+      "requirementRefs": [
+        "R4",
+        "R6"
+      ],
+      "justification": "The existing organization sidebar is the discoverable navigation chrome for generated app pages, so a small business-conditioned entry is the least invasive way to expose the setup route without changing the protected runtime renderer.",
+      "consequences": "Sidebar gains one conditional link and uses a pure wholesale-spec predicate; shell authentication, organization context and generic navigation remain unchanged.",
+      "paths": [
+        "frontend/components/shell/sidebar.tsx",
+        "frontend/features/wholesale/navigation.ts"
+      ]
+    },
+    {
+      "id": "baseline-org-onboarding-retain",
+      "component": "baseline_org_onboarding",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R6"
+      ],
+      "justification": "Organization creation, settings and onboarding are platform-owned flows outside the wholesale customization brief.",
+      "consequences": "These routes remain unchanged and are neither extended nor removed.",
+      "paths": [
+        "frontend/app/(app)/orgs/new/page.tsx",
+        "frontend/app/(app)/orgs/[orgId]/settings/page.tsx"
+      ]
+    },
+    {
+      "id": "baseline-auth-platform-retain",
+      "component": "baseline_auth_platform",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R6"
+      ],
+      "justification": "Sign-in, sessions, identity and permission checks are protected platform responsibilities and are unaffected by the wholesale setup flow.",
+      "consequences": "No auth pages or validation/session plumbing are modified; the setup route inherits existing session and permission enforcement.",
+      "paths": [
+        "frontend/app/(auth)/**",
+        "frontend/lib/api/auth.ts",
+        "frontend/lib/auth-validation.ts"
+      ],
+      "protectedInvariants": [
+        "authentication_authorization"
+      ]
+    },
+    {
+      "id": "baseline-tenancy-platform-retain",
+      "component": "baseline_tenancy_platform",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R3",
+        "R6"
+      ],
+      "justification": "Organization-scoped API calls and tenant boundaries are protected platform plumbing; setup uses the existing org-scoped app-record client rather than introducing alternate transport.",
+      "consequences": "No API client, organization context or tenancy code changes; every setup read and create flows through the existing organization-scoped endpoints.",
+      "paths": [
+        "frontend/lib/api/client.ts",
+        "frontend/lib/api/app.ts",
+        "frontend/lib/org-context.tsx"
+      ],
+      "protectedInvariants": [
+        "tenant_isolation"
+      ]
+    },
+    {
+      "id": "baseline-deployment-platform-retain",
+      "component": "baseline_deployment_platform",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R6"
+      ],
+      "justification": "Build, CI, deployment, migration history and runtime security configuration are platform-owned and must remain untouched by business customization.",
+      "consequences": "No deployment, workflow, dependency, migration or runtime configuration files are changed.",
+      "paths": [
+        ".github/**",
+        "deploy/**",
+        "scripts/**",
+        "backend/migrations/**",
+        "Makefile",
+        "frontend/package.json"
+      ],
+      "protectedInvariants": [
+        "deployment_runtime_security",
+        "shared_infrastructure_contracts",
+        "execution_isolation",
+        "data_security_integrity"
+      ]
+    },
+    {
+      "id": "wholesale-ui-kit-introduce",
+      "component": "wholesale-ui-kit",
+      "treatment": "introduce",
+      "requirementRefs": [
+        "R3",
+        "R5"
+      ],
+      "justification": "The brief asks for a warm copper-and-cream neighborhood cafe feel; a dedicated business page frame with app-name context and quick links lets new wholesale UI use the spec theme tokens without repurposing generic baseline layout components.",
+      "consequences": "Adds a small wholesale presentation component and CSS module under frontend/components/wholesale; it consumes runtime theme variables and does not alter the App Spec renderer.",
+      "paths": [
+        "frontend/components/wholesale/wholesale-page.tsx",
+        "frontend/components/wholesale/wholesale-page.module.css"
+      ]
+    },
+    {
+      "id": "wholesale-setup-flow-introduce",
+      "component": "wholesale-setup-flow",
+      "treatment": "introduce",
+      "requirementRefs": [
+        "R3",
+        "R5",
+        "R6"
+      ],
+      "justification": "The generic app record form edits one record at a time, while the brief requires two multi-row setup tables prefilled with current products and customers plus safe duplicate handling; a dedicated setup component with pure business helpers fits the requirement directly.",
+      "consequences": "Adds setup helpers, data and UI under frontend/features/wholesale and frontend/components/wholesale plus a static setup page; reads and writes use existing listAllAppRecords and createAppRecord services with no backend fork, records are never deleted, and existing records are skipped rather than updated.",
+      "paths": [
+        "frontend/features/wholesale/setup-data.ts",
+        "frontend/features/wholesale/setup.ts",
+        "frontend/components/wholesale/setup-form.tsx",
+        "frontend/components/wholesale/setup-form.module.css",
+        "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx"
+      ]
+    }
+  ]
+}

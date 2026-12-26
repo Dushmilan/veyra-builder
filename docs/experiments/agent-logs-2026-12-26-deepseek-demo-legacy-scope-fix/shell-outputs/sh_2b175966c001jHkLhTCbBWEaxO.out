@@ -1,0 +1,65 @@
+
+> frontend@0.1.0 build
+> next build
+
+▲ Next.js 16.5.0 (Turbopack)
+✓ Running next.config.ts took 25ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 380ms
+  Running TypeScript ...
+  Finished TypeScript in 2.4s ...
+  Collecting page data using 19 workers ...
+  Generating static pages using 19 workers (0/14) ...
+  Generating static pages using 19 workers (3/14) 
+  Generating static pages using 19 workers (6/14) 
+  Generating static pages using 19 workers (10/14) 
+✓ Generating static pages using 19 workers (14/14) in 353ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ƒ /
+├ ○ /_not-found
+├ ○ /account
+├ ○ /feedback
+├ ○ /forgot-password
+├ ○ /internal/feedback
+├ ○ /invitations/accept
+├ ƒ /lists/[listId]
+├ ○ /login
+├ ○ /orgs
+├ ƒ /orgs/[orgId]
+├ ƒ /orgs/[orgId]/app
+├ ƒ /orgs/[orgId]/app/[entityKey]
+├ ƒ /orgs/[orgId]/app/[entityKey]/[recordId]
+├ ƒ /orgs/[orgId]/app/setup
+├ ƒ /orgs/[orgId]/blocked
+├ ƒ /orgs/[orgId]/dashboard
+├ ƒ /orgs/[orgId]/docs
+├ ƒ /orgs/[orgId]/docs/[docId]
+├ ƒ /orgs/[orgId]/inbox
+├ ƒ /orgs/[orgId]/lists/[listId]
+├ ƒ /orgs/[orgId]/my-tasks
+├ ƒ /orgs/[orgId]/notification-settings
+├ ƒ /orgs/[orgId]/notifications
+├ ƒ /orgs/[orgId]/reports
+├ ƒ /orgs/[orgId]/search
+├ ƒ /orgs/[orgId]/settings
+├ ƒ /orgs/[orgId]/settings/fields
+├ ƒ /orgs/[orgId]/settings/templates
+├ ƒ /orgs/[orgId]/settings/workflows
+├ ƒ /orgs/[orgId]/tasks/[taskId]
+├ ƒ /orgs/[orgId]/timesheets
+├ ƒ /orgs/[orgId]/workload
+├ ƒ /orgs/[orgId]/workspaces/[workspaceId]
+├ ○ /orgs/new
+├ ○ /register
+├ ○ /reset-password
+├ ƒ /tasks/[taskId]
+├ ○ /verify-email
+└ ƒ /workspaces/[workspaceId]
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

@@ -1,0 +1,95 @@
+	ScopeFields    []string   `json:"scopeFields,omitempty"`
+	Field          string     `json:"field,omitempty"`
+	StartField     string     `json:"startField,omitempty"`
+	EndField       string     `json:"endField,omitempty"`
+	ResourceFields []string   `json:"resourceFields,omitempty"`
+}
+
+// Effect is a discriminated rule effect.
+type Effect struct {
+	Type           string         `json:"type"`
+	Field          string         `json:"field,omitempty"`
+	Value          any            `json:"value,omitempty"`
+	FromField      string         `json:"fromField,omitempty"`
+	Delta          *float64       `json:"delta,omitempty"`
+	DeltaFromField string         `json:"deltaFromField,omitempty"`
+	Entity         string         `json:"entity,omitempty"`
+	Data           map[string]any `json:"data,omitempty"`
+	TargetField    string         `json:"targetField,omitempty"`
+	SetValue       any            `json:"setValue,omitempty"`
+	Message        string         `json:"message,omitempty"`
+}
+
+// Condition is a recursive predicate expression.
+type Condition struct {
+	Field      string      `json:"field,omitempty"`
+	Op         string      `json:"op,omitempty"`
+	Value      any         `json:"value,omitempty"`
+	OtherField string      `json:"otherField,omitempty"`
+	All        []Condition `json:"all,omitempty"`
+	Any        []Condition `json:"any,omitempty"`
+	Not        *Condition  `json:"not,omitempty"`
+}
+
+// Dashboard is a read-only dashboard definition.
+type Dashboard struct {
+	Key   string `json:"key"`
+	Name  string `json:"name"`
+	Cards []Card `json:"cards"`
+}
+
+// Card is one dashboard card.
+type Card struct {
+	Key       string     `json:"key"`
+	Title     string     `json:"title"`
+	Type      string     `json:"type"`
+	Entity    string     `json:"entity"`
+	Aggregate string     `json:"aggregate,omitempty"`
+	Field     string     `json:"field,omitempty"`
+	Filter    *Condition `json:"filter,omitempty"`
+	Limit     int        `json:"limit,omitempty"`
+	View      string     `json:"view,omitempty"`
+}
+
+// Navigation is one navigation entry.
+type Navigation struct {
+	Label  string `json:"label"`
+	Entity string `json:"entity"`
+	Icon   string `json:"icon,omitempty"`
+}
+
+// String helper for descriptive messages.
+func (f *Field) String() string {
+	if f == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s (%s)", f.Key, f.Type)
+}
+backend/internal/appspec/domain/spec.go:72:	Dashboards  []Dashboard  `json:"dashboards"`
+backend/internal/appspec/domain/spec.go:253:// Dashboard is a read-only dashboard definition.
+backend/internal/appspec/domain/spec.go:257:	Cards []Card `json:"cards"`
+backend/internal/appspec/domain/spec.go:260:// Card is one dashboard card.
+backend/internal/appspec/http/appspec_integration_test.go:149:  "dashboards": [
+backend/internal/appspec/validator/validator_test.go:127:  "dashboards": [
+backend/internal/appspec/validator/validator_test.go:285:	  "dashboards": [{"key": "d", "name": "", "cards": [{"key": "c", "title": "", "type": "bad", "entity": "unknown", "aggregate": "bad", "limit": -1}]}],
+backend/internal/appspec/validator/validator_test.go:425:		{"dashboard dangling entity", func(d map[string]any) {
+backend/internal/appspec/validator/validator_test.go:426:			d["dashboards"].([]any)[0].(map[string]any)["cards"].([]any)[0].(map[string]any)["entity"] = "ghost"
+backend/internal/appspec/validator/validator_test.go:428:		{"dashboard dangling view", func(d map[string]any) {
+backend/internal/appspec/validator/validator_test.go:429:			d["dashboards"].([]any)[0].(map[string]any)["cards"].([]any)[2].(map[string]any)["view"] = "ghost"
+backend/internal/appspec/validator/validator_test.go:467:		"rules":       []any{}, "dashboards": []any{}, "navigation": []any{},
+backend/internal/appspec/validator/validator.go:26:	MaxCards         = 12
+backend/internal/appspec/validator/validator.go:183:		add("dashboards", fmt.Sprintf("at most %d dashboards are allowed", MaxDashboards))
+backend/internal/appspec/validator/validator.go:185:	dashboardKeys := map[string]bool{}
+backend/internal/appspec/validator/validator.go:188:		path := fmt.Sprintf("dashboards[%d]", i)
+backend/internal/appspec/validator/validator.go:190:			add(path+".key", "dashboard key is required and must be at most 64 characters")
+backend/internal/appspec/validator/validator.go:191:		} else if dashboardKeys[d.Key] {
+backend/internal/appspec/validator/validator.go:192:			add(path+".key", "duplicate dashboard key")
+backend/internal/appspec/validator/validator.go:194:			dashboardKeys[d.Key] = true
+backend/internal/appspec/validator/validator.go:196:		requireName(d.Name, path+".name", "dashboard name", add)
+backend/internal/appspec/validator/validator.go:197:		if len(d.Cards) > MaxCards {
+backend/internal/appspec/validator/validator.go:198:			add(path+".cards", fmt.Sprintf("at most %d cards are allowed per dashboard", MaxCards))
+backend/internal/appspec/validator/validator.go:201:		for j := range d.Cards {
+backend/internal/appspec/validator/validator.go:202:			c := &d.Cards[j]
+backend/internal/appspec/validator/validator.go:213:				add(cpath+".type", "card type must be metric or list")
+backend/internal/appspec/validator/validator.go:305:		if spec.Dashboards[i].Cards == nil {
+backend/internal/appspec/validator/validator.go:306:			spec.Dashboards[i].Cards = []domain.Card{}

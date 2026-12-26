@@ -1,0 +1,583 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
+import { useAppSpec } from "@/components/app/app-spec-context";
+import { Page, PageHeader } from "@/components/ui/layout";
+import { hasWholesaleEntities } from "@/features/wholesale/navigation";
+import styles from "./wholesale-page.module.css";
+
+export function WholesalePage({
+  orgId,
+  title,
+  description,
+  children,
+}: {
+  orgId: string;
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  const pathname = usePathname();
+  const { spec } = useAppSpec(orgId);
+  const appName = spec?.app?.name || "Copper Kettle Wholesale";
+  const wholesale = hasWholesaleEntities(spec);
+  const links = [
+    { href: `/orgs/${orgId}/app`, label: "Dashboard" },
+    ...(wholesale
+      ? [
+          {
+            href: `/orgs/${orgId}/app/wholesale_order`,
+            label: "Wholesale Orders",
+          },
+          {
+            href: `/orgs/${orgId}/app/wholesale_customer`,
+            label: "Wholesale Customers",
+          },
+          {
+            href: `/orgs/${orgId}/app/coffee_product`,
+            label: "Coffee Products",
+          },
+          { href: `/orgs/${orgId}/app/setup`, label: "Load Wholesale Data" },
+        ]
+      : [{ href: `/orgs/${orgId}/app/setup`, label: "Load Wholesale Data" }]),
+  ];
+
+  return (
+    <Page>
+      <div className={styles.frame} data-wholesale-theme="">
+        <PageHeader
+          eyebrow={appName}
+          title={title}
+          description={description}
+        />
+        <nav className={styles.quickLinks} aria-label="Wholesale navigation">
+          {links.map((link) => {
+            const active = pathname === link.href;
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                className={[
+                  styles.quickLink,
+                  active ? styles.quickLinkActive : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                aria-current={active ? "page" : undefined}
+              >
+                {link.label}
+              </Link>
+            );
+          })}
+        </nav>
+        {children}
+      </div>
+    </Page>
+  );
+}
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import type { Organization } from "../../lib/api/orgs";
+import type { SpaceNode } from "../../lib/api/navigation";
+import type { Workspace } from "../../lib/api/workspaces";
+import {
+  loadCollapsed,
+  loadFavorites,
+  saveCollapsed,
+  type PinnedList,
+} from "../../lib/list-prefs";
+import { can } from "../../lib/permissions";
+import { useNotificationsCount } from "../../lib/notifications-context";
+import { PlusIcon, FolderIcon, HomeIcon, LayersIcon, SettingsIcon, BoardIcon, ListIcon, BellIcon, ChevronDownIcon, ChevronRightIcon, StarIcon } from "../ui/icons";
+import { TextField } from "../ui/fields";
+import { useAppSpec } from "../app/app-spec-context";
+import {
+  hasWholesaleEntities,
+  wholesaleSetupHref,
+} from "../../features/wholesale/navigation";
+import styles from "./shell.module.css";
+
+function isActive(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function isExact(pathname: string, href: string): boolean {
+  return pathname === href;
+}
+
+export function Sidebar({
+  orgId,
+  org,
+  orgs,
+  workspaces,
+  trees,
+  treeErrors,
+  onNewTask,
+  navId,
+  open,
+  onNavigate,
+}: {
+  orgId: string;
+  org: Organization;
+  orgs: Organization[];
+  workspaces: Workspace[];
+  trees: Record<string, SpaceNode[]>;
+  treeErrors: string[];
+  onNewTask: () => void;
+  // E1 drawer wiring: the shell owns open state, the sidebar renders it.
+  // `open` is always true on desktop (hook reports not-mobile), so inert
+  // only ever engages on small viewports.
+  navId: string;
+  open: boolean;
+  onNavigate: () => void;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const homeHref = `/orgs/${orgId}`;
+  const myTasksHref = `/orgs/${orgId}/my-tasks`;
+  const inboxHref = `/orgs/${orgId}/inbox`;
+  const notificationsHref = `/orgs/${orgId}/notifications`;
+  const unread = useNotificationsCount();
+  const { spec: appSpec } = useAppSpec(orgId);
+  const appNavItems = appSpec
+    ? (Array.isArray(appSpec.navigation) && appSpec.navigation.length > 0
+        ? appSpec.navigation
+        : (Array.isArray(appSpec.entities) ? appSpec.entities : []).map((entity) => ({
+            label: entity.pluralName || entity.name,
+            entity: entity.key,
+          })))
+    : [];
+  const appHomeHref = `/orgs/${orgId}/app`;
+  const wholesaleSetupActive = hasWholesaleEntities(appSpec);
+  const wholesaleSetupLink = wholesaleSetupHref(orgId);
+  const dashboardHref = `/orgs/${orgId}/dashboard`;
+  const reportsHref = `/orgs/${orgId}/reports`;
+  const workloadHref = `/orgs/${orgId}/workload`;
+  const blockedHref = `/orgs/${orgId}/blocked`;
+  const timesheetsHref = `/orgs/${orgId}/timesheets`;
+  const docsHref = `/orgs/${orgId}/docs`;
+  const settingsHref = `/orgs/${orgId}/settings`;
+  // Same gate as the settings landing page itself (mayManage), so the link
+  // never leads somewhere the viewer cannot open.
+  const mayManage = can(org.role ?? "", "update", "organization");
+
+  // A8: per-workspace collapse persisted per org; list filter input appears
+  // once the tree is large enough to need it. A9: starred lists.
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() =>
+    loadCollapsed(orgId),
+  );
+  const [filter, setFilter] = useState("");
+  // Remounts per org (org-shell keys by orgId), so lazy init is enough.
+  const [favorites] = useState<PinnedList[]>(() => loadFavorites(orgId));
+
+  function toggleWorkspace(workspaceId: string): void {
+    setCollapsed((prev) => {
+      const next = { ...prev, [workspaceId]: !prev[workspaceId] };
+      saveCollapsed(orgId, next);
+      return next;
+    });
+  }
+
+  const totalLists = workspaces.reduce((count, workspace) => {
+    const spaces = trees[workspace.id] ?? [];
+    return (
+      count +
+      spaces.reduce(
+        (spaceCount, space) =>
+          spaceCount +
+          space.lists.length +
+          space.folders.reduce((folderCount, folder) => folderCount + folder.lists.length, 0),
+        0,
+      )
+    );
+  }, 0);
+  const query = filter.trim().toLowerCase();
+
+  function matchesName(name: string): boolean {
+    return query === "" || name.toLowerCase().includes(query);
+  }
+
+  return (
+    <aside
+      id={navId}
+      data-open={open ? "true" : "false"}
+      inert={!open}
+      className={styles.sidebar}
+      aria-label={`${org.name} navigation`}
+      onClick={(event) => {
+        // Drawer follows navigation: any in-sidebar link closes it.
+        if ((event.target as HTMLElement | null)?.closest("a")) onNavigate();
+      }}
+    >
+      <div className={styles.orgSwitcher}>
+        <label className={styles.orgSwitcherLabel} htmlFor="org-switcher">
+          Organization
+        </label>
+        <select
+          id="org-switcher"
+          data-testid="org-switcher"
+          className={styles.orgSelect}
+          value={orgId}
+          onChange={(event) => router.push(`/orgs/${event.target.value}`)}
+        >
+          {orgs.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <nav className={styles.sidebarSection} data-testid="nav-tree">
+        <span className={styles.sectionLabel}>Home</span>
+        <button type="button" className={styles.navItem} onClick={onNewTask}>
+          <PlusIcon size={15} className={styles.navIcon} />
+          New task
+          <kbd>C</kbd>
+        </button>
+        <Link
+          href={homeHref}
+          className={[styles.navItem, isExact(pathname, homeHref) ? styles.navItemActive : ""]
+            .filter(Boolean)
+            .join(" ")}
+          aria-current={isExact(pathname, homeHref) ? "page" : undefined}
+        >
+          <HomeIcon size={15} className={styles.navIcon} />
+          Home
+        </Link>
+        <Link
+          href={myTasksHref}
+          className={[styles.navItem, isActive(pathname, myTasksHref) ? styles.navItemActive : ""]
+            .filter(Boolean)
+            .join(" ")}
+          aria-current={isActive(pathname, myTasksHref) ? "page" : undefined}
+        >
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  ApiRequestError,
+  getOrganization,
+  getWorkspaceTree,
+  listOrganizations,
+  listWorkspaces,
+  messageFor,
+  type Organization,
+  type SpaceNode,
+  type Workspace,
+} from "../../lib/api";
+import { OrgProvider, type CaptureSeed } from "../../lib/org-context";
+import { useNotificationsContext } from "../../lib/notifications-context";
+import { useIsMobile } from "../../lib/use-is-mobile";
+import { can } from "../../lib/permissions";
+import { LinkButton } from "../ui/button";
+import { ErrorState, Loading } from "../ui/states";
+import { QuickCapture } from "../capture/quick-capture";
+import { AriaLive } from "../ui/aria-live";
+import { CommandPalette, OPEN_PALETTE_EVENT } from "./command-palette";
+import { useNavUi } from "./nav-ui";
+import { ShortcutsDialog } from "./shortcuts-dialog";
+import { Sidebar } from "./sidebar";
+import { AppSpecProvider } from "../app/app-spec-context";
+import styles from "./shell.module.css";
+
+interface NavData {
+  workspaces: Workspace[];
+  orgs: Organization[];
+  trees: Record<string, SpaceNode[]>;
+  treeErrors: string[];
+}
+
+// Pure data fetch: no state updates, so both the mount effect and an explicit
+// refresh can share it. A failing tree is recorded instead of being silently
+// rendered as "no spaces yet".
+async function fetchNavData(orgId: string): Promise<NavData> {
+  const [workspaces, orgs] = await Promise.all([
+    listWorkspaces(orgId),
+    listOrganizations(),
+  ]);
+  const trees: Record<string, SpaceNode[]> = {};
+  const treeErrors: string[] = [];
+  await Promise.all(
+    workspaces.map(async (workspace) => {
+      try {
+        trees[workspace.id] = await getWorkspaceTree(orgId, workspace.id);
+      } catch {
+        trees[workspace.id] = [];
+        treeErrors.push(workspace.id);
+      }
+    }),
+  );
+  return { workspaces, orgs, trees, treeErrors };
+}
+
+// NotificationAnnouncer renders the shared live region for SSE arrivals.
+// It must mount inside NotificationsProvider (OrgShell always is, via
+// AppFrame) and stay mounted so message changes are announced.
+function NotificationAnnouncer() {
+  const { announcement } = useNotificationsContext();
+  return <AriaLive message={announcement} />;
+}
+
+export function OrgShell({
+  orgId,
+  children,
+}: {
+  orgId: string;
+  children: ReactNode;
+}) {
+  const [org, setOrg] = useState<Organization | null>(null);
+  const [nav, setNav] = useState<NavData>({
+    workspaces: [],
+    orgs: [],
+    trees: {},
+    treeErrors: [],
+  });
+  const [state, setState] = useState<"loading" | "ready" | "not_found" | "error">(
+    "loading",
+  );
+  const [errorText, setErrorText] = useState("");
+  // Every navigation load takes a ticket; only the newest ticket may write.
+  // Without this, a slow mount fetch can land after a post-mutation refresh and
+  // replace fresh data with its older snapshot.
+  const navTicket = useRef(0);
+
+  const loadNav = useCallback(async () => {
+    const ticket = ++navTicket.current;
+    const data = await fetchNavData(orgId);
+    if (ticket !== navTicket.current) return;
+    setNav(data);
+  }, [orgId]);
+
+  useEffect(() => {
+    let active = true;
+    const ticket = ++navTicket.current;
+    getOrganization(orgId)
+      .then(async (nextOrg) => ({ org: nextOrg, nav: await fetchNavData(orgId) }))
+      .then((loaded) => {
+        if (!active || ticket !== navTicket.current) return;
+        setOrg(loaded.org);
+        setNav(loaded.nav);
+        setState("ready");
+      })
+      .catch((err: unknown) => {
+        if (!active || ticket !== navTicket.current) return;
+        if (err instanceof ApiRequestError && err.kind === "not_found") {
+          setState("not_found");
+          return;
+        }
+        setErrorText(messageFor(err));
+        setState("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [orgId]);
+
+  const refreshNav = useCallback(async () => {
+    await loadNav();
+  }, [loadNav]);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureSeed, setCaptureSeed] = useState<CaptureSeed | null>(null);
+  function openCapture(seed?: CaptureSeed) {
+    setCaptureSeed(seed ?? null);
+    setCaptureOpen(true);
+  }
+  function closeCapture() {
+    setCaptureOpen(false);
+    setCaptureSeed(null);
+  }
+  const mayCapture = can(org?.role ?? "", "create", "task");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  // E1: off-canvas drawer on small viewports. `open` passed to the sidebar
+  // is always true on desktop, so the drawer only engages below 960px.
+  // Drawer state lives in NavUiProvider: the toggle renders inside the
+  // AppFrame header (banner landmark) while this component owns the
+  // open/close effects below.
+  const { navOpen, setNavOpen, navId, toggleRef } = useNavUi();
+  const isMobile = useIsMobile();
+  const pathname = usePathname();
+  const router = useRouter();
+  const wasOpenRef = useRef(false);
+
+  // Any route change (sidebar link, org switch, search) closes the drawer.
+  // Guarded by a pathname ref so toggling the drawer open does not close
+  // it again: the effect must react to navigation, not to navOpen itself.
+  const prevPathnameRef = useRef(pathname);
+  useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      if (navOpen) setNavOpen(false);
+    }
+  }, [pathname, navOpen, setNavOpen]);
+
+  useEffect(() => {
+    if (!isMobile || !navOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setNavOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isMobile, navOpen, setNavOpen]);
+
+  // Move focus into the drawer on open; hand it back to the toggle on
+  // close, but only when focus was inside the drawer (route-change closes
+  // leave the new page's own focus alone).
+  useEffect(() => {
+    if (!isMobile) return;
+    if (navOpen) {
+      wasOpenRef.current = true;
+      document
+        .getElementById(navId)
+        ?.querySelector<HTMLElement>("a, button, select, input")
+        ?.focus();
+    } else if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body || document.getElementById(navId)?.contains(active)) {
+        toggleRef.current?.focus();
+      }
+    }
+  }, [isMobile, navOpen, navId, toggleRef]);
+
+  // F1/F2: ⌘K/Ctrl-K opens the command palette (Quick Capture moved to
+  // `c`); `?` opens shortcut help; `g h`/`g i` jump to Home/Inbox. Typing
+  // in a field never triggers single-key shortcuts.
+  useEffect(() => {
+    let pendingG: number | null = null;
+    function isTyping(target: EventTarget | null) {
+      return (
+        target instanceof HTMLElement &&
+        target.closest("input, textarea, select, [contenteditable='true']") !== null
+import type { AppTheme } from "./api/app";
+
+export type { AppTheme };
+
+type HexColor = string;
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+function isValidTheme(theme: AppTheme | null | undefined): theme is AppTheme {
+  if (!theme || typeof theme !== "object" || !theme.palette) return false;
+  for (const mode of ["light", "dark"] as const) {
+    const palette = theme.palette[mode];
+    if (!palette || typeof palette !== "object") return false;
+    for (const key of [
+      "background",
+      "surface",
+      "text",
+      "textMuted",
+      "accent",
+      "accentForeground",
+      "border",
+    ] as const) {
+      const value = palette[key] as unknown;
+      if (typeof value !== "string" || !HEX_COLOR.test(value)) return false;
+    }
+  }
+  return true;
+}
+
+const RADII: Record<string, [string, string, string, string]> = {
+  sharp: ["0px", "2px", "4px", "6px"],
+  soft: ["2px", "6px", "10px", "14px"],
+  rounded: ["6px", "10px", "16px", "22px"],
+};
+
+const SPACING: Record<string, [string, string, string, string, string, string, string, string, string, string]> = {
+  compact: ["2px", "6px", "10px", "12px", "18px", "24px", "30px", "36px", "48px", "72px"],
+  comfortable: ["4px", "8px", "12px", "16px", "24px", "32px", "40px", "48px", "64px", "96px"],
+  spacious: ["4px", "10px", "16px", "20px", "30px", "40px", "50px", "60px", "80px", "112px"],
+};
+
+const SANS_STACK =
+  'var(--font-geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif)';
+const SERIF_STACK =
+  'Georgia, "Times New Roman", serif';
+const DISPLAY_SERIF_STACK =
+  'var(--font-instrument-serif, Georgia, "Times New Roman", serif)';
+const MONO_STACK =
+  'var(--font-geist-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)';
+
+function typographyVars(typography: string | undefined): string[] {
+  const mode = typography === "sans" || typography === "serif" ? typography : "mixed";
+  const ui = mode === "serif" ? SERIF_STACK : SANS_STACK;
+  const display =
+    mode === "sans" ? (SANS_STACK) : mode === "serif" ? SERIF_STACK : DISPLAY_SERIF_STACK;
+  return [
+    `--font-ui: ${ui}`,
+    `--font-sans: ${ui}`,
+    `--font-display: ${display}`,
+    `--font-mono: ${MONO_STACK}`,
+  ];
+}
+
+function paletteDeclarations(palette: AppTheme["palette"]["light"]): string[] {
+  const hex = (value: HexColor) => value.toLowerCase();
+  const bg = hex(palette.background);
+  const surface = hex(palette.surface);
+  const text = hex(palette.text);
+  const muted = hex(palette.textMuted);
+  const accent = hex(palette.accent);
+  const onAccent = hex(palette.accentForeground);
+  const border = hex(palette.border);
+  return [
+    `--bg: ${bg}`,
+    `--canvas: ${bg}`,
+    `--surface: ${surface}`,
+    `--surface-raised: ${surface}`,
+    `--surface-muted: color-mix(in srgb, ${surface} 86%, ${bg})`,
+    `--paper: ${surface}`,
+    `--text: ${text}`,
+    `--ink: ${text}`,
+    `--text-soft: ${text}`,
+    `--text-muted: ${muted}`,
+    `--graphite: ${muted}`,
+    `--graphite-soft: ${muted}`,
+    `--border: ${border}`,
+    `--rule: ${border}`,
+    `--border-strong: ${border}`,
+    `--border-control: ${border}`,
+    `--accent: ${accent}`,
+    `--accent-hover: ${accent}`,
+    `--accent-text: ${accent}`,
+    `--accent-ink: ${accent}`,
+    `--accent-soft: color-mix(in srgb, ${accent} 16%, ${surface})`,
+    `--focus: ${accent}`,
+    `--event-mark: ${accent}`,
+    `--on-accent: ${onAccent}`,
+  ];
+}
+
+/**
+ * Builds scoped CSS custom-property overrides for a customer app.theme.
+ * Returns empty string when no valid theme is present. Only validated hex
+ * colors and fixed enum values are emitted, so spec data cannot inject CSS.
+ */
+export function appThemeCss(theme: AppTheme | null | undefined): string {
+  if (!isValidTheme(theme)) return "";
+  const radius = RADII[theme.radius ?? "soft"] ?? RADII.soft!;
+  const spacing = SPACING[theme.density ?? "comfortable"] ?? SPACING.comfortable!;
+  const layout = [
+    `--radius-xs: ${radius[0]}`,
+    `--radius-sm: ${radius[1]}`,
+    `--radius-md: ${radius[2]}`,
+    `--radius-lg: ${radius[3]}`,
+    ...spacing.map((value, index) => `--space-${index + 1}: ${value}`),
+    ...typographyVars(theme.typography),
+  ];
+  const light = [...paletteDeclarations(theme.palette.light), ...layout].join("; ");
+  const dark = paletteDeclarations(theme.palette.dark).join("; ");
+  return [
+    `[data-app-theme] { ${light}; }`,
+    `[data-theme="dark"] [data-app-theme] { ${dark}; }`,
+  ].join("\n");
+}

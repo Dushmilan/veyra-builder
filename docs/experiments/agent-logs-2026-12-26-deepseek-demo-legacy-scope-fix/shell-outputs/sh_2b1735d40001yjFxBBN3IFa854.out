@@ -1,0 +1,146 @@
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "next": "16.5.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^20.17.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.0",
+    "jsdom": "^31.2.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
+====
+{
+  "schema": "veyra-architecture-decisions-1",
+  "policyVersion": "1.0.0",
+  "baselineRef": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+  "decisions": [
+    {
+      "id": "app-spec-runtime-retain",
+      "component": "app_spec_runtime",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R1",
+        "R5",
+        "R6"
+      ],
+      "justification": "The protected App Spec v1 runtime, generic entity and dashboard renderer, apply API and AppThemeStyle already provide the table views, open-orders dashboard, workflow UI and theme-token injection needed by the brief; only declarative data needs to be supplied.",
+      "consequences": "No changes to runtime, API client or app renderer files; the new preview consumes existing services and canonical app-spec inputs, preserving platform service compatibility.",
+      "paths": [
+        "frontend/lib/app/**",
+        "frontend/lib/api/app.ts",
+        "frontend/components/app/**"
+      ],
+      "protectedInvariants": [
+        "platform_service_contracts"
+      ]
+    },
+    {
+      "id": "wholesale-app-spec-introduce",
+      "component": "wholesale-app-spec",
+      "treatment": "introduce",
+      "requirementRefs": [
+        "R1",
+        "R2",
+        "R5"
+      ],
+      "justification": "Copper Kettle Wholesale is fully described by a small declarative App Spec v1 document, deterministic setup seed and architecture record; expressing the domain there avoids backend or runtime forks.",
+      "consequences": "Creates app-spec canonical files only; the platform apply path remains non-destructive and append-only, and no obsolete wholesale domain feature needs removal.",
+      "paths": [
+        "app-spec/app.json",
+        "app-spec/seed.json",
+        "app-spec/architecture.json"
+      ]
+    },
+    {
+      "id": "baseline-collaboration-ui-retain",
+      "component": "baseline_collaboration_ui",
+      "treatment": "retain",
+      "requirementRefs": [
+        "R1",
+        "R6"
+      ],
+      "justification": "Generic tasks, docs, lists, reports, timesheets and inbox are outside the wholesale brief but are shared baseline routes; leaving them untouched avoids unrelated removals while the wholesale App Spec navigation exposes only requested entities.",
+      "consequences": "No collaboration UI files are modified; wholesale users navigate the requested entities and setup flow through app-spec navigation and the conditional setup entry.",
+      "paths": [
+        "frontend/components/org/**",
+        "frontend/components/docs/**",
+        "frontend/components/views/**"
+      ]
+    },
+    {
+      "id": "navigation-shell-setup-entry",
+====
+frontend/components/wholesale:
+setup-form.module.css
+setup-form.tsx
+wholesale-page.module.css
+wholesale-page.tsx
+
+frontend/features/wholesale:
+navigation.ts
+setup-data.ts
+setup.ts
+frontend/components/veyra-preview-overlay.test.ts
+frontend/components/ui/badge.test.ts
+frontend/components/ui/toast.test.ts
+frontend/components/views/TaskCalendar.test.tsx
+frontend/components/views/DependencyChips.test.tsx
+frontend/node_modules/tsconfig-paths/src/__tests__/try-path.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/match-path-sync.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/match-path-async.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/filesystem.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/config-loader.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/mapping-entry.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/tsconfig-loader.test.ts
+frontend/node_modules/tsconfig-paths/lib/__tests__/match-path-sync.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/try-path.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/config-loader.test.js
+frontend/node_modules/tsconfig-paths/lib/__tests__/match-path-async.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/config-loader.test.js.map
+frontend/node_modules/tsconfig-paths/lib/__tests__/tsconfig-loader.test.js
+frontend/node_modules/tsconfig-paths/lib/__tests__/config-loader.test.d.ts
+frontend/node_modules/tsconfig-paths/lib/__tests__/try-path.test.d.ts
+====
+import type { AppTheme } from "@/lib/api/app";
+import { appThemeCss } from "@/lib/app-theme";
+
+/** Injects the org app.theme CSS variables scoped to [data-app-theme]. */
+export function AppThemeStyle({ theme }: { theme?: AppTheme | null }) {
+  const css = appThemeCss(theme);
+  if (!css) return null;
+  return (
+    <style data-testid="app-theme-style" data-app-theme-style="">
+      {css}
+    </style>
+  );
+}
+====
+frontend/app/globals.css:10:  --bg: #f4f0e6;
+frontend/app/globals.css:106:  --bg: #161311;
+frontend/lib/app-theme.ts:74:    `--bg: ${bg}`,

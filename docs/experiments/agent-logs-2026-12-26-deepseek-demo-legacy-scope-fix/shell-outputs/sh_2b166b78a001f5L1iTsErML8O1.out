@@ -1,0 +1,29 @@
+      ],
+      "views": [
+        { "key": "tasks_table", "name": "Tasks", "type": "table", "columns": ["title", "progress"] }
+      ]
+    },
+    {
+      "key": "order",
+      "name": "Order",
+      "pluralName": "Orders",
+      "icon": "receipt",
+      "titleField": "code",
+      "fields": [
+        { "key": "code", "label": "Order code", "type": "text", "required": true, "constraints": { "minLength": 2, "maxLength": 24 } },
+        { "key": "customer", "label": "Customer", "type": "relation", "required": true, "relation": { "entity": "customer" } },
+        { "key": "featured_task", "label": "Featured task", "type": "relation", "relation": { "entity": "kitchen_task" } },
+        { "key": "notes", "label": "Notes", "type": "long_text" },
+        { "key": "summary", "label": "Summary", "type": "text", "constraints": { "maxLength": 200 } },
+        { "key": "total", "label": "Total", "type": "currency", "required": true, "constraints": { "min": 0 } },
+        { "key": "discount", "label": "Discount %", "type": "number", "default": 0, "constraints": { "min": 0, "max": 100 } },
+        { "key": "points", "label": "Points", "type": "number", "default": 0 },
+        { "key": "rush", "label": "Rush", "type": "boolean", "default": false },
+        { "key": "placed_on", "label": "Placed on", "type": "date" },
+        { "key": "placed_at", "label": "Placed at", "type": "datetime" },
+        { "key": "cashier", "label": "Cashier", "type": "user" }
+      ],
+      "workflow": {
+        "field": "status",
+        "initial": "new",
+        "states": [

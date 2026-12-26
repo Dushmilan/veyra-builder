@@ -1,0 +1,198 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+import type { AppEntity, AppSpec } from "@/lib/api/app";
+import { useOrgMembers } from "@/lib/use-org-members";
+import type { FieldFormatContext } from "@/lib/app/format";
+import { recordTitle } from "@/lib/app/records";
+import { loadEntityRecords } from "./entity-records-cache";
+
+interface RelationLabelsState {
+  key: string;
+  labels: Record<string, Record<string, string>>;
+}
+
+// Loads the record titles for relation fields so values render as linked
+// titles instead of raw UUIDs. Bounded to the first pages of each target
+// entity; unknown ids fall back to the id itself.
+export function useFieldFormatContext(
+  orgId: string,
+  spec: AppSpec,
+  entity: AppEntity,
+): FieldFormatContext {
+  const { members } = useOrgMembers(orgId);
+  const targetKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const field of entity.fields) {
+      if (field.type === "relation" && field.relation?.entity) {
+        keys.add(field.relation.entity);
+      }
+    }
+    return [...keys].sort();
+  }, [entity.fields]);
+  const targetKey = targetKeys.join(",");
+  const [state, setState] = useState<RelationLabelsState>({
+    key: "",
+    labels: {},
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    if (targetKeys.length === 0) {
+      void Promise.resolve().then(() => {
+        if (!cancelled) setState({ key: targetKey, labels: {} });
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    Promise.all(
+      targetKeys.map(async (entityKey) => {
+        try {
+          const records = await loadEntityRecords(orgId, entityKey, 300);
+          const target = spec.entities.find((item) => item.key === entityKey);
+          const labels: Record<string, string> = {};
+          for (const record of records) {
+            labels[record.id] = recordTitle(target, record);
+          }
+          return [entityKey, labels] as const;
+        } catch {
+          return [entityKey, {} as Record<string, string>] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      const labels: Record<string, Record<string, string>> = {};
+      for (const [entityKey, map] of entries) labels[entityKey] = map;
+      setState({ key: targetKey, labels });
+    });
+    return () => {
+      cancelled = true;
+    };
+    // targetKeys is derived from targetKey; spec is stable for one app spec.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orgId, targetKey, spec]);
+
+  const relationLabels = useMemo(
+    () => (state.key === targetKey ? state.labels : {}),
+    [state, targetKey],
+  );
+  const memberLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    for (const member of members) {
+      const label = member.name.trim() || member.email.trim() || member.user_id;
+      labels[member.user_id] = label;
+    }
+    return labels;
+  }, [members]);
+
+  return useMemo(
+    () => ({
+      currency: spec.app?.currency,
+      timezone: spec.app?.timezone,
+      relationLabels,
+      memberLabels,
+    }),
+    [
+      spec.app?.currency,
+      spec.app?.timezone,
+      relationLabels,
+      memberLabels,
+    ],
+  );
+}
+// Pure formatting helpers for generic App Spec record values. Kept separate
+// from components so list/detail/board/dashboard render consistently and the
+// behaviour is unit-testable without a DOM.
+import type { AppField } from "@/lib/api/app";
+import { formatDay, formatDateTime, toDateInputValue } from "@/lib/views/dates";
+
+export interface FieldFormatContext {
+  currency?: string;
+  timezone?: string;
+  /** entityKey -> recordID -> record title */
+  relationLabels?: Record<string, Record<string, string>>;
+  /** userID -> display name/email */
+  memberLabels?: Record<string, string>;
+}
+
+export function isEmptyValue(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) return value.length === 0;
+  return false;
+}
+
+export function numericValue(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+export function formatNumber(value: number): string {
+  return new Intl.NumberFormat("en-US").format(value);
+}
+
+export function formatCurrency(value: number, currency: string | undefined): string {
+  const code = (currency || "USD").trim().toUpperCase();
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: code,
+    }).format(value);
+  } catch {
+    return `${code} ${formatNumber(value)}`;
+  }
+}
+
+function parseDateValue(value: unknown): Date | null {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+          placeholder={`Search ${targetEntity?.pluralName ?? targetKey}…`}
+          aria-label={`Search ${field.label} options`}
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+        {loading ? (
+          <p className={ui.hint}>Loading {targetEntity?.pluralName ?? targetKey}…</p>
+        ) : error ? (
+          <p className={ui.fieldError} role="alert">
+            {error}
+          </p>
+        ) : matching.length === 0 ? (
+          <p className={ui.hint}>
+            {records.length === 0 ? "No records available." : "No matching records."}
+          </p>
+        ) : (
+          <div
+            className={styles.multiList}
+            role="group"
+            aria-label={field.label}
+          >
+            {matching.map((record) => (
+              <label key={record.id} className={styles.checkRow}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(record.id)}
+                  onChange={() => toggle(record.id)}
+                />
+                <span>{recordTitle(targetEntity, record)}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        {selected.length > 0 ? (
+          <p className={ui.hint}>{selected.length} selected</p>
+        ) : null}
+      </div>
+    );
+  }
+
+10:import { useOrgMembers } from "@/lib/use-org-members";
+27:import { useEntityRecords } from "./entity-records-cache";
+51:  const { records, loading, error } = useEntityRecords(orgId, targetKey, 300);
+454:  const { members, loading: membersLoading } = useOrgMembers(orgId);

@@ -1,0 +1,34 @@
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v4.1.12 /root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy-scope-fix/legacy/data/worktrees/bench-legacy/frontend
+
+ ❯ components/wholesale/wholesale-customers-view.test.tsx (0 test)
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  components/wholesale/wholesale-customers-view.test.tsx [ components/wholesale/wholesale-customers-view.test.tsx ]
+Error: [vitest] There was an error when mocking a module. If you are using "vi.mock" factory, make sure there are no top level variables inside, since this call is hoisted to top of the file. Read more: https://vitest.dev/api/vi.html#vi-mock
+ ❯ components/wholesale/wholesale-customers-view.tsx:7:1
+      5| import { useCallback, useEffect, useMemo, useRef, useState } from "rea…
+      6| import type { AppEntity, AppRecord, AppSpec, AppView } from "@/lib/api…
+      7| import { listAppRecords } from "@/lib/api/app";
+       | ^
+      8| import { messageFor } from "@/lib/api/client";
+      9| import { applyFilters, sortRecords } from "@/lib/app/records";
+ ❯ components/wholesale/wholesale-customers-view.test.tsx:22:1
+
+Caused by: ReferenceError: Cannot access 'listAppRecords' before initialization
+ ❯ components/wholesale/wholesale-customers-view.test.tsx:10:23
+ ❯ components/wholesale/wholesale-customers-view.tsx:7:1
+ ❯ components/wholesale/wholesale-customers-view.test.tsx:22:1
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 3 passed (4)
+      Tests  10 passed (10)
+   Start at  08:26:31
+   Duration  1.58s (transform 132ms, setup 0ms, import 188ms, tests 42ms, environment 796ms)
+

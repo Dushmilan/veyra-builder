@@ -1,0 +1,188 @@
+import { describe, expect, it } from "vitest";
+import { appThemeCss, type AppTheme } from "./app-theme";
+
+const theme: AppTheme = {
+  palette: {
+    light: {
+      background: "#f4f8f4",
+      surface: "#ffffff",
+      text: "#10261b",
+      textMuted: "#4b6255",
+      accent: "#0b6b4f",
+      accentForeground: "#ffffff",
+      border: "#c8d8cf",
+    },
+    dark: {
+      background: "#0b1410",
+      surface: "#13211a",
+      text: "#eaf4ee",
+      textMuted: "#a9bbaf",
+      accent: "#5ac89f",
+      accentForeground: "#04140d",
+      border: "#2a3e33",
+    },
+  },
+  typography: "mixed",
+  density: "comfortable",
+  radius: "soft",
+};
+
+describe("appThemeCss", () => {
+  it("returns no CSS without a theme", () => {
+    expect(appThemeCss(null)).toBe("");
+    expect(appThemeCss(undefined)).toBe("");
+  });
+
+  it("scopes light tokens to the org shell and dark tokens under data-theme=dark", () => {
+    const css = appThemeCss(theme);
+    expect(css).toContain("[data-app-theme]");
+    expect(css).toContain('[data-theme="dark"] [data-app-theme]');
+    expect(css).toContain("--bg: #f4f8f4");
+    expect(css).toContain("--surface: #ffffff");
+    expect(css).toContain("--text: #10261b");
+    expect(css).toContain("--accent: #0b6b4f");
+    expect(css).toContain("--on-accent: #ffffff");
+    expect(css).toContain("--border: #c8d8cf");
+    expect(css).toContain("--bg: #0b1410");
+    expect(css).toContain("--accent: #5ac89f");
+    expect(css).toContain("--on-accent: #04140d");
+  });
+
+  it("varies radii, spacing, and typography by theme enums", () => {
+    const sharpCompact = appThemeCss({
+      ...theme,
+      typography: "sans",
+      density: "compact",
+      radius: "sharp",
+    });
+    const roundedSpacious = appThemeCss({
+      ...theme,
+      typography: "serif",
+      density: "spacious",
+      radius: "rounded",
+    });
+    expect(sharpCompact).not.toEqual(roundedSpacious);
+    expect(sharpCompact).toContain("--radius-md: 4px");
+    expect(roundedSpacious).toContain("--radius-md: 16px");
+    expect(sharpCompact).toContain("--space-5: 18px");
+    expect(roundedSpacious).toContain("--space-5: 30px");
+    expect(sharpCompact).toMatch(/--font-ui: [^;]*sans-serif/);
+    expect(roundedSpacious).toMatch(/--font-ui: Georgia/);
+  });
+
+  it("rejects malformed colors instead of emitting injected CSS", () => {
+    const bad = appThemeCss({
+      ...theme,
+      palette: {
+        ...theme.palette,
+        light: {
+          ...theme.palette.light,
+          background: "#fff; } body { display: none",
+        },
+      },
+    });
+    expect(bad).toBe("");
+  });
+});
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { statusMark } from "./design";
+
+/* The theme tokens live in app/globals.css; these tests read that file
+   directly so a palette change that breaks legibility fails the suite. */
+
+const css = readFileSync(path.resolve(__dirname, "../app/globals.css"), "utf8");
+
+function themeBlock(selector: string): Map<string, string> {
+  const start = css.indexOf(selector);
+  if (start === -1) throw new Error(`selector ${selector} not found in globals.css`);
+
+  let depth = 0;
+  let bodyStart = -1;
+  for (let i = start; i < css.length; i += 1) {
+    if (css[i] === "{") {
+      if (depth === 0) bodyStart = i + 1;
+      depth += 1;
+    } else if (css[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return parseTokens(css.slice(bodyStart, i));
+      }
+    }
+  }
+  throw new Error(`unbalanced braces in ${selector} block`);
+}
+
+function parseTokens(body: string): Map<string, string> {
+  const tokens = new Map<string, string>();
+  // Comments are not separated by semicolons, so strip them first;
+  // otherwise a token after a comment never parses as its own declaration.
+  for (const declaration of body.replace(/\/\*[\s\S]*?\*\//g, "").split(";")) {
+    const match = declaration.match(/^\s*(--[\w-]+)\s*:\s*([^;]+?)\s*$/);
+    if (match) tokens.set(match[1], match[2]);
+  }
+  return tokens;
+}
+
+function token(block: Map<string, string>, name: string): string {
+  const value = block.get(name);
+  if (!value) throw new Error(`token ${name} is not defined`);
+  return value;
+}
+
+function luminance(hex: string): number {
+  const channels = hex
+    .replace("#", "")
+    .slice(0, 6)
+    .match(/.{2}/g)
+    ?.map((pair) => Number.parseInt(pair, 16) / 255);
+  if (!channels || channels.length !== 3) {
+    throw new Error(`${hex} is not a 6-digit hex colour`);
+  }
+  const [r, g, b] = channels.map((c) =>
+    c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
+  );
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(foreground: string, background: string): number {
+  const [light, dark] = [luminance(foreground), luminance(background)].sort(
+    (a, b) => b - a,
+  );
+  return (light + 0.05) / (dark + 0.05);
+}
+
+function expectContrast(
+  block: Map<string, string>,
+  foreground: string,
+  background: string,
+  minimum: number,
+) {
+  const ratio = contrast(token(block, foreground), token(block, background));
+  expect(ratio, `${foreground} on ${background}`).toBeGreaterThanOrEqual(minimum);
+}
+
+const light = themeBlock(":root");
+grep: frontend/node_modules/@rolldown/binding-linux-x64-gnu/rolldown-binding.linux-x64-gnu.node: binary file matches
+grep: frontend/node_modules/@rolldown/binding-linux-x64-musl/rolldown-binding.linux-x64-musl.node: binary file matches
+app-spec/architecture.json:27:      "id": "wholesale-app-spec-introduce",
+app-spec/architecture.json:28:      "component": "wholesale-app-spec",
+app-spec/architecture.json:36:      "consequences": "Creates app-spec canonical files only; the platform apply path remains non-destructive and append-only, and no obsolete wholesale domain feature needs removal.",
+app-spec/architecture.json:51:      "justification": "Generic tasks, docs, lists, reports, timesheets and inbox are outside the wholesale brief but are shared baseline routes; leaving them untouched avoids unrelated removals while the wholesale App Spec navigation exposes only requested entities.",
+app-spec/architecture.json:52:      "consequences": "No collaboration UI files are modified; wholesale users navigate the requested entities and setup flow through app-spec navigation and the conditional setup entry.",
+app-spec/architecture.json:68:      "consequences": "Sidebar gains one conditional link and uses a pure wholesale-spec predicate; shell authentication, organization context and generic navigation remain unchanged.",
+app-spec/architecture.json:71:        "frontend/features/wholesale/navigation.ts"
+app-spec/architecture.json:81:      "justification": "Organization creation, settings and onboarding are platform-owned flows outside the wholesale customization brief.",
+app-spec/architecture.json:95:      "justification": "Sign-in, sessions, identity and permission checks are protected platform responsibilities and are unaffected by the wholesale setup flow.",
+app-spec/architecture.json:150:      "id": "wholesale-ui-kit-introduce",
+app-spec/architecture.json:151:      "component": "wholesale-ui-kit",
+app-spec/architecture.json:157:      "justification": "The brief asks for a warm copper-and-cream neighborhood cafe feel; a dedicated business page frame with app-name context and quick links lets new wholesale UI use the spec theme tokens without repurposing generic baseline layout components.",
+app-spec/architecture.json:158:      "consequences": "Adds a small wholesale presentation component and CSS module under frontend/components/wholesale; it consumes runtime theme variables and does not alter the App Spec renderer.",
+app-spec/architecture.json:160:        "frontend/components/wholesale/wholesale-page.tsx",
+app-spec/architecture.json:161:        "frontend/components/wholesale/wholesale-page.module.css"
+app-spec/architecture.json:165:      "id": "wholesale-setup-flow-introduce",
+app-spec/architecture.json:166:      "component": "wholesale-setup-flow",
+app-spec/architecture.json:174:      "consequences": "Adds setup helpers, data and UI under frontend/features/wholesale and frontend/components/wholesale plus a static setup page; reads and writes use existing listAllAppRecords and createAppRecord services with no backend fork, records are never deleted, and existing records are skipped rather than updated.",
+app-spec/architecture.json:176:        "frontend/features/wholesale/setup-data.ts",
+app-spec/architecture.json:177:        "frontend/features/wholesale/setup.ts",

@@ -1,0 +1,378 @@
+import type { ReactNode } from "react";
+import styles from "./ui.module.css";
+
+export function Page({ children }: { children: ReactNode }) {
+  return <div className={styles.page}>{children}</div>;
+}
+
+export function PageHeader({
+  title,
+  description,
+  actions,
+  eyebrow,
+  meta,
+}: {
+  title: string;
+  description?: string;
+  actions?: ReactNode;
+  eyebrow?: ReactNode;
+  meta?: ReactNode;
+}) {
+  return (
+    <header className={styles.pageHeader}>
+      <div className={styles.pageHeaderMain}>
+        {eyebrow ? <div className={styles.eyebrow}>{eyebrow}</div> : null}
+        <h1 className={styles.title}>{title}</h1>
+        {description ? <p className={styles.subtitle}>{description}</p> : null}
+        {meta ? <div className={styles.headerMeta}>{meta}</div> : null}
+      </div>
+      {actions ? <div className={styles.headerActions}>{actions}</div> : null}
+    </header>
+  );
+}
+
+export function Card({
+  title,
+  actions,
+  children,
+}: {
+  title?: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className={styles.card}>
+      {title || actions ? (
+        <div className={styles.cardHeader}>
+          {title ? <h2 className={styles.cardTitle}>{title}</h2> : <span />}
+          {actions ? <div className={styles.row}>{actions}</div> : null}
+        </div>
+      ) : null}
+      <div className={styles.cardBody}>{children}</div>
+    </section>
+  );
+}
+
+export function Stack({
+  children,
+  gap = "md",
+}: {
+  children: ReactNode;
+  gap?: "sm" | "md";
+}) {
+  return (
+    <div className={gap === "sm" ? styles.stackSm : styles.stack}>
+      {children}
+    </div>
+  );
+}
+
+export function Row({ children }: { children: ReactNode }) {
+  return <div className={styles.row}>{children}</div>;
+}
+
+export function Muted({ children }: { children: ReactNode }) {
+  return <p className={styles.muted}>{children}</p>;
+}
+
+export function Table({
+  head,
+  children,
+  label,
+}: {
+  head: ReactNode;
+  children: ReactNode;
+  /** Accessible name for the table; required so AT users can tell tables apart. */
+  label: string;
+}) {
+  return (
+    <TableScroll>
+      <table className={styles.table} aria-label={label}>
+        <thead>{head}</thead>
+        <tbody>{children}</tbody>
+      </table>
+    </TableScroll>
+  );
+}
+
+// TableScroll clips wide tables into a horizontal scroll region so they
+// never force page-level sideways scroll on narrow viewports.
+export function TableScroll({ children }: { children: ReactNode }) {
+  return <div className={styles.tableScroll}>{children}</div>;
+}
+====
+"use client";
+
+import {
+  useId,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+} from "react";
+import styles from "./ui.module.css";
+
+interface FieldShell {
+  label: string;
+  hint?: string;
+  error?: string | null;
+  hideLabel?: boolean;
+}
+
+function Field({
+  id,
+  label,
+  hint,
+  error,
+  hideLabel,
+  children,
+}: FieldShell & { id: string; children: ReactNode }) {
+  return (
+    <div className={styles.field}>
+      <label
+        className={hideLabel ? styles.labelHidden : styles.label}
+        htmlFor={id}
+      >
+        {label}
+      </label>
+      {children}
+      {hint && !error ? (
+        <p className={styles.hint} id={`${id}-hint`}>
+          {hint}
+        </p>
+      ) : null}
+      {error ? (
+        <p className={styles.fieldError} id={`${id}-error`} role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function TextField({
+  label,
+  hint,
+  error,
+  hideLabel,
+  ...props
+}: FieldShell & InputHTMLAttributes<HTMLInputElement>) {
+  const id = useId();
+  return (
+    <Field id={id} label={label} hint={hint} error={error} hideLabel={hideLabel}>
+      <input
+        id={id}
+        className={styles.input}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+        {...props}
+      />
+    </Field>
+  );
+}
+
+export function TextAreaField({
+  label,
+  hint,
+  error,
+  hideLabel,
+  ...props
+}: FieldShell & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const id = useId();
+  return (
+    <Field id={id} label={label} hint={hint} error={error} hideLabel={hideLabel}>
+      <textarea
+        id={id}
+        className={styles.textarea}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+        {...props}
+      />
+    </Field>
+  );
+}
+
+export function SelectField({
+  label,
+  hint,
+  error,
+  hideLabel,
+  options,
+  ...props
+}: FieldShell &
+  SelectHTMLAttributes<HTMLSelectElement> & {
+    options: { value: string; label: string }[];
+  }) {
+  const id = useId();
+  return (
+    <Field id={id} label={label} hint={hint} error={error} hideLabel={hideLabel}>
+      <select
+        id={id}
+        className={styles.select}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+        {...props}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+====
+import type { ReactNode } from "react";
+import styles from "./ui.module.css";
+
+export function Loading({ label = "Loading" }: { label?: string }) {
+  return (
+    <div className={styles.loading} role="status" aria-live="polite">
+      <span className={styles.spinner} aria-hidden="true" />
+      {label}…
+    </div>
+  );
+}
+
+export function EmptyState({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className={styles.empty}>
+      <p className={styles.emptyTitle}>{title}</p>
+      {description ? <p className={styles.emptyText}>{description}</p> : null}
+      {action}
+    </div>
+  );
+}
+
+export function ErrorState({
+  title = "Something went wrong",
+  message,
+  action,
+}: {
+  title?: string;
+  message?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className={styles.errorBox} role="alert">
+      <p className={styles.errorTitle}>{title}</p>
+      {message ? <p className={styles.errorText}>{message}</p> : null}
+      {action}
+    </div>
+  );
+}
+
+export function StatusMessage({
+  tone = "neutral",
+  children,
+}: {
+  tone?: "neutral" | "success" | "danger" | "warning";
+  children: ReactNode;
+}) {
+  const toneClass =
+    tone === "success"
+      ? styles.statusSuccess
+      : tone === "danger"
+        ? styles.statusDanger
+        : tone === "warning"
+          ? styles.statusWarning
+          : styles.statusNeutral;
+  return (
+    <p
+      className={[styles.status, toneClass].join(" ")}
+      role={tone === "danger" ? "alert" : "status"}
+    >
+      {children}
+    </p>
+  );
+}
+====
+"use client";
+
+import { useId, useState, type FormEvent } from "react";
+import type { AppEntity, AppField, AppRecord, AppSpec } from "@/lib/api/app";
+import {
+  createAppRecord,
+  updateAppRecord,
+} from "@/lib/api/app";
+import type { OrgMember } from "@/lib/api/members";
+import { useOrgMembers } from "@/lib/use-org-members";
+import { shortId } from "@/lib/format";
+import {
+  extractApiError,
+  fieldConstraintHint,
+  initialFormValues,
+  serializeFormValues,
+  validateFormValues,
+  type FormApiError,
+  type FormValue,
+  type FormValues,
+} from "@/lib/app/form";
+import { recordTitle } from "@/lib/app/records";
+import { Button } from "../ui/button";
+import { SelectField, TextAreaField, TextField } from "../ui/fields";
+import ui from "../ui/ui.module.css";
+import styles from "./app.module.css";
+import { useEntityRecords } from "./entity-records-cache";
+
+function RelationControl({
+  orgId,
+  spec,
+  field,
+  value,
+  onChange,
+  required,
+  selectId,
+  errorId,
+}: {
+  orgId: string;
+  spec: AppSpec;
+  field: AppField;
+  value: FormValue;
+  onChange: (value: FormValue) => void;
+  required: boolean;
+  selectId: string;
+  errorId?: string;
+}) {
+  const targetKey = field.relation?.entity ?? "";
+  const targetEntity = spec.entities.find((entity) => entity.key === targetKey);
+  const multiple = field.relation?.multiple === true;
+  const { records, loading, error } = useEntityRecords(orgId, targetKey, 300);
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+
+  if (!targetKey) {
+    return <p className={ui.hint}>No relation target is configured for this field.</p>;
+  }
+
+  const matching = records.filter((record) => {
+    if (!query) return true;
+    const title = recordTitle(targetEntity, record).toLowerCase();
+    return title.includes(query) || record.id.toLowerCase().includes(query);
+  });
+
+  if (multiple) {
+    const selected = Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === "string")
+      : [];
+    function toggle(id: string) {
+      onChange(
+        selected.includes(id)
+          ? selected.filter((item) => item !== id)
+          : [...selected, id],
+      );
+    }
+    return (
+      <div className={styles.relationControl}>
+        <input
+          type="search"
+          className={ui.input}

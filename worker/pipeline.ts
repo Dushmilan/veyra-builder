@@ -70,6 +70,7 @@ import {
 } from "../lib/toolchain-preflight";
 import {
   materializeAppSpecInWorktree,
+  materializeArchitectureDecisionsInWorktree,
   type MaterializeAppSpecInput,
   type MaterializeAppSpecResult,
 } from "../lib/app-spec-materialize";
@@ -204,10 +205,14 @@ import {
   type RunReviewArgs,
 } from "./review";
 import { captureStageOutcome } from "../lib/learning/experience";
+import type { WorkflowRegressionReport } from "../lib/workflow-regression";
 import {
+  ARCHITECTURE_DECISIONS_PATH,
   collectContractArchitectureIssues,
+  compareArchitectureArtifact,
   formatBaselineReferenceImplementationRules,
   formatBaselineReferencePolicyPrompt,
+  type ArchitecturePolicyIssue,
 } from "../lib/architecture-policy";
 import {
   approvedArchitectureInvariantMap,
@@ -265,6 +270,18 @@ export function resolveTaskParallelism(
   return raw === "1" || raw === "true" || raw === "on" || raw === "yes" || raw === "parallel"
     ? "on"
     : "off";
+}
+
+/**
+ * Bound the optional evaluation-only workflow regression hook so a stuck
+ * evaluator cannot stall the review stage indefinitely.
+ */
+export function resolveWorkflowRegressionTimeoutMs(
+  env: Partial<NodeJS.ProcessEnv> = process.env
+): number {
+  const raw = String(env.BUILDER_WORKFLOW_REGRESSION_TIMEOUT_MS ?? "").trim();
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 300_000;
 }
 
 /**
@@ -350,6 +367,15 @@ export interface PipelineDeps {
    */
   materializeAppSpec?: (input: MaterializeAppSpecInput) => MaterializeAppSpecResult;
   /**
+   * Canonical `app-spec/architecture.json` materialization for feedback
+   * iterations (default: materializeArchitectureDecisionsInWorktree).
+   * Injectable for deterministic tests.
+   */
+  materializeArchitecture?: (input: {
+    worktree: string;
+    contract?: TaskContract | null;
+  }) => MaterializeAppSpecResult;
+  /**
    * Implement dispatch mode: `tasks` (default) runs decomposed contract
    * tasks; `legacy` keeps the single-call implementer for the control arm.
    */
@@ -364,6 +390,25 @@ export interface PipelineDeps {
    * commits back in task order; `off` (default) keeps sequential turns.
    */
   taskParallelism?: TaskParallelismMode;
+  /**
+   * Evaluation-only workflow regression reporter invoked after a passing
+   * review (never on blocking defects). The returned report is stored on the
+   * review stage artifact; a throwing hook is recorded as
+   * `workflowRegressionError` and never fails the stage or blocks promotion.
+   */
+  workflowRegression?: (
+    input: WorkflowRegressionHookInput
+  ) => Promise<WorkflowRegressionReport | null> | WorkflowRegressionReport | null;
+}
+
+export interface WorkflowRegressionHookInput {
+  slug: string;
+  kind: PipelineKind;
+  iterationId: number;
+  versionId: number;
+  commitSha: string;
+  attempt: number;
+  report: ReviewReport;
 }
 
 export interface PipelineAppApplyInput {
@@ -1604,9 +1649,16 @@ interface ResolvedDeps {
     attempt: number;
   }) => ToolchainPreflightResult;
   materializeAppSpec: (input: MaterializeAppSpecInput) => MaterializeAppSpecResult;
+  materializeArchitecture: (input: {
+    worktree: string;
+    contract?: TaskContract | null;
+  }) => MaterializeAppSpecResult;
   implementMode: ImplementMode;
   taskContext: (input: TaskContextInput) => string;
   taskParallelism: TaskParallelismMode;
+  workflowRegression?: (
+    input: WorkflowRegressionHookInput
+  ) => Promise<WorkflowRegressionReport | null> | WorkflowRegressionReport | null;
 }
 
 function resolveDeps(deps: PipelineDeps = {}): ResolvedDeps {
@@ -1654,9 +1706,13 @@ function resolveDeps(deps: PipelineDeps = {}): ResolvedDeps {
     materializeAppSpec:
       deps.materializeAppSpec ??
       ((input) => materializeAppSpecInWorktree(input)),
+    materializeArchitecture:
+      deps.materializeArchitecture ??
+      ((input) => materializeArchitectureDecisionsInWorktree(input)),
     implementMode: resolveImplementMode(process.env, deps.implementMode),
     taskContext: deps.taskContext ?? ((input) => buildTaskContextPacket(input)),
     taskParallelism: resolveTaskParallelism(process.env, deps.taskParallelism),
+    workflowRegression: deps.workflowRegression,
   };
 }
 
@@ -1681,6 +1737,7 @@ interface ExecContext {
   specApplied: boolean;
   appApplyResult: ApplyAppSpecResult | null;
   apiPort: number | null;
+  architectureDecisionTraceability?: string;
   contextDedup: ContextDedupConfig;
   experiment: ContextDedupTracker | null;
 }
@@ -2573,10 +2630,12 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
             scope: ctx.kind === "generate" ? "generate" : "iteration",
             artifact: evaluation.contract.architectureDecisions,
           });
-        } catch {
-          // Policy artifact traceability is best-effort in the pipeline;
-          // contract validation and the committed app-spec/architecture.json
-          // remain authoritative for the run.
+          ctx.architectureDecisionTraceability = "recorded";
+        } catch (err) {
+          // Recording is traceability metadata; contract validation and the
+          // gates integrity check on committed app-spec/architecture.json
+          // remain authoritative. Surface the failure in stage artifacts.
+          ctx.architectureDecisionTraceability = `failed: ${errMessage(err)}`;
         }
       }
       return { type: "passed" };
@@ -2773,6 +2832,57 @@ async function runImplementStage(
     }
   }
 
+  let architectureMaterialization: MaterializeAppSpecResult | null = null;
+  if (ctx.kind === "iteration" && ctx.contract?.architectureDecisions !== undefined) {
+    try {
+      architectureMaterialization = ctx.deps.materializeArchitecture({
+        worktree,
+        contract: ctx.contract,
+      });
+    } catch (err) {
+      const message = `architecture decisions materialization failed: ${errMessage(err)}`;
+      ctx.experiment?.recordImplementResult(false);
+      return {
+        type: "infra",
+        stageId,
+        error: message,
+        artifact: {
+          ...failureArtifact(ctx, "implement", attempt, message, "materialization_failed"),
+          preflight,
+        },
+      };
+    }
+    if (!architectureMaterialization.ok) {
+      const failureKind = "materialization_failed";
+      const detail =
+        architectureMaterialization.error ??
+        architectureMaterialization.reason ??
+        "architecture decisions materialization failed";
+      const message = `${failureKind}: ${detail}`;
+      captureStageOutcome({
+        slug: ctx.slug,
+        iterationId: ctx.iterationId,
+        stage: "implement_architecture_materialization",
+        role: "implement",
+        agent: "implementation",
+        status: "failed",
+        error: message,
+        metadata: { attempt, failureKind },
+      });
+      ctx.experiment?.recordImplementResult(false);
+      return {
+        type: "infra",
+        stageId,
+        error: message,
+        artifact: {
+          ...failureArtifact(ctx, "implement", attempt, message, failureKind),
+          preflight,
+          architectureMaterialization,
+        },
+      };
+    }
+  }
+
   let failureParallelInfo: Record<string, unknown> | null = null;
   const failImplement = (
     message: string,
@@ -2878,16 +2988,21 @@ async function runImplementStage(
       try {
         let baseSha = worktreeHead(worktree);
         let setupCommitSha: string | null = null;
-        if (
-          ctx.kind === "generate" &&
-          materialization &&
-          materialization.files.length > 0
-        ) {
+        // Deterministic pipeline-owned files must land in the setup commit
+        // before task worktrees fork from baseSha: generate app-spec files
+        // (app.json/seed.json/architecture.json) and iteration architecture
+        // decisions materialized before implement. Otherwise task worktrees
+        // miss the sidecar and the dirty org worktree breaks the merge.
+        const setupFiles = [
+          ...(ctx.kind === "generate" ? materialization?.files ?? [] : []),
+          ...(architectureMaterialization?.files ?? []),
+        ];
+        if (setupFiles.length > 0) {
           const setup = commitWorktreeFiles({
             worktree,
-            files: materialization.files,
+            files: [...new Set(setupFiles)],
             message:
-              `veyra: materialize canonical app-spec for ${ctx.slug} ` +
+              `veyra: materialize canonical app-spec files for ${ctx.slug} ` +
               `(iteration ${ctx.iterationId}, attempt ${attempt})`,
           });
           baseSha = setup.commitSha;
@@ -3231,11 +3346,82 @@ async function runImplementStage(
     tasks: presentTaskSummaries(),
     ...(parallelInfo ? { taskParallelism: parallelInfo } : {}),
     ...(materialization ? { appSpecMaterialization: materialization } : {}),
+    ...(architectureMaterialization ? { architectureMaterialization } : {}),
   };
   if (resetInfo) artifact.worktreeReset = resetInfo;
   if (evidence.length > 0) artifact.evidenceFiles = evidence.map((e) => e.path);
   passStage(stageId, artifact);
   return { type: "passed" };
+}
+
+/**
+ * Fail-closed integrity check for `app-spec/architecture.json`: the committed
+ * sidecar must equal the approved `contract.architectureDecisions`. Ownership
+ * is the pipeline (materialized before implement); implementer edits, stale
+ * previous-version sidecars and missing files are rejected with actionable
+ * decision ids before stage/capture/promote.
+ */
+interface ArchitectureArtifactSyncResult {
+  failures: string[];
+  diagnostics: ArchitecturePolicyIssue[];
+}
+
+function readCommittedArchitectureText(slug: string, sha: string | null): string | null {
+  const wt = worktreePathFor(slug);
+  if (!wt || !existsSync(wt) || !sha || !isValidSha(sha)) return null;
+  try {
+    return execFileSync("git", ["show", `${sha}:${ARCHITECTURE_DECISIONS_PATH}`], {
+      cwd: wt,
+      encoding: "utf8",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+    }).toString();
+  } catch {
+    return null;
+  }
+}
+
+function checkArchitectureArtifactSync(
+  ctx: ExecContext,
+  sha: string
+): ArchitectureArtifactSyncResult {
+  const expected = ctx.contract?.architectureDecisions;
+  if (expected === undefined) return { failures: [], diagnostics: [] };
+  const raw = readCommittedArchitectureText(ctx.slug, sha);
+  if (raw === null) {
+    return {
+      failures: [
+        `architecture-artifact: missing committed ${ARCHITECTURE_DECISIONS_PATH}; restore the canonical decisions file materialized by the pipeline`,
+      ],
+      diagnostics: [
+        {
+          path: ARCHITECTURE_DECISIONS_PATH,
+          message: `missing committed ${ARCHITECTURE_DECISIONS_PATH}`,
+        },
+      ],
+    };
+  }
+  let committed: unknown;
+  try {
+    committed = JSON.parse(raw) as unknown;
+  } catch (err) {
+    return {
+      failures: [
+        `architecture-artifact: invalid JSON in ${ARCHITECTURE_DECISIONS_PATH}: ${errMessage(err)}`,
+      ],
+      diagnostics: [
+        {
+          path: ARCHITECTURE_DECISIONS_PATH,
+          message: `invalid JSON: ${errMessage(err)}`,
+        },
+      ],
+    };
+  }
+  const comparison = compareArchitectureArtifact(committed, expected);
+  return {
+    diagnostics: comparison.issues,
+    failures: comparison.issues.map((issue) => `architecture-artifact: ${issue.message}`),
+  };
 }
 
 function summarizeValidationForArtifact(validation: ValidationResult): Record<string, unknown> {
@@ -3412,11 +3598,16 @@ async function runGatesStage(ctx: ExecContext, attempt: number): Promise<StageOu
   const seedSync = ctx.brief ? checkSeedFileSync(ctx, sha) : { failures: [], diagnostics: [] };
   failures.push(...seedSync.failures);
 
+  const architectureSync = checkArchitectureArtifactSync(ctx, sha);
+  failures.push(...architectureSync.failures);
+
   const artifact: Record<string, unknown> = {
     commitSha: sha,
     ok: failures.length === 0,
     failures,
     seedDiagnostics: seedSync.diagnostics,
+    architectureDiagnostics: architectureSync.diagnostics,
+    architectureDecisionTraceability: ctx.architectureDecisionTraceability ?? "not_applicable",
     changedPaths: paths,
     pathsSource,
     ...(validationRunId !== null ? { validationRunId } : {}),
@@ -3900,6 +4091,43 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
     defectCount: report.defects.length,
     verdictMismatch,
   });
+  let workflowRegression: WorkflowRegressionReport | null = null;
+  let workflowRegressionError: string | null = null;
+  if (
+    blocking.length === 0 &&
+    ctx.deps.workflowRegression &&
+    ctx.versionId !== null &&
+    ctx.commitSha !== null
+  ) {
+    const timeoutMs = resolveWorkflowRegressionTimeoutMs();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      workflowRegression = await Promise.race([
+        Promise.resolve(
+          ctx.deps.workflowRegression({
+            slug: ctx.slug,
+            kind: ctx.kind,
+            iterationId: ctx.iterationId,
+            versionId: ctx.versionId,
+            commitSha: ctx.commitSha,
+            attempt,
+            report,
+          })
+        ),
+        new Promise<null>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`workflow regression hook timed out after ${timeoutMs}ms`)),
+            timeoutMs
+          );
+          timer.unref?.();
+        }),
+      ]);
+    } catch (err) {
+      workflowRegressionError = errMessage(err);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
   const artifact: Record<string, unknown> = {
     report,
     verdict: report.verdict,
@@ -3908,6 +4136,8 @@ async function runReviewStage(ctx: ExecContext, attempt: number): Promise<StageO
     verdictMismatch,
     acceptanceChecks: acceptance,
     acceptanceFailed,
+    ...(workflowRegression ? { workflowRegression } : {}),
+    ...(workflowRegressionError ? { workflowRegressionError } : {}),
   };
   if (blocking.length === 0) {
     passStage(stageId, artifact);

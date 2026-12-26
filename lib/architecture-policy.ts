@@ -787,6 +787,89 @@ export function stableArchitectureJson(value: unknown): string {
 }
 
 /**
+ * Integrity check between the committed `app-spec/architecture.json` and the
+ * approved `contract.architectureDecisions`. Fail closed on missing, invalid,
+ * or altered artifacts; report the differing decision ids so the correction
+ * prompt is actionable. Top-level metadata differences are reported when all
+ * decisions match.
+ */
+export function compareArchitectureArtifact(
+  committed: unknown,
+  expected: unknown
+): { ok: boolean; issues: ArchitecturePolicyIssue[] } {
+  const expectedInspection = validateArchitectureDecisions(expected);
+  if (!expectedInspection.ok || !expectedInspection.artifact) {
+    return {
+      ok: false,
+      issues: [
+        {
+          path: "contract.architectureDecisions",
+          message: `contract.architectureDecisions is invalid: ${expectedInspection.issues
+            .map((i) => i.message)
+            .join("; ")}`,
+        },
+      ],
+    };
+  }
+  const committedInspection = validateArchitectureDecisions(committed);
+  if (!committedInspection.ok || !committedInspection.artifact) {
+    return {
+      ok: false,
+      issues: [
+        {
+          path: ARCHITECTURE_DECISIONS_PATH,
+          message: `${ARCHITECTURE_DECISIONS_PATH} is missing or invalid: ${committedInspection.issues
+            .map((i) => i.message)
+            .join("; ")}`,
+        },
+      ],
+    };
+  }
+  if (
+    stableArchitectureJson(committedInspection.artifact) ===
+    stableArchitectureJson(expectedInspection.artifact)
+  ) {
+    return { ok: true, issues: [] };
+  }
+  const expectedDecisions = new Map(
+    expectedInspection.artifact.decisions.map((d) => [d.id, d])
+  );
+  const committedDecisions = new Map(
+    committedInspection.artifact.decisions.map((d) => [d.id, d])
+  );
+  const issues: ArchitecturePolicyIssue[] = [];
+  for (const [id, expectedDecision] of expectedDecisions) {
+    const actual = committedDecisions.get(id);
+    if (!actual) {
+      issues.push({
+        path: `${ARCHITECTURE_DECISIONS_PATH}:${id}`,
+        message: `${ARCHITECTURE_DECISIONS_PATH} is missing approved decision "${id}"`,
+      });
+    } else if (stableArchitectureJson(actual) !== stableArchitectureJson(expectedDecision)) {
+      issues.push({
+        path: `${ARCHITECTURE_DECISIONS_PATH}:${id}`,
+        message: `${ARCHITECTURE_DECISIONS_PATH} decision "${id}" differs from contract.architectureDecisions`,
+      });
+    }
+  }
+  for (const id of committedDecisions.keys()) {
+    if (!expectedDecisions.has(id)) {
+      issues.push({
+        path: `${ARCHITECTURE_DECISIONS_PATH}:${id}`,
+        message: `${ARCHITECTURE_DECISIONS_PATH} contains unapproved decision "${id}"`,
+      });
+    }
+  }
+  if (issues.length === 0) {
+    issues.push({
+      path: ARCHITECTURE_DECISIONS_PATH,
+      message: `${ARCHITECTURE_DECISIONS_PATH} metadata differs from contract.architectureDecisions`,
+    });
+  }
+  return { ok: false, issues: issues.slice(0, 12) };
+}
+
+/**
  * Prompt block describing the baseline-as-reference policy, the baseline
  * component catalog, transformation treatments, protected invariants and the
  * architectureDecisions contract field.

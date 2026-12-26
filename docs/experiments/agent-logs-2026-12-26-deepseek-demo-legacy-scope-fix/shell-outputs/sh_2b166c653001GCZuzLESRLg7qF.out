@@ -1,0 +1,9 @@
+docs/app-spec/v1/README.md:262:{"data":{"specVersion":1,"specHash":"sha256","specChanged":true,"seedCreated":3,"seedUpdated":0,"seedSkipped":0}}
+backend/internal/appspec/http/appspec_integration_test.go:398:			SeedCreated int    `json:"seedCreated"`
+backend/internal/appspec/http/appspec_integration_test.go:400:			SeedSkipped int    `json:"seedSkipped"`
+backend/internal/appspec/http/appspec_integration_test.go:432:		SeedCreated int    `json:"seedCreated"`
+backend/internal/appspec/http/appspec_integration_test.go:434:		SeedSkipped int    `json:"seedSkipped"`
+backend/internal/appspec/http/appspec_integration_test.go:475:			SeedCreated int `json:"seedCreated"`
+backend/internal/appspec/http/appspec_integration_test.go:476:			SeedSkipped int `json:"seedSkipped"`
+backend/internal/appspec/service/service.go:79:	SeedCreated int    `json:"seedCreated"`
+backend/internal/appspec/service/service.go:81:	SeedSkipped int    `json:"seedSkipped"`

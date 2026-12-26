@@ -1,0 +1,165 @@
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "next": "16.5.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^20.17.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.0",
+    "jsdom": "^31.2.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
+frontend/components/ui/badge.test.ts
+frontend/components/ui/toast.test.ts
+frontend/components/veyra-preview-overlay.test.ts
+frontend/components/views/DependencyChips.test.tsx
+frontend/components/views/TaskCalendar.test.tsx
+frontend/lib/access.test.ts
+frontend/lib/activity.test.ts
+frontend/lib/api/app.test.ts
+frontend/lib/api/client.test.ts
+frontend/lib/api/feedback.test.ts
+frontend/lib/api/my-tasks.test.ts
+frontend/lib/api/normalize.test.ts
+frontend/lib/api/reports.test.ts
+frontend/lib/api/search.test.ts
+frontend/lib/api/timesheet.test.ts
+frontend/lib/api/workload.test.ts
+frontend/lib/app-theme.test.ts
+frontend/lib/app/dashboard.test.ts
+frontend/lib/app/form.test.ts
+frontend/lib/app/format.test.ts
+frontend/lib/app/workflow.test.ts
+frontend/lib/arrival-announcer.test.ts
+frontend/lib/auth-validation.test.ts
+frontend/lib/bulk-archive.test.ts
+frontend/lib/capture.test.ts
+frontend/lib/design.test.ts
+frontend/lib/field-keys.test.ts
+frontend/lib/latest.test.ts
+frontend/lib/list-prefs.test.ts
+frontend/lib/my-work-filters.test.ts
+frontend/lib/my-work.test.ts
+frontend/lib/notification-event.test.ts
+frontend/lib/notification-groups.test.ts
+frontend/lib/notification-seen.test.ts
+frontend/lib/page-titles.test.ts
+frontend/lib/palette-rank.test.ts
+frontend/lib/sample-seed.test.ts
+frontend/lib/space-presets.test.ts
+frontend/lib/tasks/panel-helpers.test.ts
+frontend/lib/tasks/reload-guard.test.ts
+frontend/lib/time-format.test.ts
+frontend/lib/use-is-mobile.test.ts
+frontend/lib/use-org-members.test.ts
+frontend/lib/use-task-events.test.ts
+frontend/lib/views/calendar.test.ts
+frontend/lib/views/dates.test.ts
+frontend/lib/views/defaultView.test.ts
+frontend/lib/views/dependencies.test.ts
+frontend/lib/views/fieldDraft.test.ts
+frontend/lib/views/grouping.test.ts
+frontend/lib/views/serialize.test.ts
+frontend/lib/views/taskQuery.test.ts
+frontend/lib/views/types.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/config-loader.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/filesystem.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/mapping-entry.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/match-path-async.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/match-path-sync.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/try-path.test.ts
+frontend/node_modules/tsconfig-paths/src/__tests__/tsconfig-loader.test.ts
+frontend/node_modules/zod/src/v3/tests/all-errors.test.ts
+frontend/node_modules/zod/src/v3/tests/anyunknown.test.ts
+frontend/node_modules/zod/src/v3/tests/array.test.ts
+frontend/node_modules/zod/src/v3/tests/async-parsing.test.ts
+frontend/node_modules/zod/src/v3/tests/async-refinements.test.ts
+frontend/node_modules/zod/src/v3/tests/base.test.ts
+frontend/node_modules/zod/src/v3/tests/bigint.test.ts
+frontend/node_modules/zod/src/v3/tests/branded.test.ts
+frontend/node_modules/zod/src/v3/tests/catch.test.ts
+frontend/node_modules/zod/src/v3/tests/coerce.test.ts
+frontend/node_modules/zod/src/v3/tests/complex.test.ts
+frontend/node_modules/zod/src/v3/tests/custom.test.ts
+frontend/node_modules/zod/src/v3/tests/date.test.ts
+frontend/node_modules/zod/src/v3/tests/deepmasking.test.ts
+frontend/node_modules/zod/src/v3/tests/default.test.ts
+frontend/node_modules/zod/src/v3/tests/description.test.ts
+frontend/node_modules/zod/src/v3/tests/discriminated-unions.test.ts
+frontend/node_modules/zod/src/v3/tests/enum.test.ts
+frontend/node_modules/zod/src/v3/tests/error.test.ts
+frontend/node_modules/zod/src/v3/tests/firstparty.test.ts
+.frame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+.quickLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.quickLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.quickLink:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.quickLink:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.quickLinkActive {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}

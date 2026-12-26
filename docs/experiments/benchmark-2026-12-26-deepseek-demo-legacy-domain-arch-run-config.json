@@ -1,0 +1,17 @@
+{
+  "runId": "2026-12-26-deepseek-demo-legacy-domain-arch",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "selectedImplementation": {
+    "implementMode": "legacy",
+    "taskParallelism": "off",
+    "selection": "legacy-only"
+  },
+  "activeArms": [
+    {
+      "name": "legacy",
+      "implementMode": "legacy",
+      "taskParallelism": "off"
+    }
+  ],
+  "tokenBudget": 1000000000
+}

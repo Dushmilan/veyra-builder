@@ -1,6 +1,7 @@
 import { isProtectedPath } from "./diffguard";
 import { validateAppSpec, type AppSpec } from "./app-spec";
 import {
+  ARCHITECTURE_DECISIONS_PATH,
   validateArchitectureDecisions,
   type ArchitectureDecisions,
 } from "./architecture-policy";
@@ -287,12 +288,26 @@ export function clampTaskContract(c: TaskContract): TaskContract {
     if (matchesAny(entry, c.exclusions)) return false;
     return true;
   });
+  // The control plane materializes app-spec/architecture.json from
+  // contract.architectureDecisions before implementation. If the planner
+  // emitted decisions but omitted the sidecar from allowedPaths, the gate
+  // would reject the canonical file no matter what the implementer does.
+  // Allow that one canonical sidecar unless explicitly protected/excluded;
+  // its content is still validated by the architecture policy.
+  const canonicalArchitectureAllowed =
+    c.architectureDecisions !== undefined &&
+    !isProtectedPath(ARCHITECTURE_DECISIONS_PATH) &&
+    !matchesAny(ARCHITECTURE_DECISIONS_PATH, protectedPatterns) &&
+    !matchesAny(ARCHITECTURE_DECISIONS_PATH, c.exclusions) &&
+    !matchesAny(ARCHITECTURE_DECISIONS_PATH, allowedPaths)
+      ? [ARCHITECTURE_DECISIONS_PATH]
+      : [];
   const clamped: TaskContract = {
     objective: c.objective,
     requirements: [...c.requirements],
     affectedPages: [...c.affectedPages],
     reuseComponents: [...c.reuseComponents],
-    allowedPaths,
+    allowedPaths: [...allowedPaths, ...canonicalArchitectureAllowed],
     protectedPaths: [...new Set(protectedPatterns)],
     exclusions: [...c.exclusions],
     acceptanceCriteria: [...c.acceptanceCriteria],

@@ -8,6 +8,12 @@ import {
   type TaskContract,
 } from "./contracts";
 import type { AppSpec } from "./app-spec";
+import {
+  ARCHITECTURE_DECISIONS_PATH,
+  ARCHITECTURE_DECISIONS_SCHEMA,
+  BASELINE_REFERENCE_POLICY_VERSION,
+  type ArchitectureDecisions,
+} from "./architecture-policy";
 
 function base(patch: Partial<TaskContract> = {}): TaskContract {
   return {
@@ -278,6 +284,86 @@ describe("clampTaskContract", () => {
     expect(c.exclusions).toEqual(["app-spec/secret/**"]);
     const r = checkContractScope(["app-spec/secret/x.json"], c);
     expect(r.violations).toEqual([{ path: "app-spec/secret/x.json", reason: "excluded" }]);
+  });
+
+  test("canonical architecture sidecar is allowed when architectureDecisions are emitted", () => {
+    const architectureDecisions: ArchitectureDecisions = {
+      schema: ARCHITECTURE_DECISIONS_SCHEMA,
+      policyVersion: BASELINE_REFERENCE_POLICY_VERSION,
+      baselineRef: "feat/builder-prereqs",
+      decisions: [
+        {
+          id: "retain-runtime",
+          component: "app_spec_runtime",
+          treatment: "retain",
+          requirementRefs: ["R1"],
+          justification: "App Spec runtime remains the platform contract.",
+          consequences: "Business code uses the existing runtime.",
+          paths: ["app-spec/app.json", "app-spec/seed.json"],
+        },
+        {
+          id: "introduce-setup-flow",
+          component: "wholesale_setup_flow",
+          treatment: "introduce",
+          requirementRefs: ["R5"],
+          justification: "Business-specific setup form.",
+          consequences: "Adds setup components without changing platform services.",
+          paths: ["frontend/components/wholesale/**"],
+        },
+      ],
+    };
+    // Reproduces the benchmark contract: app-spec/app.json and seed.json were
+    // listed, architectureDecisions were emitted, but the canonical sidecar
+    // materialized by the control plane was omitted from allowedPaths.
+    const c = clampTaskContract(
+      base({
+        allowedPaths: ["frontend/**", "app-spec/app.json", "app-spec/seed.json"],
+        architectureDecisions,
+      })
+    );
+    expect(c.allowedPaths).toEqual([
+      "frontend/**",
+      "app-spec/app.json",
+      "app-spec/seed.json",
+      ARCHITECTURE_DECISIONS_PATH,
+    ]);
+    expect(
+      checkContractScope(
+        ["app-spec/architecture.json", "app-spec/app.json", "frontend/components/wholesale/setup.ts"],
+        c
+      ).ok
+    ).toBe(true);
+    expect(checkContractScope(["backend/internal/x.go"], c).ok).toBe(false);
+    expect(clampTaskContract(c).allowedPaths).toEqual(c.allowedPaths);
+
+    // No duplicate when the planner already allowed app-spec/**.
+    const covered = clampTaskContract(
+      base({ allowedPaths: ["app-spec/**"], architectureDecisions })
+    );
+    expect(covered.allowedPaths).toEqual(["app-spec/**"]);
+
+    // Explicit exclusions and protectedPaths still win over canonicalization.
+    const excluded = clampTaskContract(
+      base({
+        allowedPaths: ["frontend/**"],
+        exclusions: [ARCHITECTURE_DECISIONS_PATH],
+        architectureDecisions,
+      })
+    );
+    expect(excluded.allowedPaths).toEqual(["frontend/**"]);
+    const protectedOut = clampTaskContract(
+      base({
+        allowedPaths: ["frontend/**"],
+        protectedPaths: [ARCHITECTURE_DECISIONS_PATH],
+        architectureDecisions,
+      })
+    );
+    expect(protectedOut.allowedPaths).toEqual(["frontend/**"]);
+
+    // Without decisions, scope is unchanged.
+    expect(clampTaskContract(base({ allowedPaths: ["frontend/**"] })).allowedPaths).toEqual([
+      "frontend/**",
+    ]);
   });
 
   test("does not mutate the input contract", () => {

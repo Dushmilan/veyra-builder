@@ -395,7 +395,10 @@ describe("baseline-as-reference architecture policy", () => {
       ...inspection.contract!,
       allowedPaths: ["frontend/app/(auth)/login/page.tsx", "frontend/features/schedule/**"],
     });
-    expect(narrowed.allowedPaths).toEqual(["frontend/features/schedule/**"]);
+    expect(narrowed.allowedPaths).toEqual([
+      "frontend/features/schedule/**",
+      "app-spec/architecture.json",
+    ]);
   });
 
   test("stable serialization is order-independent and prompt/rubric text carries the policy", () => {

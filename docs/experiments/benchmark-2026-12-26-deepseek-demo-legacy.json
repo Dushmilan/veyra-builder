@@ -1,0 +1,137 @@
+[
+  {
+    "arm": "legacy",
+    "implementMode": "legacy",
+    "taskParallelism": "off",
+    "implementationConfig": {
+      "implementMode": "legacy",
+      "taskParallelism": "off"
+    },
+    "tokenBudget": 1000000000,
+    "slug": "bench-legacy",
+    "orgId": 1,
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "baselineSha": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "startedAt": "2026-12-26T06:44:45.026Z",
+    "generate": {
+      "wallMs": 254471,
+      "ok": false,
+      "error": "generation paused at stage plan: plan schema: planner did not return a valid task contract after 2 corrective retries: contract.architectureDecisions.decisions[4]: decision \"copper-kettle-setup-flow\" (introduce copper_kettle_setup_flow) changes protected invariant(s) platform_service_contracts and requires explicit approval before implementation (approval must cover platform_service_contracts)",
+      "iterationId": 1,
+      "versionId": null
+    },
+    "feedback": {
+      "message": "Two changes to the wholesale app: (1) On the dashboard, add a 'Low stock' panel listing coffee products priced under 20 per kilogram, showing each product's roast level. (2) On the customers list, add a search box that filters customers by business name as you type, and show the matching count. Keep everything else unchanged.",
+      "iterationId": null,
+      "iterationIds": [],
+      "wallMs": null,
+      "status": null,
+      "error": null,
+      "clarificationsAnswered": []
+    },
+    "iterations": [
+      {
+        "id": 1,
+        "status": "paused",
+        "phase": "plan",
+        "attempt": 0,
+        "error": "plan schema: planner did not return a valid task contract after 2 corrective retries: contract.architectureDecisions.decisions[4]: decision \"copper-kettle-setup-flow\" (introduce copper_kettle_setup_flow) changes protected invariant(s) platform_service_contracts and requires explicit approval before implementation (approval must cover platform_service_contracts)",
+        "version_id": null,
+        "created_at": "2026-12-26T06:44:45.247Z"
+      }
+    ],
+    "stagesByIteration": {
+      "1": [
+        {
+          "stage": "plan",
+          "attempt": 0,
+          "status": "failed",
+          "durationMs": 254329,
+          "error": "plan schema: planner did not return a valid task contract after 2 corrective retries: contract.architectureDecisions.decisions[4]: decision \"copper-kettle-setup-flow\" (introduce copper_kettle_setup_flow) changes protected invariant(s) platform_service_contracts and requires explicit approval before …",
+          "artifact": null
+        }
+      ]
+    },
+    "agentTotals": {
+      "runs": 3,
+      "durationMs": 254146,
+      "input": 73197,
+      "output": 15129,
+      "total": 88326,
+      "toolCalls": 22,
+      "editCalls": 0
+    },
+    "agentByStage": {
+      "plan": {
+        "runs": 3,
+        "durationMs": 254146,
+        "total": 88326
+      }
+    },
+    "agentRuns": [
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 196061,
+        "timeout_ms": 1800000,
+        "tool_calls": 22,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 68544,
+          "output": 11495,
+          "total": 80039
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 33682,
+        "timeout_ms": 1800000,
+        "tool_calls": 0,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 2326,
+          "output": 1827,
+          "total": 4153
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      },
+      {
+        "stage": "plan",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "status": "success",
+        "duration_ms": 24403,
+        "timeout_ms": 1800000,
+        "tool_calls": 0,
+        "edit_calls": 0,
+        "first_edit_ms": null,
+        "error": null,
+        "usage_json": {
+          "input": 2327,
+          "output": 1807,
+          "total": 4134
+        },
+        "attempt": 0,
+        "iteration_id": 1
+      }
+    ],
+    "taskRuns": [],
+    "versions": [],
+    "worktree": {
+      "path": "/root/veyra-builder-bench/data/benchmark/2026-12-26-deepseek-demo-legacy/legacy/data/worktrees/bench-legacy",
+      "exists": true,
+      "head": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+      "clean": true,
+      "diffShortstat": ""
+    }
+  }
+]

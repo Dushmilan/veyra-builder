@@ -170,6 +170,21 @@ export function protectedInvariantsForPath(path: string): ProtectedInvariantId[]
   return found;
 }
 
+interface ProtectedPathMatch {
+  path: string;
+  invariant: ProtectedInvariantId;
+}
+
+function protectedPathMatches(path: string): ProtectedPathMatch[] {
+  const out: ProtectedPathMatch[] = [];
+  for (const invariant of PROTECTED_INVARIANTS) {
+    if (invariant.pathPatterns.some((pattern) => matchesPolicyPath(path, pattern))) {
+      out.push({ path, invariant: invariant.id });
+    }
+  }
+  return out;
+}
+
 export interface BaselineComponent {
   id: string;
   name: string;
@@ -428,24 +443,41 @@ export function classifyArchitectureDecision(
   const invariants = new Set<ProtectedInvariantId>();
   const reasons: string[] = [];
   const component = getBaselineComponent(decision.component);
+  const componentIsPlatform = component?.category === "platform";
 
   for (const declared of decision.protectedInvariants ?? []) {
     if (isProtectedInvariantId(declared)) invariants.add(declared);
   }
+
+  // Any non-retain change inside a protected path requires explicit approval,
+  // consistent with diffguard. Business-specific code belongs in non-protected
+  // frontend/** or app-spec/** paths while using existing platform services.
+  const blockingPathMatches: ProtectedPathMatch[] = [];
   for (const path of decision.paths) {
-    for (const invariant of protectedInvariantsForPath(path)) invariants.add(invariant);
+    for (const match of protectedPathMatches(path)) {
+      invariants.add(match.invariant);
+      if (decision.treatment !== "retain") blockingPathMatches.push(match);
+    }
   }
 
-  const touchesProtectedPath =
-    decision.treatment !== "retain" &&
-    decision.paths.some((path) => isProtectedInvariantPath(path));
-  if (touchesProtectedPath) reasons.push("paths intersect protected platform invariants");
+  if (blockingPathMatches.length > 0) {
+    const byPath = new Map<string, Set<ProtectedInvariantId>>();
+    for (const match of blockingPathMatches) {
+      const set = byPath.get(match.path) ?? new Set<ProtectedInvariantId>();
+      set.add(match.invariant);
+      byPath.set(match.path, set);
+    }
+    const details = [...byPath.entries()]
+      .slice(0, 4)
+      .map(([path, invs]) => `${path} -> ${[...invs].sort().join(", ")}`);
+    reasons.push(`protected path boundary crossed: ${details.join("; ")}`);
+  }
 
   let protectedComponentChanged = false;
-  if (component?.category === "platform" && decision.treatment !== "retain") {
+  if (componentIsPlatform && decision.treatment !== "retain") {
     protectedComponentChanged = true;
     reasons.push(`baseline platform component "${component.id}" is ${decision.treatment}`);
-    for (const invariant of component.protectedInvariants ?? []) invariants.add(invariant);
+    for (const invariant of component?.protectedInvariants ?? []) invariants.add(invariant);
   }
 
   const declaresProtectedChange =
@@ -453,7 +485,8 @@ export function classifyArchitectureDecision(
     (decision.protectedInvariants ?? []).some((invariant) => isProtectedInvariantId(invariant));
   if (declaresProtectedChange) reasons.push("decision declares protected-invariant impact");
 
-  const requiresApproval = touchesProtectedPath || protectedComponentChanged || declaresProtectedChange;
+  const requiresApproval =
+    blockingPathMatches.length > 0 || protectedComponentChanged || declaresProtectedChange;
 
   return {
     decisionId: decision.id,
@@ -690,13 +723,17 @@ export function collectArchitectureApprovalIssues(
     const coverageNote = approved
       ? `recorded approval does not cover ${uncovered.join(", ") || "the classified invariants"}`
       : `approval must cover ${classification.protectedInvariants.join(", ") || "the classified invariants"}`;
+    const reasonNote =
+      classification.reasons.length > 0 ? ` Reason: ${classification.reasons.join("; ")}.` : "";
+    const blockedPaths = decision.paths.filter((p) => isProtectedInvariantPath(p));
+    const pathNote = blockedPaths.length > 0 ? ` Affected protected path(s): ${blockedPaths.slice(0, 4).join(", ")}.` : "";
     issues.push({
       path: `contract.architectureDecisions.decisions[${index}]`,
       message:
         `contract.architectureDecisions.decisions[${index}]: decision "${decision.id}" ` +
-        `(${decision.treatment} ${decision.component}) changes protected invariant(s) ` +
+        `(operation=${decision.treatment}, component=${decision.component}) touches protected invariant(s) ` +
         `${classification.protectedInvariants.join(", ") || "unknown"} and requires explicit approval before implementation ` +
-        `(${coverageNote})`,
+        `(${coverageNote}).${pathNote}${reasonNote} If this is business-specific functionality, move it to non-protected frontend/** or app-spec/** paths and keep existing platform contracts unchanged (no approval needed for ordinary business code). If a protected platform change is truly required, record explicit approval covering the named invariants before implementation.`,
     });
   });
   return issues;
@@ -776,7 +813,7 @@ export function formatBaselineReferencePolicyPrompt(): string {
     "treatment meanings: retain (keep as-is), extend (add business capability), replace (supersede with a business-specific implementation), remove (delete irrelevant baseline functionality), introduce (add a new business-specific component).",
     `architectureDecisions schema (optional contract field; emit it on every plan):`,
     `{"schema":"${ARCHITECTURE_DECISIONS_SCHEMA}","policyVersion":"${BASELINE_REFERENCE_POLICY_VERSION}","baselineRef":"<source ref or baseline commit>","decisions":[{"id":"lowercase-slug","component":"baseline-component-id-or-new-id","treatment":"retain|extend|replace|remove|introduce","requirementRefs":["string"],"justification":"string","consequences":"string","paths":["relative/path/**"],"protectedInvariants":["optional protected invariant id"]}]}`,
-    "Ordinary business-specific customization inside frontend/** and app-spec/** needs no approval. Decisions touching protected invariants are rejected at plan time unless an explicit approval has been recorded for the organization and decision id; prefer retaining protected platform components.",
+    "Ordinary business-specific customization inside frontend/** and app-spec/** needs no approval when it does not touch protected invariant paths. Do not place new business-specific modules inside protected platform runtime/contract directories (for example frontend/lib/app/** platform runtime files or frontend/lib/api/app.ts); put business helpers under frontend/components/**, frontend/features/**, or another non-protected frontend/** path and keep using existing platform services. Decisions touching protected invariants are rejected at plan time unless an explicit approval has been recorded for the organization and decision id; prefer retaining protected platform components.",
   ].join("\n");
 }
 

@@ -195,6 +195,53 @@ describe("baseline-as-reference architecture policy", () => {
     expect(matchesPolicyPath("frontend/app/(auth)/login/page.tsx", "frontend/app/(auth)/**")).toBe(true);
   });
 
+  test("business-specific setup flow is allowed in non-protected paths but blocked with actionable diagnostics when placed inside platform runtime dir", () => {
+    // Allowed: business-specific component introduced in normal frontend/app-spec paths.
+    const allowed = classifyArchitectureDecision({
+      id: "copper-kettle-setup-flow",
+      component: "copper_kettle_setup_flow",
+      treatment: "introduce",
+      paths: [
+        "frontend/components/app/setup/**",
+        "frontend/lib/setup.ts",
+        "frontend/lib/setup.test.ts",
+      ],
+    });
+    expect(allowed.requiresApproval).toBe(false);
+    expect(allowed.protectedInvariants).toEqual([]);
+
+    // Blocked: same business component but one helper is placed inside protected
+    // platform runtime directory (frontend/lib/app/**). This is not an approval-
+    // worthy platform contract change; the path must move.
+    const misplaced = validateArchitectureDecisions({
+      ...validArtifact(),
+      decisions: [
+        {
+          id: "copper-kettle-setup-flow",
+          component: "copper_kettle_setup_flow",
+          treatment: "introduce",
+          requirementRefs: ["R5"],
+          justification: "Business-specific setup form for products and customers.",
+          consequences: "Adds setup route and helpers using existing tenant-scoped record APIs.",
+          paths: [
+            "frontend/components/app/setup/**",
+            "frontend/lib/app/setup.ts",
+            "frontend/lib/app/setup.test.ts",
+          ],
+        },
+      ],
+    });
+    expect(misplaced.ok).toBe(true);
+    const issues = collectArchitectureApprovalIssues(misplaced.artifact!, new Map());
+    expect(issues).toHaveLength(1);
+    expect(issues[0].path).toBe("contract.architectureDecisions.decisions[0]");
+    expect(issues[0].message).toMatch(/operation=introduce, component=copper_kettle_setup_flow/);
+    expect(issues[0].message).toMatch(/platform_service_contracts/);
+    expect(issues[0].message).toMatch(/frontend\/lib\/app\/setup\.ts/);
+    expect(issues[0].message).toMatch(/move it to non-protected frontend/);
+    expect(issues[0].message).toMatch(/Reason: protected path boundary crossed/);
+  });
+
   test("collects approval issues unless the organization holds an explicit approval for the decision", () => {
     const artifact = validArtifact({
       decisions: [

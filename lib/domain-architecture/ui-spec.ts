@@ -15,6 +15,12 @@ import type {
   UiCompositionRegistry,
 } from "./catalogue";
 import type { DomainModel } from "./domain-model";
+import {
+  APP_CONDITION_OPS,
+  type AppCondition,
+  type AppConditionOp,
+  type JsonValue,
+} from "../app-spec";
 
 /**
  * Layer 3 — Domain-driven UI specification.
@@ -79,6 +85,8 @@ export interface UiCardSpec {
   aggregate?: "count" | "sum" | "avg";
   field?: string;
   limit?: number;
+  /** App Spec-compatible card filter condition (leaf or all/any/not tree). */
+  filter?: AppCondition;
 }
 
 export interface UiSection {
@@ -163,6 +171,176 @@ const NAV_TARGET_TYPES = ["page", "dashboard", "entity"] as const;
 const VIEW_TYPES = ["table", "list", "board", "calendar"] as const;
 const CARD_TYPES = ["metric", "list"] as const;
 const AGGREGATES = ["count", "sum", "avg"] as const;
+
+const CARD_FILTER_OPS = new Set<string>(APP_CONDITION_OPS);
+const CARD_FILTER_NO_VALUE_OPS = new Set<string>(["is_empty", "is_not_empty", "changed"]);
+const CARD_FILTER_COMPARISON_OPS = new Set<string>(["eq", "neq", "gt", "gte", "lt", "lte"]);
+const CARD_FILTER_ARRAY_OPS = new Set<string>(["in", "not_in"]);
+const CARD_FILTER_LEAF_KEYS = ["field", "op", "value", "otherField"];
+const CARD_FILTER_MAX_DEPTH = 16;
+
+function validateCardCondition(
+  raw: unknown,
+  path: string,
+  knownFields: Set<string> | null,
+  issues: DomainArchitectureIssue[],
+  depth = 0
+): AppCondition | undefined {
+  if (depth > CARD_FILTER_MAX_DEPTH) {
+    issues.push({
+      path,
+      message: `${path}: condition nesting exceeds maximum depth of ${CARD_FILTER_MAX_DEPTH}`,
+    });
+    return undefined;
+  }
+  if (!isRecord(raw)) {
+    issues.push({ path, message: `${path}: must be a condition object` });
+    return undefined;
+  }
+  const hasAll = Object.prototype.hasOwnProperty.call(raw, "all");
+  const hasAny = Object.prototype.hasOwnProperty.call(raw, "any");
+  const hasNot = Object.prototype.hasOwnProperty.call(raw, "not");
+  const combinators = Number(hasAll) + Number(hasAny) + Number(hasNot);
+  if (combinators > 0) {
+    if (combinators > 1) {
+      issues.push({
+        path,
+        message: `${path}: condition must use exactly one of all, any or not`,
+      });
+      return undefined;
+    }
+    if (hasAll || hasAny) {
+      const key = hasAll ? "all" : "any";
+      checkAllowedKeys(raw, path, [key], issues);
+      const arr = raw[key];
+      if (!Array.isArray(arr) || arr.length === 0) {
+        issues.push({
+          path: `${path}.${key}`,
+          message: `${path}.${key}: must be a non-empty array of conditions`,
+        });
+        return undefined;
+      }
+      const out: AppCondition[] = [];
+      arr.forEach((item, idx) => {
+        const cond = validateCardCondition(
+          item,
+          `${path}.${key}[${idx}]`,
+          knownFields,
+          issues,
+          depth + 1
+        );
+        if (cond) out.push(cond);
+      });
+      return key === "all" ? { all: out } : { any: out };
+    }
+    checkAllowedKeys(raw, path, ["not"], issues);
+    const nested = validateCardCondition(raw.not, `${path}.not`, knownFields, issues, depth + 1);
+    return nested ? { not: nested } : undefined;
+  }
+  checkAllowedKeys(raw, path, CARD_FILTER_LEAF_KEYS, issues);
+  const field = readString(raw.field, `${path}.field`, issues, { required: true, max: 80 });
+  if (field && knownFields && !knownFields.has(field)) {
+    issues.push({
+      path: `${path}.field`,
+      message: `${path}.field: unknown field ${JSON.stringify(field)} on the card entity`,
+    });
+  }
+  const opRaw = readString(raw.op, `${path}.op`, issues, { required: true, max: 32 });
+  let op: AppConditionOp | undefined;
+  if (opRaw) {
+    if (!CARD_FILTER_OPS.has(opRaw)) {
+      issues.push({
+        path: `${path}.op`,
+        message: `${path}.op: unknown condition op ${JSON.stringify(opRaw)} (allowed: ${APP_CONDITION_OPS.join(", ")})`,
+      });
+    } else {
+      op = opRaw as AppConditionOp;
+    }
+  }
+  const hasValue = Object.prototype.hasOwnProperty.call(raw, "value") && raw.value !== undefined;
+  let otherField: string | undefined;
+  const hasOtherField =
+    Object.prototype.hasOwnProperty.call(raw, "otherField") && raw.otherField !== undefined;
+  if (hasOtherField) {
+    otherField = readString(raw.otherField, `${path}.otherField`, issues, {
+      required: true,
+      max: 80,
+    });
+    if (otherField && knownFields && !knownFields.has(otherField)) {
+      issues.push({
+        path: `${path}.otherField`,
+        message: `${path}.otherField: unknown field ${JSON.stringify(otherField)} on the card entity`,
+      });
+    }
+  }
+  if (op) {
+    if (CARD_FILTER_NO_VALUE_OPS.has(op)) {
+      if (hasValue) {
+        issues.push({
+          path: `${path}.value`,
+          message: `${path}.value: value is not allowed for condition op "${op}"`,
+        });
+      }
+      if (hasOtherField) {
+        issues.push({
+          path: `${path}.otherField`,
+          message: `${path}.otherField: otherField is not allowed for condition op "${op}"`,
+        });
+      }
+    } else if (CARD_FILTER_ARRAY_OPS.has(op)) {
+      if (!hasValue) {
+        issues.push({
+          path: `${path}.value`,
+          message: `${path}.value: value is required for condition op "${op}"`,
+        });
+      } else if (!Array.isArray(raw.value)) {
+        issues.push({
+          path: `${path}.value`,
+          message: `${path}.value: must be an array for condition op "${op}"`,
+        });
+      }
+      if (hasOtherField) {
+        issues.push({
+          path: `${path}.otherField`,
+          message: `${path}.otherField: otherField is not allowed for condition op "${op}"`,
+        });
+      }
+    } else if (CARD_FILTER_COMPARISON_OPS.has(op)) {
+      if (!hasValue && !hasOtherField) {
+        issues.push({
+          path,
+          message: `${path}: condition op "${op}" requires value or otherField`,
+        });
+      }
+      if (hasValue && hasOtherField) {
+        issues.push({
+          path,
+          message: `${path}: condition must provide either value or otherField, not both`,
+        });
+      }
+    } else if (op === "contains") {
+      if (!hasValue) {
+        issues.push({
+          path: `${path}.value`,
+          message: `${path}.value: value is required for condition op "${op}"`,
+        });
+      }
+      if (hasOtherField) {
+        issues.push({
+          path: `${path}.otherField`,
+          message: `${path}.otherField: otherField is not allowed for condition op "${op}"`,
+        });
+      }
+    }
+  }
+  if (!field || !op) return undefined;
+  return {
+    field,
+    op,
+    ...(hasValue ? { value: raw.value as JsonValue } : {}),
+    ...(otherField ? { otherField } : {}),
+  };
+}
 
 export function validateUiSpec(
   input: unknown,
@@ -484,7 +662,12 @@ export function validateUiSpec(
       if (!isRecord(raw.card)) {
         issues.push({ path: cb, message: `${cb}: must be an object` });
       } else {
-        checkAllowedKeys(raw.card, cb, ["type", "entity", "aggregate", "field", "limit"], issues);
+        checkAllowedKeys(
+          raw.card,
+          cb,
+          ["type", "entity", "aggregate", "field", "limit", "filter"],
+          issues
+        );
         const cardType = readEnum(raw.card.type, CARD_TYPES, `${cb}.type`, issues) ?? "metric";
         const cardEntity = readString(raw.card.entity, `${cb}.entity`, issues, {
           required: true,
@@ -527,12 +710,22 @@ export function validateUiSpec(
             limit = raw.card.limit;
           }
         }
+        const cardFilter =
+          raw.card.filter === undefined
+            ? undefined
+            : validateCardCondition(
+                raw.card.filter,
+                `${cb}.filter`,
+                domainEntities.has(cardEntity) ? domainFieldsByEntity.get(cardEntity) ?? null : null,
+                issues
+              );
         card = {
           type: cardType,
           entity: cardEntity,
           ...(aggregate ? { aggregate } : {}),
           ...(cardField ? { field: cardField } : {}),
           ...(limit !== undefined ? { limit } : {}),
+          ...(cardFilter ? { filter: cardFilter } : {}),
         };
       }
     }
@@ -1047,10 +1240,10 @@ export function validateUiSpec(
         raw.landingPage === undefined
           ? undefined
           : readString(raw.landingPage, `${base}.landingPage`, issues, { max: 80 });
-      if (landingPage && !pageIds.has(landingPage)) {
+      if (landingPage && !pageIds.has(landingPage) && !dashboardIds.has(landingPage)) {
         issues.push({
           path: `${base}.landingPage`,
-          message: `${base}.landingPage: unknown page ${JSON.stringify(landingPage)}`,
+          message: `${base}.landingPage: unknown page or dashboard ${JSON.stringify(landingPage)}`,
         });
       }
       const navRefs = readStringArray(raw.navigation, `${base}.navigation`, issues, {

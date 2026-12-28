@@ -1,0 +1,115 @@
+{
+  "schema": "veyra-application-scenario-1",
+  "schemaVersion": 1,
+  "id": "ck-negative-control-deliberate-wrong-status",
+  "version": "1.0.0",
+  "domain": "Wholesale coffee beans",
+  "title": "Negative control: deliberately wrong persisted-state expectation",
+  "objective": "Evaluator calibration only. This scenario creates a real pending wholesale order through the candidate API (without sending workflow-managed status) and deliberately asserts the order is roasted. A correct evaluator must fail the scenario on the persisted-state oracle even though the browser session and API operation succeed.",
+  "kind": "multi_step_workflow",
+  "executionMode": "deterministic",
+  "severity": "high",
+  "actors": [
+    {
+      "id": "owner",
+      "role": "owner",
+      "description": "Copper Kettle Coffee staff member used for evaluator negative control",
+      "permissions": ["wholesale_customer.read", "coffee_product.read", "wholesale_order.create"],
+      "credentialRef": "env:VERIFICATION_OWNER"
+    }
+  ],
+  "preconditions": [
+    {
+      "id": "seeded-current-data",
+      "kind": "dataset",
+      "description": "Current coffee products and wholesale customers are loaded from the frozen verification dataset verification/datasets/copper-kettle-current-catalog.v1.json",
+      "ref": "dataset:copper-kettle-current-catalog",
+      "required": true
+    }
+  ],
+  "initialData": [
+    {
+      "id": "seeded-catalog",
+      "datasetRef": "dataset:copper-kettle-current-catalog",
+      "description": "Four coffee products and three wholesale customers including Harborview Bistro and Copper Kettle House Blend (frozen dataset v1.0.0)",
+      "entities": ["coffee_product", "wholesale_customer", "wholesale_order"],
+      "required": true
+    }
+  ],
+  "steps": [
+    {
+      "id": "open-orders",
+      "actor": "owner",
+      "intent": "Open wholesale orders to capture a browser screenshot for the negative control",
+      "action": { "type": "navigate", "target": { "navigation": "Wholesale Orders" } }
+    },
+    {
+      "id": "create-pending-order-via-api",
+      "actor": "owner",
+      "intent": "NEGATIVE CONTROL setup: create a real pending order through the candidate API",
+      "action": {
+        "type": "attempt_operation",
+        "operation": "record.create",
+        "input": {
+          "entityKey": "wholesale_order",
+          "data": {
+            "order_number": "CK-NEG-1",
+            "order_date": "2026-12-28",
+            "quantity_kg": 3
+          },
+          "relationLookup": {
+            "customer": { "entityKey": "wholesale_customer", "field": "business_name", "value": "Harborview Bistro" },
+            "coffee_product": { "entityKey": "coffee_product", "field": "name", "value": "Copper Kettle House Blend" }
+          }
+        }
+      },
+      "expect": "completed"
+    }
+  ],
+  "expectedState": [
+    {
+      "id": "negative-control-deliberately-wrong-status",
+      "kind": "workflow_state",
+      "description": "NEGATIVE CONTROL: deliberately expects roasted although the created order is pending; the oracle must reject this",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-NEG-1" },
+      "field": "status",
+      "equals": "roasted",
+      "severity": "critical"
+    }
+  ],
+  "evidenceRequirements": [
+    { "kind": "screenshot", "required": true },
+    { "kind": "interaction_trace", "required": true },
+    { "kind": "state_snapshot_before", "required": true },
+    { "kind": "state_snapshot_after", "required": true },
+    { "kind": "oracle_results", "required": true },
+    { "kind": "console_errors", "required": true },
+    { "kind": "network_failures", "required": true }
+  ],
+  "traceability": {
+    "requirementRefs": ["req-wholesale-orders"],
+    "domainRefs": {
+      "capabilities": ["cap-manage-orders"],
+      "entities": ["wholesale_order", "wholesale_customer", "coffee_product"],
+      "workflows": ["wo-lifecycle"],
+      "rules": ["rule-order-status-progression"],
+      "roles": ["owner"]
+    },
+    "persistedStateAssertionRefs": ["negative-control-deliberately-wrong-status"]
+  },
+  "provenance": {
+    "author": "evaluator",
+    "sourceRefs": [
+      "verification/dossiers/copper-kettle-wholesale.v1.json",
+      "dossier-sha256:df40fa29a9e093b5053d05ba90f507c51d64e539bc2e545b1812f7699bab29ba",
+      "domain-bundle-sha256:bd1f7023ac439b9bc1a7713ec8bebfcd3e87a89fb6904ed00cfb332c98334310",
+      "verification/datasets/copper-kettle-current-catalog.v1.json",
+      "dataset-rows-sha256:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007",
+      "NEGATIVE CONTROL: deliberately false persisted-state expectation; must never be included in a gate suite"
+    ],
+    "reviewStatus": "reviewed",
+    "reviewer": "independent-review-subagent (AI; not a human domain expert)",
+    "authority": "provisional"
+  }
+}

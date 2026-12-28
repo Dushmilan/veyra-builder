@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readlinkSync, readFileSync, realpathSync, writeFileSync, rmSync, openSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readlinkSync, readFileSync, realpathSync, writeFileSync, rmSync, openSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Client } from "pg";
 import { validateAppSpec } from "../lib/app-spec";
@@ -136,6 +136,16 @@ function versionDirFor(flags: Flags): string {
   ];
   for (const candidate of versioned) {
     if (existsSync(join(candidate, "frontend", ".next"))) return candidate;
+  }
+  // Any benchmark arm keeps its per-arm data dir under <runRoot>/<arm>/data.
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const candidate = join(root, entry.name, "data", "validate", flags.sha);
+      if (existsSync(join(candidate, "frontend", ".next"))) return candidate;
+    }
+  } catch {
+    // Root unreadable: fall through to the explicit error below.
   }
   // Root fallback is only valid when the checkout HEAD actually matches the
   // requested sha; otherwise it would silently evaluate a different version

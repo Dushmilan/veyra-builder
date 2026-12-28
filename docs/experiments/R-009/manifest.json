@@ -1,0 +1,27 @@
+{
+  "schema": "veyra-r009-manifest-1",
+  "version": "1.0.0",
+  "researchId": "R-009",
+  "title": "Domain-Driven UI Transformation Fidelity",
+  "status": "protocol_and_intended_reference_frozen_not_run",
+  "modelSelection": "opencode-go/deepseek-v4.1-flash (all roles)",
+  "caseId": "copper-kettle-wholesale",
+  "frozenArtifacts": [
+    {
+      "path": "docs/experiments/R-009-protocol.md",
+      "sha256": "4f69ed6cb2997630e1acebb70a833adbae4d756428c3f6898ed51e4efa98bb02",
+      "bytes": 9592
+    },
+    {
+      "path": "docs/experiments/R-009/copper-kettle-intended-experience.json",
+      "sha256": "0e41d9113e470c6a10ae48f222534f5489d5cb3b5e20ce49a212bf69d8ef3ea0",
+      "bytes": 11026
+    },
+    {
+      "path": "docs/experiments/R-009/copper-kettle-reference-domain.json",
+      "sha256": "59f54363659574b7cb137237f824c0f444e60f157a13eaadb7fe98147036a577",
+      "bytes": 1177
+    }
+  ],
+  "runs": []
+}

@@ -1,0 +1,137 @@
+{
+  "command": "verify",
+  "runId": "ck-live-2026-12-28-03-ck-wholesale-setup-current-data",
+  "evidenceRoot": "C:\\Users\\dushm\\.local\\share\\opencode\\worktree\\d0313b\\application-verification\\data\\application-verification\\runs",
+  "verification": {
+    "valid": true,
+    "sealed": true,
+    "complete": true,
+    "digest": "9350bfbc9c1019b53a55ce78049df50a2effe4309fe25bb3699e53f2ae1f6bb2",
+    "issues": [],
+    "manifest": {
+      "schema": "veyra-application-verification-evidence-1",
+      "runId": "ck-live-2026-12-28-03-ck-wholesale-setup-current-data",
+      "binding": {
+        "candidateRevision": "863a161ef990a2277c5fee3ff68894b791cb49e2",
+        "baseCommit": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+        "domainBundleDigest": "bd1f7023ac439b9bc1a7713ec8bebfcd3e87a89fb6904ed00cfb332c98334310",
+        "appSpecDigest": "4b1f0bcae41f2b9eedfe09954da383b8911ddfbc5da89b59ccc5ef512a231e22",
+        "scenarioSuiteDigest": "6487de602ce70dcde4a5defc7ccccda6b1cd61e7c5155b51b8fbe7592011c8fa",
+        "datasetIdentity": "dataset:copper-kettle-current-catalog:1.0.0:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007",
+        "oracleVersion": "application-domain-oracle-1",
+        "evaluatorVersion": "application-verifier-1"
+      },
+      "scenario": {
+        "id": "ck-wholesale-setup-current-data",
+        "version": "1.0.0",
+        "digest": "0d1c951d192ba738cc08bd2e0431025f7f0ac6e6525ce15593877dfa80566642"
+      },
+      "environment": {
+        "provider": "attached-preview-serve",
+        "environmentId": "attached:c555e670-81ca-5832-885f-02871a74524b",
+        "datasetIdentity": "dataset:copper-kettle-current-catalog:1.0.0:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007"
+      },
+      "startedAt": "2026-12-28T15:32:22.517Z",
+      "finishedAt": "2026-12-28T15:32:24.279Z",
+      "artifacts": [
+        {
+          "id": "before",
+          "kind": "state_snapshot_before",
+          "sha256": "ca8d8b78f58ef7b3040efc1c91e6972e22155edc21821a55efe60546083c96f3",
+          "bytes": 1444,
+          "path": "_blobs/ca8d8b78f58ef7b3040efc1c91e6972e22155edc21821a55efe60546083c96f3",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:22.519Z"
+        },
+        {
+          "id": "open-setup",
+          "kind": "screenshot",
+          "sha256": "9610baf6f4d22cef9f1841c5a8db0dc2d45f8b1b56505e4fc0e9acc8ad4a77db",
+          "bytes": 224197,
+          "path": "_blobs/9610baf6f4d22cef9f1841c5a8db0dc2d45f8b1b56505e4fc0e9acc8ad4a77db",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:23.651Z"
+        },
+        {
+          "id": "submit-setup",
+          "kind": "screenshot",
+          "sha256": "164a39534c4de3666493a3c8d2698c2472448bb8a545221ed027601de496d2a9",
+          "bytes": 237116,
+          "path": "_blobs/164a39534c4de3666493a3c8d2698c2472448bb8a545221ed027601de496d2a9",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:23.787Z"
+        },
+        {
+          "id": "after",
+          "kind": "state_snapshot_after",
+          "sha256": "012fdf2b08e2d839e818561d7403e179ea9329c32c625ee40628933204e28b9a",
+          "bytes": 1444,
+          "path": "_blobs/012fdf2b08e2d839e818561d7403e179ea9329c32c625ee40628933204e28b9a",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:23.788Z"
+        },
+        {
+          "id": "before_after",
+          "kind": "state_diff",
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "bytes": 2,
+          "path": "_blobs/4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:23.789Z"
+        },
+        {
+          "id": "oracle",
+          "kind": "oracle_results",
+          "sha256": "d9264ad590b355ff86b16e7f602b51bf3bb6335f8da0a55c055c17939ca419bb",
+          "bytes": 1280,
+          "path": "_blobs/d9264ad590b355ff86b16e7f602b51bf3bb6335f8da0a55c055c17939ca419bb",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:23.789Z"
+        },
+        {
+          "id": "steps",
+          "kind": "interaction_trace",
+          "sha256": "767a3348de25323e15e4a4056d43d5f6c291b997368e1b2b0283350945d5aa93",
+          "bytes": 946,
+          "path": "_blobs/767a3348de25323e15e4a4056d43d5f6c291b997368e1b2b0283350945d5aa93",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:23.790Z"
+        },
+        {
+          "id": "all",
+          "kind": "console_errors",
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "bytes": 2,
+          "path": "_blobs/4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:23.790Z"
+        },
+        {
+          "id": "all",
+          "kind": "network_failures",
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "bytes": 2,
+          "path": "_blobs/4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:23.790Z"
+        },
+        {
+          "id": "final",
+          "kind": "accessibility_audit",
+          "sha256": "417591571027649149a3a2d3ba9944b000415ba2527dac81427470842168f58d",
+          "bytes": 962,
+          "path": "_blobs/417591571027649149a3a2d3ba9944b000415ba2527dac81427470842168f58d",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:24.275Z"
+        }
+      ],
+      "gaps": [],
+      "sealed": true,
+      "seal": {
+        "algorithm": "sha256",
+        "digest": "9350bfbc9c1019b53a55ce78049df50a2effe4309fe25bb3699e53f2ae1f6bb2",
+        "sealedAt": "2026-12-28T15:32:24.279Z"
+      }
+    }
+  }
+}

@@ -1,0 +1,522 @@
+{
+  "arm": "legacy-domain",
+  "implementMode": "legacy",
+  "taskParallelism": "off",
+  "domainDriven": true,
+  "implementationConfig": {
+    "implementMode": "legacy",
+    "taskParallelism": "off",
+    "domainDriven": true
+  },
+  "tokenBudget": 1000000000,
+  "slug": "bench-legacy-domain",
+  "orgId": 1,
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "baselineSha": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+  "startedAt": "2026-12-28T18:22:58.676Z",
+  "generate": {
+    "wallMs": 809717,
+    "ok": true,
+    "error": null,
+    "iterationId": 1,
+    "versionId": 1
+  },
+  "feedback": {
+    "message": "Two changes to the wholesale app: (1) On the dashboard, add a 'Low stock' panel listing coffee products priced under 20 per kilogram, showing each product's roast level. (2) On the customers list, add a search box that filters customers by business name as you type, and show the matching count. Keep everything else unchanged.",
+    "iterationId": null,
+    "iterationIds": [],
+    "wallMs": null,
+    "status": null,
+    "error": null,
+    "skipped": true,
+    "clarificationsAnswered": []
+  },
+  "iterations": [
+    {
+      "id": 1,
+      "status": "completed",
+      "phase": "promote",
+      "attempt": 0,
+      "error": null,
+      "version_id": 1,
+      "created_at": "2026-12-28T18:22:58.934Z"
+    }
+  ],
+  "stagesByIteration": {
+    "1": [
+      {
+        "stage": "plan",
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 354574,
+        "error": null,
+        "artifact": {
+          "tasks": [
+            {
+              "id": "core-theme",
+              "title": "Copper Kettle theme, tokens and domain shell",
+              "objective": "Create the Copper Kettle visual foundation: align default CSS tokens in frontend/app/globals.css with the brief's light/dark copper-cream palette, sans typography, comfortable density and rounded radius; add shared token/contrast helpers and a responsive domain shell under components/copper-kettle t…",
+              "ownedPaths": [
+                "frontend/app/globals.css",
+                "frontend/components/copper-kettle/theme.css",
+                "frontend/components/copper-kettle/shared/**",
+                "frontend/features/copper-kettle/theme/**"
+              ],
+              "affectedPages": [
+                "/orgs/[orgId]/app",
+                "/orgs/[orgId]/app/wholesale_order",
+                "/orgs/[orgId]/app/wholesale_customer",
+                "/orgs/[orgId]/app/coffee_product",
+                "/orgs/[orgId]/app/setup"
+              ],
+              "reuseComponents": [
+                "frontend/components/app/app-spec-context.tsx AppSpecProvider and useAppSpec",
+                "frontend/lib/app-theme.ts runtime theme injection (read-only)",
+                "frontend/components/ui/layout.tsx and states.tsx primitives",
+                "frontend/components/ui/button.tsx"
+              ],
+              "acceptanceCriteria": [
+                "globals.css and theme.css define the brief light/dark copper-cream palette and rounded/comfortable/sans token defaults with AA contrast; domain UI uses runtime CSS variables.",
+                "DomainShell renders Copper Kettle branding and links to Overview, Wholesale Orders, Wholesale Customers, Coffee Products and Setup Data with active state, aria-current and keyboard focus.",
+                "Within /orgs/[orgId]/app routes, scoped styles hide or subordinate generic baseline sidebar/collaboration links without editing protected shell or platform files.",
+                "Shared UI and theme helpers expose stable typed components and tokens for setup and orders tasks; no business modules are added under protected runtime paths.",
+                "Light and dark modes meet >=4.5:1 contrast for text and interactive elements, and the shell remains responsive at narrow widths."
+              ],
+              "testDescriptors": [
+                {
+                  "kind": "unit",
+                  "target": "frontend/features/copper-kettle/theme palette and contrast helpers",
+                  "expectation": "Light/dark palette matches the brief hex values and text/interactive token pairs meet >=4.5:1 contrast.",
+                  "command": "cd frontend && npm run test:unit -- features/copper-kettle/theme"
+                },
+                {
+                  "kind": "component",
+                  "target": "frontend/components/copper-kettle/shared DomainShell",
+                  "expectation": "Renders brand, five domain links, active state and aria-current; links resolve to overview, orders, customers, products and setup routes.",
+                  "command": "cd frontend && npm run test:unit -- components/copper-kettle/shared"
+                },
+                {
+                  "kind": "typecheck",
+                  "target": "frontend TypeScript project",
+                  "expectation": "No type errors from new theme and shared modules.",
+                  "command": "cd frontend && npm run typecheck"
+                }
+              ]
+            },
+            {
+              "id": "setup-flow",
+              "title": "Catalog setup tables for products and customers",
+              "objective": "Build the setup flow requested by the brief under /orgs/[orgId]/app/setup: editable Coffee Products and Wholesale Customers table forms that load current App Spec records, validate required fields and save new or changed rows through existing org-scoped App Spec API helpers. Preserve existing data b…",
+              "ownedPaths": [
+                "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                "frontend/components/copper-kettle/setup/**",
+                "frontend/features/copper-kettle/setup/**"
+              ],
+              "affectedPages": [
+                "/orgs/[orgId]/app/setup"
+              ],
+              "reuseComponents": [
+                "frontend/lib/api/app.ts listAllAppRecords, createAppRecord, updateAppRecord",
+                "frontend/components/ui/fields.tsx TextField and SelectField",
+                "frontend/components/ui/layout.tsx Card, Page, PageHeader and Table",
+                "frontend/components/ui/states.tsx EmptyState, ErrorState and StatusMessage",
+                "frontend/components/ui/toast.tsx",
+                "frontend/components/copper-kettle/shared/** DomainShell and theme tokens from core-theme"
+              ],
+              "acceptanceCriteria": [
+                "Setup page at /orgs/[orgId]/app/setup renders separate Coffee Products and Wholesale Customers sections with labeled editable table rows and add-row controls.",
+                "On load it fetches existing coffee_product and wholesale_customer records via App Spec helpers and pre-fills the tables; empty, loading and error states are clear.",
+                "Validation requires all fields, a numeric non-negative price_per_kg and a valid-looking email, with inline accessible errors and submit disabled while invalid or saving.",
+                "Save creates new rows and updates edited existing rows via createAppRecord and updateAppRecord; duplicate matching avoids repeated inserts and no records are deleted.",
+                "Save results announce success or API errors in an aria-live region and keep unsaved rows recoverable.",
+                "Setup uses only theme tokens and shared UI, links back to the wholesale workspace, and makes no direct database or backend calls."
+              ],
+              "testDescriptors": [
+                {
+                  "kind": "unit",
+                  "target": "frontend/features/copper-kettle/setup validation and matching helpers",
+                  "expectation": "Required fields, price and email validation pass/fail correctly; duplicate matching updates existing rows instead of creating duplicates.",
+                  "command": "cd frontend && npm run test:unit -- features/copper-kettle/setup"
+                },
+                {
+                  "kind": "component",
+                  "target": "frontend/components/copper-kettle/setup setup workspace",
+                  "expectation": "Renders both editable tables, loads existing records, adds or removes draft rows, shows validation errors and calls create/update helpers without delete.",
+                  "command": "cd frontend && npm run test:unit -- components/copper-kettle/setup"
+                },
+                {
+                  "kind": "typecheck",
+                  "target": "frontend TypeScript project",
+                  "expectation": "Setup route and helpers typecheck cleanly.",
+                  "command": "cd frontend && npm run typecheck"
+                }
+              ]
+            },
+            {
+              "id": "integration",
+              "title": "Domain shell wiring, orders workspace and app integration",
+              "objective": "Integrate the domain shell and wholesale workflows: add the nested /app layout, implement a custom wholesale order workspace at /app/wholesale_order with table data plus create and state-aware transition actions, and ensure dashboard and customer/product table views render correctly within the theme…",
+              "ownedPaths": [
+                "frontend/app/(app)/orgs/[orgId]/app/layout.tsx",
+                "frontend/app/(app)/orgs/[orgId]/app/wholesale_order/page.tsx",
+                "frontend/components/copper-kettle/orders/**",
+                "frontend/features/copper-kettle/orders/**"
+              ],
+              "affectedPages": [
+                "/orgs/[orgId]/app",
+                "/orgs/[orgId]/app/wholesale_order",
+                "/orgs/[orgId]/app/wholesale_customer",
+                "/orgs/[orgId]/app/coffee_product",
+                "/orgs/[orgId]/app/setup"
+              ],
+              "reuseComponents": [
+                "frontend/lib/api/app.ts listAppRecords, createAppRecord, transitionAppRecord",
+                "frontend/components/app/entity-view.tsx for customer and product entity routes",
+                "frontend/components/app/app-dashboard.tsx for the open-orders dashboard",
+                "frontend/components/ui/button.tsx, fields.tsx, layout.tsx, states.tsx, toast.tsx",
+                "frontend/components/copper-kettle/shared/** DomainShell and theme tokens",
+                "frontend/components/copper-kettle/setup/** setup route target from setup-flow"
+              ],
+              "acceptanceCriteria": [
+                "Nested app layout wraps /orgs/[orgId]/app routes in the domain shell; Overview, entity pages, Setup Data and order workspace remain reachable with clear navigation state.",
+                "Orders workspace at /orgs/[orgId]/app/wholesale_order shows orders_table columns and a toolbar that opens a validated create-order form; status is omitted and forced to pending.",
+                "Row actions expose only the next allowed transition (pending->roasted and roasted->delivered); delivered orders show no transition and API errors surface non-destructively.",
+                "Customers and Coffee Products continue to render App Spec table views via the generic entity route; the dashboard lists only status pending or roasted orders.",
+                "All mutations use org-scoped App Spec helpers, preserve tenant isolation, refresh lists after save or transition and never delete persisted records.",
+                "No protected paths, backend files, generic dynamic routes or pipeline-materialized App Spec artifacts are edited."
+              ],
+              "testDescriptors": [
+                {
+                  "kind": "unit",
+                  "target": "frontend/features/copper-kettle/orders workflow and payload helpers",
+                  "expectation": "Create payload omits status; only pending->roasted and roasted->delivered transitions are offered; serialization handles relations, dates and numbers.",
+                  "command": "cd frontend && npm run test:unit -- features/copper-kettle/orders"
+                },
+                {
+                  "kind": "component",
+                  "target": "frontend/components/copper-kettle/orders WholesaleOrderWorkspace",
+                  "expectation": "Shows order columns, opens a create form without status input, calls transitionAppRecord only for allowed states and renders loading, empty and API error states.",
+                  "command": "cd frontend && npm run test:unit -- components/copper-kettle/orders"
+                },
+                {
+                  "kind": "build",
+                  "target": "Next.js frontend production build",
+                  "expectation": "App routes including /app, /app/wholesale_order and /app/setup compile.",
+                  "command": "cd frontend && npm run build"
+                },
+                {
+                  "kind": "smoke",
+                  "target": "/orgs/[orgId]/app dashboard, entity routes and setup route in preview",
+                  "expectation": "Open Orders card lists only pending/roasted orders; customer/product tables show seeded data; setup loads saved records; light/dark theme and domain nav are visible."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "stage": "implement",
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 435028,
+        "error": null,
+        "artifact": {
+          "commitSha": "182c3668e84c5ca62343055b2a25c65dd9e7ea96",
+          "implementMode": "legacy",
+          "taskCount": 1,
+          "tasks": [
+            {
+              "runId": 1,
+              "taskId": "contract",
+              "index": 0,
+              "commitSha": "182c3668e84c5ca62343055b2a25c65dd9e7ea96",
+              "contextChars": 0,
+              "promptChars": 94536,
+              "usage": {
+                "input": 149373,
+                "output": 29056,
+                "total": 178429
+              },
+              "telemetry": {
+                "toolCalls": 80,
+                "editToolCalls": 32,
+                "effectiveEditCalls": 9,
+                "mutationEvents": 9,
+                "mutationPaths": [
+                  "frontend/app/globals.css",
+                  "frontend/app/(app)/orgs/[orgId]/app/layout.tsx",
+                  "frontend/components/copper-kettle/shared/copper-kettle-shell.module.css",
+                  "frontend/components/copper-kettle/shared/copper-kettle-shell.tsx",
+                  "frontend/components/copper-kettle/theme.css",
+                  "frontend/features/copper-kettle/theme/navigation.ts",
+                  "frontend/features/copper-kettle/theme/theme.ts",
+                  "frontend/app/(app)/orgs/[orgId]/app/wholesale_order/page.tsx",
+                  "frontend/components/copper-kettle/orders/wholesale-orders-workspace.tsx",
+                  "frontend/features/copper-kettle/orders/order-payload.ts",
+                  "frontend/features/copper-kettle/orders/orders.module.css",
+                  "frontend/app/(app)/orgs/[orgId]/app/setup/page.tsx",
+                  "frontend/components/copper-kettle/setup/catalog-setup-workspace.tsx",
+                  "frontend/features/copper-kettle/setup/setup-data.ts",
+                  "frontend/features/copper-kettle/setup/setup.module.css",
+                  "frontend/features/copper-kettle/orders/order-payload.test.ts",
+                  "frontend/features/copper-kettle/setup/setup-data.test.ts",
+                  "frontend/features/copper-kettle/theme/domain-shell.test.tsx",
+                  "frontend/features/copper-kettle/theme/theme.test.ts",
+                  "frontend/features/copper-kettle/orders/wholesale-orders-workspace.test.tsx"
+                ]
+              },
+              "artifactPath": "/root/veyra-builder-bench/data/benchmark/2026-12-28-r009-exploratory-domain-6/legacy-domain/data/task-runs/1/attempt-0/001-contract.json"
+            }
+          ]
+        }
+      },
+      {
+        "stage": "gates",
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 19894,
+        "error": null,
+        "artifact": {
+          "ok": true,
+          "commitSha": "182c3668e84c5ca62343055b2a25c65dd9e7ea96",
+          "failures": [],
+          "validationChecks": [
+            {
+              "name": "diff-guard",
+              "ok": true,
+              "status": "passed",
+              "durationMs": 4
+            },
+            {
+              "name": "secret-scan",
+              "ok": true,
+              "status": "passed",
+              "durationMs": 12
+            },
+            {
+              "name": "migration-safety",
+              "ok": true,
+              "status": "passed",
+              "durationMs": 4
+            },
+            {
+              "name": "app-spec",
+              "ok": true,
+              "status": "passed",
+              "durationMs": 3
+            },
+            {
+              "name": "gofumpt",
+              "ok": true,
+              "status": "skipped",
+              "durationMs": 0
+            },
+            {
+              "name": "golangci-lint",
+              "ok": true,
+              "status": "skipped",
+              "durationMs": 0
+            },
+            {
+              "name": "go test",
+              "ok": true,
+              "status": "skipped",
+              "durationMs": 0
+            },
+            {
+              "name": "tsc --noEmit",
+              "ok": true,
+              "status": "passed",
+              "durationMs": 8169
+            },
+            {
+              "name": "vitest run",
+              "ok": true,
+              "status": "passed",
+              "durationMs": 3480
+            },
+            {
+              "name": "next build",
+              "ok": true,
+              "status": "passed",
+              "durationMs": 11102
+            }
+          ]
+        }
+      },
+      {
+        "stage": "stage",
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 5,
+        "error": null,
+        "artifact": {
+          "commitSha": "182c3668e84c5ca62343055b2a25c65dd9e7ea96"
+        }
+      },
+      {
+        "stage": "capture",
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 5,
+        "error": null,
+        "artifact": {
+          "attempt": 0
+        }
+      },
+      {
+        "stage": "review",
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 11,
+        "error": null,
+        "artifact": {
+          "verdict": "pass"
+        }
+      },
+      {
+        "stage": "promote",
+        "attempt": 0,
+        "status": "passed",
+        "durationMs": 1,
+        "error": null,
+        "artifact": {}
+      }
+    ]
+  },
+  "agentTotals": {
+    "runs": 2,
+    "durationMs": 779117,
+    "input": 195011,
+    "output": 59464,
+    "total": 254475,
+    "toolCalls": 101,
+    "editCalls": 9
+  },
+  "agentByStage": {
+    "plan": {
+      "runs": 1,
+      "durationMs": 354422,
+      "total": 76046
+    },
+    "implement": {
+      "runs": 1,
+      "durationMs": 424695,
+      "total": 178429
+    }
+  },
+  "agentRuns": [
+    {
+      "stage": "plan",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "status": "success",
+      "duration_ms": 354422,
+      "timeout_ms": 1800000,
+      "tool_calls": 21,
+      "edit_calls": 0,
+      "first_edit_ms": null,
+      "error": null,
+      "usage_json": {
+        "input": 45638,
+        "output": 30408,
+        "total": 76046
+      },
+      "attempt": 0,
+      "iteration_id": 1
+    },
+    {
+      "stage": "implement",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "status": "success",
+      "duration_ms": 424695,
+      "timeout_ms": 1800000,
+      "tool_calls": 80,
+      "edit_calls": 9,
+      "first_edit_ms": 91429,
+      "error": null,
+      "usage_json": {
+        "input": 149373,
+        "output": 29056,
+        "total": 178429
+      },
+      "attempt": 0,
+      "iteration_id": 1
+    }
+  ],
+  "taskRuns": [
+    {
+      "id": 1,
+      "iteration_id": 1,
+      "stage_id": 2,
+      "attempt": 0,
+      "task_id": "contract",
+      "task_index": 0,
+      "task_count": 1,
+      "status": "success",
+      "commit_sha": "182c3668e84c5ca62343055b2a25c65dd9e7ea96",
+      "context_chars": 0,
+      "prompt_chars": 94536,
+      "duration_ms": 424724,
+      "input_tokens": 149373,
+      "output_tokens": 29056,
+      "total_tokens": 178429,
+      "tool_calls": 80,
+      "edit_tool_calls": 32,
+      "effective_edit_calls": 9,
+      "mutation_events": 9,
+      "mutation_paths_json": "[\"frontend/app/globals.css\",\"frontend/app/(app)/orgs/[orgId]/app/layout.tsx\",\"frontend/components/copper-kettle/shared/copper-kettle-shell.module.css\",\"frontend/components/copper-kettle/shared/copper-kettle-shell.tsx\",\"frontend/components/copper-kettle/theme.css\",\"frontend/features/copper-kettle/the…",
+      "artifact_path": "/root/veyra-builder-bench/data/benchmark/2026-12-28-r009-exploratory-domain-6/legacy-domain/data/task-runs/1/attempt-0/001-contract.json",
+      "error": null,
+      "started_at": "2026-12-28T18:29:03.819Z",
+      "finished_at": "2026-12-28T18:36:08.544Z"
+    }
+  ],
+  "versions": [
+    {
+      "id": 1,
+      "commit_sha": "182c3668e84c5ca62343055b2a25c65dd9e7ea96",
+      "state": "active",
+      "is_active": 1,
+      "api_port": 4914,
+      "web_port": 5914
+    }
+  ],
+  "learning": {
+    "statePath": "/root/veyra-builder-bench/data/learning/benchmark-arms/legacy-domain.json",
+    "imported": {
+      "knowledge": 2,
+      "knowledgeEvidence": 6,
+      "knowledgeStatusHistory": 0,
+      "strategies": 9,
+      "proposals": 0,
+      "evaluations": 0,
+      "promotions": 0,
+      "skipped": 0
+    },
+    "maintenance": {
+      "analyzed": 0,
+      "lessons": []
+    },
+    "exported": true,
+    "summary": {
+      "experiences": 3,
+      "pendingAnalyses": 0,
+      "analyses": 3,
+      "knowledge": 2,
+      "knowledgeByStatus": {
+        "candidate": 2
+      },
+      "nonBaselineActiveStrategies": [],
+      "proposals": 0,
+      "evaluations": 0,
+      "promotions": 0
+    }
+  },
+  "worktree": {
+    "path": "/root/veyra-builder-bench/data/benchmark/2026-12-28-r009-exploratory-domain-6/legacy-domain/data/worktrees/bench-legacy-domain",
+    "exists": true,
+    "head": "182c3668e84c5ca62343055b2a25c65dd9e7ea96",
+    "clean": true,
+    "diffShortstat": "27 files changed, 5577 insertions(+), 69 deletions(-)"
+  }
+}

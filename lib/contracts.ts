@@ -290,6 +290,23 @@ function matchesAny(entry: string, patterns: readonly string[]): boolean {
 }
 
 /**
+ * Canonical files materialized and committed by the control plane for a
+ * contract. These are pipeline-owned: the scope gate must accept them for the
+ * commit that carries the materialized artifacts, so planners must not put
+ * them in protectedPaths/exclusions and the clamp ensures they stay allowed.
+ */
+export function materializedPipelinePaths(
+  c: Pick<TaskContract, "domainArchitecture" | "architectureDecisions">
+): string[] {
+  const out: string[] = [];
+  if (c.domainArchitecture !== undefined) {
+    out.push("app-spec/app.json", "app-spec/seed.json", ...DOMAIN_ARTIFACT_PATHS_ALL);
+  }
+  if (c.architectureDecisions !== undefined) out.push(ARCHITECTURE_DECISIONS_PATH);
+  return [...new Set(out)];
+}
+
+/**
  * Narrow a validated contract to the enforceable scope: drop every
  * allowedPaths entry that is not under `frontend/` or `app-spec/`, that
  * is itself a protected path (diffguard's `isProtectedPath` or the protected list),
@@ -323,12 +340,13 @@ export function clampTaskContract(c: TaskContract): TaskContract {
     !matchesAny(ARCHITECTURE_DECISIONS_PATH, allowedPaths)
       ? [ARCHITECTURE_DECISIONS_PATH]
       : [];
-  // Pipeline-owned domain architecture sidecars are materialized from
-  // contract.domainArchitecture; allow the canonical files unless explicitly
-  // protected/excluded so generated runs do not fail the scope gate on them.
+  // Pipeline-owned domain architecture sidecars + compiled canonical App Spec
+  // and seed are materialized from contract.domainArchitecture; allow the
+  // canonical files unless explicitly protected/excluded so generated runs do
+  // not fail the scope gate on them.
   const canonicalDomainAllowed =
     c.domainArchitecture !== undefined
-      ? DOMAIN_ARTIFACT_PATHS_ALL.filter(
+      ? ["app-spec/app.json", "app-spec/seed.json", ...DOMAIN_ARTIFACT_PATHS_ALL].filter(
           (path) =>
             !isProtectedPath(path) &&
             !matchesAny(path, protectedPatterns) &&
@@ -355,17 +373,31 @@ export function clampTaskContract(c: TaskContract): TaskContract {
       : {}),
   };
   if (c.tasks !== undefined) {
+    const domainFrontendFallback = clamped.allowedPaths.filter((entry) => isUnderFrontend(entry));
     clamped.tasks = c.tasks.map((task) => {
-      const taskAllowed = task.ownedPaths.filter((entry) => {
+      let taskAllowed = task.ownedPaths.filter((entry) => {
         if (!isAllowedScopeRoot(entry)) return false;
         if (isProtectedPath(entry)) return false;
         if (matchesAny(entry, clamped.protectedPaths)) return false;
         if (matchesAny(entry, clamped.exclusions)) return false;
         return matchesAny(entry, allowedPaths);
       });
+      // Domain-driven canonical app-spec files are pipeline-owned and
+      // materialized from contract.domainArchitecture; task ownership is
+      // frontend-only so implementer prompts never conflict with the gates.
+      if (c.domainArchitecture !== undefined) {
+        taskAllowed = taskAllowed.filter((entry) => !isUnderAppSpec(entry));
+      }
+      taskAllowed = [...new Set(taskAllowed)];
+      const fallback =
+        c.domainArchitecture !== undefined
+          ? domainFrontendFallback.length > 0
+            ? domainFrontendFallback
+            : [...clamped.allowedPaths]
+          : [...allowedPaths];
       return {
         ...task,
-        ownedPaths: taskAllowed.length > 0 ? taskAllowed : [...allowedPaths],
+        ownedPaths: taskAllowed.length > 0 ? taskAllowed : fallback,
         affectedPages: [...task.affectedPages],
         reuseComponents: [...task.reuseComponents],
         acceptanceCriteria: [...task.acceptanceCriteria],

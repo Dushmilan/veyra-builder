@@ -1,0 +1,64 @@
+{
+  "command": "validate",
+  "mode": "gate",
+  "domainSource": "dossier",
+  "domainKey": "copper-kettle-wholesale",
+  "domainBundleDigest": "bd1f7023ac439b9bc1a7713ec8bebfcd3e87a89fb6904ed00cfb332c98334310",
+  "dossierDigest": "df40fa29a9e093b5053d05ba90f507c51d64e539bc2e545b1812f7699bab29ba",
+  "valid": false,
+  "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "duplicateIds": [],
+  "scenarios": [
+    {
+      "path": "C:\\Users\\dushm\\.local\\share\\opencode\\worktree\\d0313b\\application-verification\\verification\\scenarios\\copper-kettle-wholesale\\open-orders-dashboard.json",
+      "id": null,
+      "version": null,
+      "provenance": null,
+      "digest": null,
+      "validation": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "SCENARIO_NOT_AUTHORITATIVE",
+            "path": "$.provenance",
+            "message": "gate execution requires an approved, authoritative scenario"
+          }
+        ]
+      }
+    },
+    {
+      "path": "C:\\Users\\dushm\\.local\\share\\opencode\\worktree\\d0313b\\application-verification\\verification\\scenarios\\copper-kettle-wholesale\\setup-current-data.json",
+      "id": null,
+      "version": null,
+      "provenance": null,
+      "digest": null,
+      "validation": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "SCENARIO_NOT_AUTHORITATIVE",
+            "path": "$.provenance",
+            "message": "gate execution requires an approved, authoritative scenario"
+          }
+        ]
+      }
+    },
+    {
+      "path": "C:\\Users\\dushm\\.local\\share\\opencode\\worktree\\d0313b\\application-verification\\verification\\scenarios\\copper-kettle-wholesale\\wholesale-order-lifecycle.json",
+      "id": null,
+      "version": null,
+      "provenance": null,
+      "digest": null,
+      "validation": {
+        "ok": false,
+        "issues": [
+          {
+            "code": "SCENARIO_NOT_AUTHORITATIVE",
+            "path": "$.provenance",
+            "message": "gate execution requires an approved, authoritative scenario"
+          }
+        ]
+      }
+    }
+  ]
+}

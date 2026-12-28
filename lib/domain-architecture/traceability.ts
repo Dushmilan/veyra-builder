@@ -355,7 +355,10 @@ export function deriveTraceability(input: DeriveTraceabilityInput): Traceability
   }
   for (const experience of uiSpec.roleExperiences) {
     if (experience.landingPage) {
-      addEdge(`role:${experience.role}`, `page:${experience.landingPage}`, "lands_on");
+      const landingKind = uiSpec.dashboards.some((d) => d.id === experience.landingPage)
+        ? "dashboard"
+        : "page";
+      addEdge(`role:${experience.role}`, `${landingKind}:${experience.landingPage}`, "lands_on");
     }
     for (const navId of experience.navigation) {
       addEdge(`role:${experience.role}`, `nav:${navId}`, "sees_navigation");

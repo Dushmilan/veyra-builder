@@ -478,6 +478,122 @@ describe("Layer 3 UI specification and compilation", () => {
     ).toBe(false);
   });
 
+  test("role experience landingPage may target a page or a dashboard", () => {
+    const wholesale = fixture("wholesale");
+    const ctx = {
+      domain: wholesale.domain,
+      registry: UI_COMPOSITION_REGISTRY,
+      catalogue: BASELINE_CAPABILITY_CATALOGUE,
+    };
+    wholesale.uiSpec.roleExperiences[0]!.landingPage = "inventory-overview";
+    const validated = validateUiSpec(wholesale.uiSpec, ctx);
+    expect(validated.ok, validated.issues.map((i) => i.message).join("; ")).toBe(true);
+
+    const files = buildDomainArchitectureFiles({
+      domain: wholesale.domain,
+      capabilityMapping: wholesale.capabilityMapping,
+      uiSpec: wholesale.uiSpec,
+    });
+    expect(files.ok, files.issues.map((i) => i.message).join("; ")).toBe(true);
+    const graph = files.traceability!;
+    expect(validateTraceabilityGraph(graph).ok).toBe(true);
+    expect(
+      graph.edges.some(
+        (e) =>
+          e.from === `role:${wholesale.uiSpec.roleExperiences[0]!.role}` &&
+          e.to === "dashboard:inventory-overview" &&
+          e.relation === "lands_on"
+      )
+    ).toBe(true);
+
+    const unknown = fixture("wholesale");
+    unknown.uiSpec.roleExperiences[0]!.landingPage = "does-not-exist";
+    const invalid = validateUiSpec(unknown.uiSpec, {
+      domain: unknown.domain,
+      registry: UI_COMPOSITION_REGISTRY,
+    });
+    expect(invalid.ok).toBe(false);
+    expect(invalid.issues.some((i) => i.message.includes("unknown page or dashboard"))).toBe(true);
+  });
+
+  test("dashboard card filters validate against entity fields and compile into App Spec cards", () => {
+    const wholesale = fixture("wholesale");
+    wholesale.uiSpec.dashboards[0]!.sections[1]!.card = {
+      type: "list",
+      entity: "purchase_order",
+      limit: 10,
+      filter: {
+        any: [
+          { field: "status", op: "in", value: ["draft", "ordered"] },
+          { not: { field: "expected_date", op: "is_empty" } },
+        ],
+      },
+    };
+    const validated = validateUiSpec(wholesale.uiSpec, {
+      domain: wholesale.domain,
+      registry: UI_COMPOSITION_REGISTRY,
+      catalogue: BASELINE_CAPABILITY_CATALOGUE,
+    });
+    expect(validated.ok, validated.issues.map((i) => i.message).join("; ")).toBe(true);
+    const compiled = compileDomainApplication({
+      domain: wholesale.domain,
+      capabilityMapping: wholesale.capabilityMapping,
+      uiSpec: wholesale.uiSpec,
+      catalogue: BASELINE_CAPABILITY_CATALOGUE,
+    });
+    expect(compiled.ok, compiled.issues.map((i) => i.message).join("; ")).toBe(true);
+    const card = compiled.appSpec!.dashboards[0]!.cards[1]!;
+    expect(card.filter).toEqual({
+      any: [
+        { field: "status", op: "in", value: ["draft", "ordered"] },
+        { not: { field: "expected_date", op: "is_empty" } },
+      ],
+    });
+
+    const unknownField = fixture("wholesale");
+    unknownField.uiSpec.dashboards[0]!.sections[1]!.card = {
+      type: "list",
+      entity: "purchase_order",
+      filter: { field: "made_up", op: "eq", value: "draft" },
+    };
+    const badField = validateUiSpec(unknownField.uiSpec, {
+      domain: unknownField.domain,
+      registry: UI_COMPOSITION_REGISTRY,
+    });
+    expect(badField.ok).toBe(false);
+    expect(
+      badField.issues.some(
+        (i) => i.path.endsWith("card.filter.field") && i.message.includes("unknown field")
+      )
+    ).toBe(true);
+
+    const badOp = fixture("wholesale");
+    badOp.uiSpec.dashboards[0]!.sections[1]!.card = {
+      type: "list",
+      entity: "purchase_order",
+      filter: { field: "status", op: "bogus" as never, value: "draft" },
+    };
+    const invalidOp = validateUiSpec(badOp.uiSpec, {
+      domain: badOp.domain,
+      registry: UI_COMPOSITION_REGISTRY,
+    });
+    expect(invalidOp.ok).toBe(false);
+    expect(invalidOp.issues.some((i) => i.message.includes("unknown condition op"))).toBe(true);
+
+    const missingValue = fixture("wholesale");
+    missingValue.uiSpec.dashboards[0]!.sections[1]!.card = {
+      type: "list",
+      entity: "purchase_order",
+      filter: { field: "status", op: "in" },
+    };
+    const invalidValue = validateUiSpec(missingValue.uiSpec, {
+      domain: missingValue.domain,
+      registry: UI_COMPOSITION_REGISTRY,
+    });
+    expect(invalidValue.ok).toBe(false);
+    expect(invalidValue.issues.some((i) => i.message.includes("value is required"))).toBe(true);
+  });
+
   test("compiler emits valid App Spec v1 plus explicit custom-frontend requirements and total assignment", () => {
     for (const input of DOMAIN_ARCHITECTURE_FIXTURES) {
       const result = compileDomainApplication({
@@ -514,6 +630,16 @@ describe("Layer 3 UI specification and compilation", () => {
     expect(wholesale.appSpec!.entities.find((e) => e.key === "purchase_order")!.workflow?.states.map((s) => s.key)).toContain("received");
     const purchaseWorkflow = wholesale.appSpec!.entities.find((e) => e.key === "purchase_order")!.workflow!;
     expect(purchaseWorkflow.transitions.find((t) => t.to === "ordered")?.roles).toEqual(["manager"]);
+    // Workflow status is managed by transitions; it must not be required on
+    // record creation payloads (the runtime initializes the initial state).
+    const purchaseStatus = wholesale.appSpec!.entities
+      .find((e) => e.key === "purchase_order")!
+      .fields.find((f) => f.key === "status");
+    expect(purchaseStatus?.type).toBe("select");
+    expect(purchaseStatus?.required).not.toBe(true);
+    expect(purchaseStatus?.options).toEqual(
+      expect.arrayContaining(["draft", "ordered", "received", "cancelled"])
+    );
 
     const physio = compileDomainApplication({
       domain: getDomainArchitectureFixture("physiotherapy").domain,
@@ -1144,6 +1270,34 @@ describe("Phase 6 incremental regeneration impact", () => {
     expect(longResult.ok, longResult.issues.map((i) => i.message).join("; ")).toBe(true);
     expect(longResult.plan!.impacted.dashboards).toEqual([longId]);
     expect(longResult.plan!.impacted.appSpecDashboards).toEqual([longId.slice(0, 64)]);
+  });
+});
+
+describe("validation diagnostics", () => {
+  test("unknown domain field properties fail closed and name the allowed keys", () => {
+    const wholesale = fixture("wholesale");
+    (wholesale.domain.entities[0]!.fields[0] as unknown as Record<string, unknown>).default = "x";
+    const result = validateDomainModel(wholesale.domain);
+    expect(result.ok).toBe(false);
+    const issue = result.issues.find((i) => i.path.endsWith(".default"));
+    expect(issue?.message).toContain('unknown property "default"');
+    expect(issue?.message).toContain("key, label, type, required, options, relationTo, multiple");
+  });
+
+  test("non-object page view shapes fail closed", () => {
+    const wholesale = fixture("wholesale");
+    const page = wholesale.uiSpec.pages.find((p) => p.entity) ?? wholesale.uiSpec.pages[0]!;
+    (page as unknown as Record<string, unknown>).view = "table";
+    const result = validateUiSpec(wholesale.uiSpec, {
+      domain: wholesale.domain,
+      registry: UI_COMPOSITION_REGISTRY,
+    });
+    expect(result.ok).toBe(false);
+    expect(
+      result.issues.some(
+        (i) => i.path.endsWith(".view") && i.message.includes("must be an object")
+      )
+    ).toBe(true);
   });
 });
 

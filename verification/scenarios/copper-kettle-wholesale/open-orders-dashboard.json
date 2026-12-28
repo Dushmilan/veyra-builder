@@ -1,0 +1,247 @@
+{
+  "schema": "veyra-application-scenario-1",
+  "schemaVersion": 1,
+  "id": "ck-wholesale-open-orders-dashboard",
+  "version": "1.0.0",
+  "domain": "Wholesale coffee beans",
+  "title": "New pending wholesale order appears on the open-orders dashboard",
+  "objective": "Copper Kettle Coffee staff create a pending wholesale order for Juniper Bakery & Cafe and Sunrise Espresso, and the simple dashboard lists that open order.",
+  "kind": "multi_step_workflow",
+  "executionMode": "deterministic",
+  "severity": "high",
+  "actors": [
+    {
+      "id": "owner",
+      "role": "owner",
+      "description": "Copper Kettle Coffee staff member managing wholesale orders",
+      "permissions": [
+        "wholesale_customer.read",
+        "coffee_product.read",
+        "wholesale_order.create"
+      ],
+      "credentialRef": "env:VERIFICATION_OWNER"
+    }
+  ],
+  "preconditions": [
+    {
+      "id": "seeded-current-data",
+      "kind": "dataset",
+      "description": "Current coffee products and wholesale customers are loaded from the frozen verification dataset verification/datasets/copper-kettle-current-catalog.v1.json",
+      "ref": "dataset:copper-kettle-current-catalog",
+      "required": true
+    }
+  ],
+  "initialData": [
+    {
+      "id": "seeded-catalog",
+      "datasetRef": "dataset:copper-kettle-current-catalog",
+      "description": "Four coffee products and three wholesale customers including Juniper Bakery & Cafe and Sunrise Espresso (frozen dataset v1.0.0)",
+      "entities": ["coffee_product", "wholesale_customer", "wholesale_order"],
+      "required": true
+    }
+  ],
+  "steps": [
+    {
+      "id": "open-orders",
+      "actor": "owner",
+      "intent": "Open wholesale orders",
+      "action": { "type": "navigate", "target": { "navigation": "Wholesale Orders" } }
+    },
+    {
+      "id": "start-order",
+      "actor": "owner",
+      "intent": "Start a new wholesale order",
+      "action": { "type": "activate", "target": { "role": "button", "name": "New Wholesale Order" } }
+    },
+    {
+      "id": "enter-order-number",
+      "actor": "owner",
+      "intent": "Record the order reference",
+      "action": { "type": "fill", "target": { "label": "Order Number" }, "value": "CK-1002" }
+    },
+    {
+      "id": "enter-order-date",
+      "actor": "owner",
+      "intent": "Record the order date",
+      "action": { "type": "fill", "target": { "label": "Order Date" }, "value": "2026-12-28" }
+    },
+    {
+      "id": "enter-quantity",
+      "actor": "owner",
+      "intent": "Record the quantity in kilograms",
+      "action": { "type": "fill", "target": { "label": "Quantity (kg)" }, "value": "6" }
+    },
+    {
+      "id": "select-customer",
+      "actor": "owner",
+      "intent": "Link the order to Juniper Bakery & Cafe",
+      "action": { "type": "select", "target": { "label": "Customer" }, "value": "Juniper Bakery & Cafe" }
+    },
+    {
+      "id": "select-product",
+      "actor": "owner",
+      "intent": "Link the order to Sunrise Espresso",
+      "action": { "type": "select", "target": { "label": "Coffee Product" }, "value": "Sunrise Espresso" }
+    },
+    {
+      "id": "select-status",
+      "actor": "owner",
+      "intent": "Confirm the order starts pending",
+      "action": { "type": "select", "target": { "label": "Fulfillment Status" }, "value": "pending" }
+    },
+    {
+      "id": "save-order",
+      "actor": "owner",
+      "intent": "Create the wholesale order",
+      "action": { "type": "activate", "target": { "role": "button", "name": "Create Wholesale Order" } }
+    },
+    {
+      "id": "open-dashboard",
+      "actor": "owner",
+      "intent": "Return to the wholesale dashboard to review open orders",
+      "action": { "type": "navigate", "target": { "navigation": "Copper Kettle Wholesale" } }
+    }
+  ],
+  "expectedState": [
+    {
+      "id": "order-pending",
+      "kind": "workflow_state",
+      "description": "The wholesale order exists in the pending fulfillment state",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1002" },
+      "field": "status",
+      "equals": "pending",
+      "severity": "critical"
+    },
+    {
+      "id": "order-quantity",
+      "kind": "field_equals",
+      "description": "The order stores the requested quantity in kilograms",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1002" },
+      "field": "quantity_kg",
+      "value": 6
+    },
+    {
+      "id": "order-customer-linked",
+      "kind": "relationship",
+      "description": "The order is linked to Juniper Bakery & Cafe",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1002" },
+      "field": "customer",
+      "targetEntity": "wholesale_customer",
+      "targetMatch": { "business_name": "Juniper Bakery & Cafe" }
+    },
+    {
+      "id": "order-product-linked",
+      "kind": "relationship",
+      "description": "The order is linked to Sunrise Espresso",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1002" },
+      "field": "coffee_product",
+      "targetEntity": "coffee_product",
+      "targetMatch": { "name": "Sunrise Espresso" }
+    }
+  ],
+  "unchangedState": [
+    {
+      "id": "product-fields-unchanged",
+      "kind": "unchanged",
+      "description": "Creating an order must not change the coffee product details",
+      "entity": "coffee_product",
+      "match": { "name": "Sunrise Espresso" },
+      "fields": ["name", "roast_level", "price_per_kg"]
+    },
+    {
+      "id": "customer-details-unchanged",
+      "kind": "unchanged",
+      "description": "Creating an order must not change the customer's contact details",
+      "entity": "wholesale_customer",
+      "match": { "business_name": "Juniper Bakery & Cafe" },
+      "fields": ["contact_name", "email", "phone"]
+    }
+  ],
+  "expectedUi": [
+    {
+      "id": "dashboard-open-orders-visible",
+      "kind": "visible_text",
+      "description": "The wholesale dashboard shows the open orders dashboard section",
+      "text": "Open Orders"
+    },
+    {
+      "id": "pending-order-listed-on-dashboard",
+      "kind": "visible_text",
+      "description": "The pending order CK-1002 is listed on the open-orders dashboard",
+      "text": "CK-1002"
+    }
+  ],
+  "businessInvariants": [
+    {
+      "id": "pending-order-is-persisted-as-open",
+      "description": "A newly created wholesale order persists with pending status so it is an open order",
+      "requirementRefs": ["req-wholesale-orders", "req-open-orders-dashboard"],
+      "severity": "critical",
+      "assertion": {
+        "id": "pending-open-order-record",
+        "kind": "record_count",
+        "description": "Exactly one pending order exists for CK-1002",
+        "entity": "wholesale_order",
+        "match": { "order_number": "CK-1002", "status": "pending" },
+        "equals": 1
+      }
+    }
+  ],
+  "evidenceRequirements": [
+    { "kind": "screenshot", "required": true },
+    { "kind": "interaction_trace", "required": true },
+    { "kind": "state_snapshot_before", "required": true },
+    { "kind": "state_snapshot_after", "required": true },
+    { "kind": "oracle_results", "required": true },
+    { "kind": "console_errors", "required": true },
+    { "kind": "network_failures", "required": true },
+    { "kind": "accessibility_audit", "required": false }
+  ],
+  "traceability": {
+    "requirementRefs": [
+      "req-wholesale-orders",
+      "req-open-orders-dashboard",
+      "req-customer-records",
+      "req-product-records"
+    ],
+    "domainRefs": {
+      "capabilities": [
+        "cap-manage-orders",
+        "cap-open-orders-dashboard",
+        "cap-manage-customers",
+        "cap-manage-products"
+      ],
+      "entities": ["wholesale_order", "wholesale_customer", "coffee_product"],
+      "workflows": ["wo-lifecycle"],
+      "rules": ["rule-open-orders-dashboard"],
+      "roles": ["owner"]
+    },
+    "persistedStateAssertionRefs": [
+      "order-pending",
+      "order-quantity",
+      "order-customer-linked",
+      "order-product-linked",
+      "product-fields-unchanged",
+      "customer-details-unchanged",
+      "pending-open-order-record"
+    ]
+  },
+  "provenance": {
+    "author": "evaluator",
+    "sourceRefs": [
+      "verification/dossiers/copper-kettle-wholesale.v1.json",
+      "dossier-sha256:df40fa29a9e093b5053d05ba90f507c51d64e539bc2e545b1812f7699bab29ba",
+      "domain-bundle-sha256:bd1f7023ac439b9bc1a7713ec8bebfcd3e87a89fb6904ed00cfb332c98334310",
+      "verification/datasets/copper-kettle-current-catalog.v1.json",
+      "dataset-rows-sha256:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007",
+      "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    ],
+    "reviewStatus": "reviewed",
+    "reviewer": "independent-review-subagent (AI; not a human domain expert)",
+    "authority": "provisional"
+  }
+}

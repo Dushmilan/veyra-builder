@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  domainPresentationOptions,
   materializeAppSpecInWorktree,
   materializeDomainArchitectureInWorktree,
 } from "../app-spec-materialize";
@@ -165,6 +166,7 @@ describe("domain architecture contract and materialization", () => {
     contract.appSpec = SPEC;
     const compiled = buildDomainArchitectureFiles(contract.domainArchitecture!, {
       sourceRevision: "iteration-9",
+      ...domainPresentationOptions(brief()),
     });
     expect(compiled.ok, compiled.issues.map((i) => i.message).join("; ")).toBe(true);
     const first = materializeAppSpecInWorktree({
@@ -280,6 +282,194 @@ describe("domain architecture contract and materialization", () => {
     const missing = materializeDomainArchitectureInWorktree({ worktree: dir, contract: null });
     expect(missing).toMatchObject({ ok: true, status: "skipped" });
     expect(missing.domainStatus).toBeUndefined();
+  });
+
+  test("domain clamp strips pipeline-owned app-spec files from task ownership", () => {
+    const fixture = getDomainArchitectureFixture("wholesale");
+    const raw = {
+      objective: "Build wholesale operations",
+      requirements: ["r"],
+      affectedPages: ["dashboard"],
+      reuseComponents: [],
+      allowedPaths: ["frontend/**", "app-spec/app.json"],
+      protectedPaths: [],
+      exclusions: [],
+      acceptanceCriteria: ["works"],
+      testRequirements: ["vitest"],
+      domainArchitecture: {
+        domain: fixture.domain,
+        capabilityMapping: fixture.capabilityMapping,
+        uiSpec: fixture.uiSpec,
+      },
+      tasks: [
+        {
+          id: "core-theme",
+          title: "Theme tokens",
+          objective: "Implement theme tokens in frontend CSS and edit app-spec/app.json theme.",
+          ownedPaths: ["frontend/**", "app-spec/app.json"],
+          affectedPages: ["dashboard"],
+          reuseComponents: [],
+          acceptanceCriteria: ["Theme applied"],
+          testDescriptors: [],
+        },
+        {
+          id: "spec-only",
+          title: "Spec only",
+          objective: "Edit only the canonical App Spec.",
+          ownedPaths: ["app-spec/app.json"],
+          affectedPages: ["dashboard"],
+          reuseComponents: [],
+          acceptanceCriteria: ["Spec updated"],
+          testDescriptors: [],
+        },
+      ],
+    };
+    const inspected = inspectTaskContract(raw);
+    expect(inspected.errors, inspected.errors.join("; ")).toEqual([]);
+    const clamped = clampTaskContract(inspected.contract!);
+    expect(clamped.tasks?.[0]?.ownedPaths).toEqual(["frontend/**"]);
+    expect(clamped.tasks?.[1]?.ownedPaths).toEqual(["frontend/**"]);
+    expect(clamped.allowedPaths).toContain("app-spec/app.json");
+
+    const omittedCanonical = clampTaskContract({
+      ...inspected.contract!,
+      allowedPaths: ["frontend/**"],
+      exclusions: [],
+    });
+    for (const path of ["app-spec/app.json", "app-spec/seed.json", ...DOMAIN_ARTIFACT_PATHS_ALL]) {
+      expect(omittedCanonical.allowedPaths).toContain(path);
+    }
+  });
+
+  test("generate materialization compiles brief blueprint app config and theme into canonical App Spec", () => {
+    const dir = worktree();
+    const theme = {
+      palette: {
+        light: {
+          background: "#fff9f0",
+          surface: "#f6e8d7",
+          text: "#2b1810",
+          textMuted: "#624536",
+          accent: "#87411f",
+          accentForeground: "#ffffff",
+          border: "#d8bfa6",
+        },
+        dark: {
+          background: "#160f0c",
+          surface: "#251812",
+          text: "#fff5e8",
+          textMuted: "#d8bda6",
+          accent: "#efa36f",
+          accentForeground: "#241109",
+          border: "#6b4937",
+        },
+      },
+      typography: "sans" as const,
+      density: "comfortable" as const,
+      radius: "soft" as const,
+    };
+    const themedBrief: BriefRevision = {
+      ...brief(),
+      blueprint: {
+        ...brief().blueprint,
+        spec: {
+          ...SPEC,
+          app: {
+            name: "Copper Kettle Wholesale",
+            tagline: "Neighborhood cafe wholesale beans",
+            timezone: "UTC",
+            currency: "USD",
+            theme,
+          },
+        },
+      },
+    };
+    const contract = domainContract();
+    const res = materializeAppSpecInWorktree({
+      worktree: dir,
+      slug: "wholesale-org",
+      kind: "generate",
+      brief: themedBrief,
+      contract,
+      organizationId: "11111111-1111-4111-8111-111111111111",
+      sourceRevision: "iteration-9",
+    });
+    expect(res.ok, res.error ?? res.reason).toBe(true);
+    const appSpec = JSON.parse(readFileSync(join(dir, "app-spec/app.json"), "utf8")) as {
+      app: { name: string; tagline: string; theme?: unknown };
+    };
+    expect(appSpec.app.name).toBe("Copper Kettle Wholesale");
+    expect(appSpec.app.tagline).toBe("Neighborhood cafe wholesale beans");
+    expect(appSpec.app.theme).toEqual(theme);
+    const expected = buildDomainArchitectureFiles(contract.domainArchitecture!, {
+      sourceRevision: "iteration-9",
+      appConfig: {
+        name: "Copper Kettle Wholesale",
+        tagline: "Neighborhood cafe wholesale beans",
+        timezone: "UTC",
+        currency: "USD",
+      },
+      theme,
+    });
+    expect(expected.ok).toBe(true);
+    expect(appSpec).toEqual(expected.compilation!.appSpec);
+
+    // Iteration materialization also honors the brief presentation options.
+    const iterationDir = worktree();
+    const iter = materializeDomainArchitectureInWorktree({
+      worktree: iterationDir,
+      contract,
+      sourceRevision: "iteration-10",
+      brief: themedBrief,
+    });
+    expect(iter.ok, iter.error ?? iter.reason).toBe(true);
+    const iterSpec = JSON.parse(
+      readFileSync(join(iterationDir, "app-spec/app.json"), "utf8")
+    ) as { app: { tagline: string; theme?: unknown } };
+    expect(iterSpec.app.tagline).toBe("Neighborhood cafe wholesale beans");
+    expect(iterSpec.app.theme).toEqual(theme);
+  });
+
+  test("domain generate correction restores canonical app-spec drift only when requested", () => {
+    const dir = worktree();
+    const contract = domainContract();
+    const baseInput = {
+      worktree: dir,
+      slug: "wholesale-org",
+      kind: "generate" as const,
+      brief: brief(),
+      contract,
+      organizationId: "11111111-1111-4111-8111-111111111111",
+      sourceRevision: "iteration-9",
+    };
+    expect(materializeAppSpecInWorktree(baseInput).ok).toBe(true);
+    // Simulate agent edits drifting the canonical files after attempt 0.
+    const appPath = join(dir, "app-spec/app.json");
+    const edited = JSON.parse(readFileSync(appPath, "utf8")) as { app: { tagline: string } };
+    edited.app.tagline = "Agent edited tagline";
+    writeFileSync(appPath, `${JSON.stringify(edited, null, 2)}\n`, "utf8");
+    writeFileSync(join(dir, DOMAIN_ARTIFACT_PATHS.uiSpec), '{"tampered":true}\n', "utf8");
+
+    const conflict = materializeAppSpecInWorktree(baseInput);
+    expect(conflict.ok).toBe(false);
+    expect(conflict.status).toBe("conflict");
+    expect(conflict.conflicts).toContain("app-spec/app.json");
+    expect(conflict.conflicts).toContain(DOMAIN_ARTIFACT_PATHS.uiSpec);
+
+    const restored = materializeAppSpecInWorktree({ ...baseInput, restoreCanonical: true });
+    expect(restored.ok, restored.error ?? restored.reason).toBe(true);
+    expect(restored.status).toBe("materialized");
+    expect(restored.conflicts).toEqual([]);
+    expect(restored.files).toContain("app-spec/app.json");
+    expect(restored.files).toContain(DOMAIN_ARTIFACT_PATHS.uiSpec);
+    const expected = buildDomainArchitectureFiles(contract.domainArchitecture!, {
+      sourceRevision: "iteration-9",
+      ...domainPresentationOptions(brief()),
+    });
+    expect(JSON.parse(readFileSync(appPath, "utf8"))).toEqual(expected.compilation!.appSpec);
+    expect(JSON.parse(readFileSync(join(dir, DOMAIN_ARTIFACT_PATHS.uiSpec), "utf8"))).toEqual(
+      expected.parsedFiles[DOMAIN_ARTIFACT_PATHS.uiSpec]
+    );
   });
 
   test("task context packets include the relevant domain architecture slice", () => {

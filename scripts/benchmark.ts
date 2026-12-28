@@ -43,6 +43,17 @@ import {
   openBlockingClarificationsFor,
   recordClarificationAnswer,
 } from "../lib/requirement-store";
+import {
+  exportLearningSnapshotFileBestEffort,
+  importLearningSnapshotFileBestEffort,
+  learningStateSummary,
+  type ImportLearningResult,
+  type LearningStateSummary,
+} from "../lib/learning/persistence";
+import {
+  runLearningMaintenanceBestEffort,
+  type LearningMaintenanceResult,
+} from "../lib/learning/maintenance";
 
 const MODEL = "opencode-go/deepseek-v4.1-flash";
 const RESEARCH_DEFAULT_ARMS = ["legacy"] as const;
@@ -78,11 +89,13 @@ interface ArmConfig {
   name: string;
   implementMode: "legacy" | "tasks";
   taskParallelism: "off" | "on";
+  domainDriven?: boolean;
   apiPort: number;
   webPort: number;
 }
 const ARMS: ArmConfig[] = [
   { name: "legacy", implementMode: "legacy", taskParallelism: "off", apiPort: 4911, webPort: 5911 },
+  { name: "legacy-domain", implementMode: "legacy", taskParallelism: "off", domainDriven: true, apiPort: 4914, webPort: 5914 },
   { name: "tasks-seq", implementMode: "tasks", taskParallelism: "off", apiPort: 4912, webPort: 5912 },
   { name: "tasks-par", implementMode: "tasks", taskParallelism: "on", apiPort: 4913, webPort: 5913 },
 ];
@@ -106,6 +119,15 @@ function parseArgs(argv: string[]): Record<string, string | true> {
 function argStr(args: Record<string, string | true>, key: string): string | undefined {
   const v = args[key];
   return typeof v === "string" ? v : undefined;
+}
+
+function learningStatePathForArm(armName: string, explicitDir?: string): string {
+  const envPath = process.env.BUILDER_LEARNING_STATE_PATH;
+  if (envPath) return resolve(envPath);
+  const dir = explicitDir
+    ? resolve(explicitDir)
+    : join(process.cwd(), "data", "learning", "benchmark-arms");
+  return join(dir, `${armName}.json`);
 }
 
 function errText(err: unknown): string {
@@ -298,7 +320,15 @@ function collectArmResult(input: {
     wallMs: number | null;
     status: string | null;
     error: string | null;
+    skipped?: boolean;
     clarificationsAnswered?: Array<{ id: string; question: string; answer: string }>;
+  };
+  learning?: {
+    statePath: string;
+    imported: ImportLearningResult | null;
+    maintenance: LearningMaintenanceResult | null;
+    exported: boolean;
+    summary: LearningStateSummary;
   };
 }): Record<string, unknown> {
   const db = getDb();
@@ -382,9 +412,11 @@ function collectArmResult(input: {
     arm: input.arm.name,
     implementMode: input.arm.implementMode,
     taskParallelism: input.arm.taskParallelism,
+    domainDriven: input.arm.domainDriven === true,
     implementationConfig: {
       implementMode: input.arm.implementMode,
       taskParallelism: input.arm.taskParallelism,
+      domainDriven: input.arm.domainDriven === true,
     },
     tokenBudget: BENCH_TOKEN_BUDGET,
     slug: input.slug,
@@ -405,6 +437,7 @@ function collectArmResult(input: {
     }),
     taskRuns,
     versions,
+    learning: input.learning ?? null,
     worktree: worktreeInfo,
   }, 500) as Record<string, unknown>;
 }
@@ -444,10 +477,17 @@ async function waitForTerminalIteration(
   }
 }
 
-async function runArm(arm: ArmConfig, armDir: string, demoDbPath: string): Promise<void> {
+async function runArm(
+  arm: ArmConfig,
+  armDir: string,
+  demoDbPath: string,
+  options: { skipFeedback?: boolean } = {}
+): Promise<void> {
   const startedAt = new Date().toISOString();
   const slug = `bench-${arm.name}`;
   const seeded = seedFromDemo(slug, demoDbPath);
+  const learningStatePath = learningStatePathForArm(arm.name);
+  const learningImported = importLearningSnapshotFileBestEffort(learningStatePath);
   const genDeps: GenerateDeps = {
     provisionOrg: async (s: string) => ({ worktree: ensureWorktree(s).path }),
     seedPreviewDb: async () => ({ orgId: "bench", userId: "bench", counts: { ...EMPTY_COUNTS } }),
@@ -475,6 +515,7 @@ async function runArm(arm: ArmConfig, armDir: string, demoDbPath: string): Promi
     wallMs: number | null;
     status: string | null;
     error: string | null;
+    skipped: boolean;
     clarificationsAnswered: Array<{ id: string; question: string; answer: string }>;
   } = {
     message: FEEDBACK_MESSAGE,
@@ -483,10 +524,11 @@ async function runArm(arm: ArmConfig, armDir: string, demoDbPath: string): Promi
     wallMs: null,
     status: null,
     error: null,
+    skipped: options.skipFeedback === true,
     clarificationsAnswered: [],
   };
 
-  if (genError === null && genVersionId !== null) {
+  if (!options.skipFeedback && genError === null && genVersionId !== null) {
     const t1 = Date.now();
     try {
       const { id: feedbackId } = submitFeedback({ slug, page: "/dashboard", message: FEEDBACK_MESSAGE });
@@ -532,6 +574,15 @@ async function runArm(arm: ArmConfig, armDir: string, demoDbPath: string): Promi
     }
   }
 
+  const learningMaintenance = runLearningMaintenanceBestEffort();
+  const learningExported = exportLearningSnapshotFileBestEffort(learningStatePath);
+  const learning = {
+    statePath: learningStatePath,
+    imported: learningImported,
+    maintenance: learningMaintenance,
+    exported: learningExported,
+    summary: learningStateSummary(),
+  };
   const result = collectArmResult({
     arm,
     slug,
@@ -546,6 +597,7 @@ async function runArm(arm: ArmConfig, armDir: string, demoDbPath: string): Promi
       versionId: genVersionId,
     },
     feedback,
+    learning,
   });
   mkdirSync(armDir, { recursive: true });
   writeFileSync(join(armDir, "result.json"), `${JSON.stringify(result, null, 2)}\n`, "utf8");
@@ -626,10 +678,14 @@ function buildReport(results: Array<Record<string, any>>, runId: string): string
       ? results
           .map(
             (r) =>
-              `${r.arm} (implementMode=${r.implementMode ?? "?"}, taskParallelism=${r.taskParallelism ?? "?"})`
+              `${r.arm} (implementMode=${r.implementMode ?? "?"}, taskParallelism=${r.taskParallelism ?? "?"}, domainDriven=${r.domainDriven === true ? "on" : "off"})`
           )
           .join(", ")
-      : "legacy (implementMode=legacy, taskParallelism=off)";
+      : "legacy (implementMode=legacy, taskParallelism=off, domainDriven=off)";
+  const feedbackSummary =
+    results.length > 0 && results.every((r) => r.feedback?.skipped === true)
+      ? "Feedback iteration: skipped for all arms (generate-only run)."
+      : `Feedback: “${FEEDBACK_MESSAGE}”`;
   const lines: string[] = [
     `# Pipeline benchmark — ${runId}`,
     "",
@@ -639,7 +695,7 @@ function buildReport(results: Array<Record<string, any>>, runId: string): string
     "",
     "Serving-layer disclosure: per-org Postgres provisioning, preview-DB seed, candidate staging/promotion, screenshot capture, candidate spec-apply, and vision review are deterministic fakes (arm-invariant); plan, implement, validation gates, scope checks, and version recording are the real production paths.",
     "",
-    `Feedback: “${FEEDBACK_MESSAGE}”`,
+    feedbackSummary,
     "",
     "## Hypothesis A — reliability/correctness (read first)",
     "",
@@ -690,6 +746,32 @@ function buildReport(results: Array<Record<string, any>>, runId: string): string
       `- **${r.arm}**: generate ${r.generate?.error ? truncate(r.generate.error, 300) : "ok"}; feedback ${r.feedback?.error ? truncate(r.feedback.error, 300) : (r.feedback?.status ?? "not run")}${clarifications ? ` (clarifications answered: ${truncate(clarifications, 300)})` : ""}`
     );
   }
+  lines.push("", "## Learning system (deterministic maintenance + persisted per-arm snapshot)", "");
+  for (const r of results) {
+    const learning = r.learning as
+      | {
+          statePath?: string;
+          imported?: { knowledge?: number; strategies?: number } | null;
+          maintenance?: { analyzed?: number; lessons?: Array<unknown> } | null;
+          summary?: {
+            experiences?: number;
+            analyses?: number;
+            knowledge?: number;
+            knowledgeByStatus?: Record<string, number>;
+            nonBaselineActiveStrategies?: unknown[];
+          } | null;
+        }
+      | null
+      | undefined;
+    if (!learning) {
+      lines.push(`- **${r.arm}**: no learning summary recorded`);
+      continue;
+    }
+    const s = learning.summary ?? {};
+    lines.push(
+      `- **${r.arm}**: imported ${learning.imported?.knowledge ?? 0} knowledge/${learning.imported?.strategies ?? 0} strategies; analyzed ${learning.maintenance?.analyzed ?? 0}, new lessons ${learning.maintenance?.lessons?.length ?? 0}; experiences ${s.experiences ?? 0}, analyses ${s.analyses ?? 0}, knowledge ${s.knowledge ?? 0} (${JSON.stringify(s.knowledgeByStatus ?? {})}), non-baseline active strategies ${s.nonBaselineActiveStrategies?.length ?? 0}; snapshot ${learning.statePath ?? "n/a"}`
+    );
+  }
   lines.push(
     "",
     "Raw per-arm artifacts (stages, agent runs, task runs, worktree state) are in each arm's `result.json` next to this report's run directory.",
@@ -736,6 +818,10 @@ function runOrchestrator(args: Record<string, string | true>): void {
   const root = resolve(argStr(args, "--root") ?? join(process.cwd(), "data", "benchmark", runId));
   const demoDb = resolve(argStr(args, "--demo-db") ?? join(process.cwd(), "data", "builder.db"));
   const activeArms = resolveActiveArms(args);
+  const skipFeedback = args["--skip-feedback"] === true;
+  const learningStateDir = resolve(
+    argStr(args, "--learning-state-dir") ?? join(process.cwd(), "data", "learning", "benchmark-arms")
+  );
   mkdirSync(root, { recursive: true });
   const runConfig = {
     runId,
@@ -743,21 +829,32 @@ function runOrchestrator(args: Record<string, string | true>): void {
     selectedImplementation: {
       implementMode: "legacy",
       taskParallelism: "off",
-      selection: activeArms.length === 1 && activeArms[0].name === "legacy" ? "legacy-only" : "custom",
+      selection:
+        activeArms.length === 1 && activeArms[0].name === "legacy"
+          ? "legacy-only"
+          : activeArms.length === 1 && activeArms[0].name === "legacy-domain"
+            ? "legacy-domain-only"
+            : "custom",
+      skipFeedback,
     },
     activeArms: activeArms.map((arm) => ({
       name: arm.name,
       implementMode: arm.implementMode,
       taskParallelism: arm.taskParallelism,
+      domainDriven: arm.domainDriven === true,
     })),
     tokenBudget: BENCH_TOKEN_BUDGET,
+    learningState: {
+      dir: learningStateDir,
+      mode: "persistent-per-arm",
+    },
   };
   writeFileSync(join(root, "run-config.json"), `${JSON.stringify(runConfig, null, 2)}\n`, "utf8");
   const self = resolve(process.argv[1] ?? join(process.cwd(), "scripts", "benchmark.ts"));
   const tsxBin = join(process.cwd(), "node_modules", ".bin", "tsx");
   console.log(`[benchmark] run ${runId} root=${root} demoDb=${demoDb}`);
   console.log(
-    `[benchmark] selected implementation=${runConfig.selectedImplementation.implementMode} taskParallelism=${runConfig.selectedImplementation.taskParallelism} selection=${runConfig.selectedImplementation.selection} tokenBudget=${BENCH_TOKEN_BUDGET}`
+    `[benchmark] selected implementation=${runConfig.selectedImplementation.implementMode} taskParallelism=${runConfig.selectedImplementation.taskParallelism} selection=${runConfig.selectedImplementation.selection} skipFeedback=${skipFeedback} tokenBudget=${BENCH_TOKEN_BUDGET}`
   );
   for (const arm of activeArms) {
     const armDir = join(root, arm.name);
@@ -769,11 +866,13 @@ function runOrchestrator(args: Record<string, string | true>): void {
       BUILDER_MIRROR_PATH: join(root, "mirror.git"),
       BUILDER_IMPLEMENT_MODE: arm.implementMode,
       BUILDER_TASK_PARALLEL: arm.taskParallelism,
+      BUILDER_DOMAIN_DRIVEN_MODE: arm.domainDriven === true ? "on" : "off",
       BUILDER_TOKEN_BUDGET: String(BENCH_TOKEN_BUDGET),
       BUILDER_ENRICHMENT_BUDGET_TOKENS: String(BENCH_TOKEN_BUDGET),
       BUILDER_PLANNER_MODEL: MODEL,
       BUILDER_AGENT_MODEL: MODEL,
       BUILDER_REVIEW_MODEL: MODEL,
+      BUILDER_LEARNING_STATE_PATH: join(learningStateDir, `${arm.name}.json`),
     };
     delete env.VITEST;
     delete env.BUILDER_CONTEXT_DEDUP_AB;
@@ -781,7 +880,9 @@ function runOrchestrator(args: Record<string, string | true>): void {
     const logFd = openSync(logPath, "w");
     console.log(`[benchmark] starting arm ${arm.name} (log ${logPath})`);
     const started = Date.now();
-    const res = spawnSync(tsxBin, [self, "--arm", arm.name, "--arm-dir", armDir, "--demo-db", demoDb], {
+    const armArgs = [self, "--arm", arm.name, "--arm-dir", armDir, "--demo-db", demoDb];
+    if (skipFeedback) armArgs.push("--skip-feedback");
+    const res = spawnSync(tsxBin, armArgs, {
       cwd: process.cwd(),
       env,
       stdio: ["ignore", logFd, logFd],
@@ -818,7 +919,13 @@ async function main(): Promise<void> {
     const armDir = resolve(argStr(args, "--arm-dir") ?? join(process.cwd(), "data", "benchmark", arm.name));
     const demoDb = resolve(argStr(args, "--demo-db") ?? join(process.cwd(), "data", "builder.db"));
     mkdirSync(dirname(join(armDir, "builder.db")), { recursive: true });
-    await runArm(arm, armDir, demoDb);
+    if (!process.env.BUILDER_LEARNING_STATE_PATH) {
+      process.env.BUILDER_LEARNING_STATE_PATH = learningStatePathForArm(
+        arm.name,
+        argStr(args, "--learning-state-dir")
+      );
+    }
+    await runArm(arm, armDir, demoDb, { skipFeedback: args["--skip-feedback"] === true });
     return;
   }
   runOrchestrator(args);

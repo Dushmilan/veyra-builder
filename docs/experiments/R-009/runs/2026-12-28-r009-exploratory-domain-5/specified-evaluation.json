@@ -1,0 +1,1118 @@
+{
+  "schema": "veyra-r009-specified-evaluation-1",
+  "generatedAt": "2026-12-28T18:07:32.663Z",
+  "worktree": "/root/veyra-builder-bench/data/benchmark/2026-12-28-r009-exploratory-domain-5/legacy-domain/data/worktrees/bench-legacy-domain",
+  "artifacts": {
+    "app-spec/domain.json": {
+      "sha256": "c49c7163de659c38458b8d16f505ed8ffc6bff53382994f8c69cd9e1383851eb",
+      "bytes": 12137
+    },
+    "app-spec/capability-mapping.json": {
+      "sha256": "16ddddcb8afac391ee528d0a4419878395c395dfd758b82328fe99d57d37b183",
+      "bytes": 5419
+    },
+    "app-spec/ui-spec.json": {
+      "sha256": "857374af9482ab0b01fc1bc4913c3e202019396d27e99a578bf773b5836eaddd",
+      "bytes": 6249
+    },
+    "app-spec/traceability.json": {
+      "sha256": "c7e7ce9e07acb939110b919c65f161360dd498cc2f7efa83993ac6ba345b0e90",
+      "bytes": 33440
+    },
+    "app-spec/app.json": {
+      "sha256": "b223e5d4fdc9834e3ec1c034c0fb2f2425b9aa8137462573cdc32fcd571d4b62",
+      "bytes": 6753
+    },
+    "app-spec/architecture.json": {
+      "sha256": "555f4a3ccfe0ceac44997f4efe7660b26503a4492303808d7dfd40b439b0785d",
+      "bytes": 7847
+    }
+  },
+  "structural": {
+    "ok": true,
+    "issueCount": 0,
+    "issues": [],
+    "compilationOk": true,
+    "compilationIssues": []
+  },
+  "domainSummary": {
+    "business": {
+      "name": "Copper Kettle Coffee",
+      "description": "Neighborhood cafe launching a wholesale bean program for local restaurants, managing wholesale customers, coffee products and wholesale orders.",
+      "domain": "wholesale coffee distribution"
+    },
+    "requirements": [
+      {
+        "id": "req-org-scoped-access",
+        "statement": "Operators work inside an organization-scoped workspace using platform-managed sign-in and permissions.",
+        "priority": "must"
+      },
+      {
+        "id": "req-customer-records",
+        "statement": "Track wholesale customers with business name, contact name, email and phone.",
+        "priority": "must"
+      },
+      {
+        "id": "req-product-catalog",
+        "statement": "Track coffee products with product name, roast level and price per kilogram.",
+        "priority": "must"
+      },
+      {
+        "id": "req-order-records",
+        "statement": "Track wholesale orders with order number, order date, quantity in kilograms, customer relation, coffee product relation and fulfillment status.",
+        "priority": "must"
+      },
+      {
+        "id": "req-output-workflow",
+        "statement": "Advance order fulfillment status from pending to roasted to delivered.",
+        "priority": "must"
+      },
+      {
+        "id": "req-table-views",
+        "statement": "Provide list/table views for wholesale orders, wholesale customers and coffee products.",
+        "priority": "must"
+      },
+      {
+        "id": "req-open-orders-dashboard",
+        "statement": "Provide one simple dashboard showing open wholesale orders whose status is pending or roasted.",
+        "priority": "must"
+      },
+      {
+        "id": "req-setup-load",
+        "statement": "Provide a setup form to load current coffee products and wholesale customers.",
+        "priority": "must"
+      },
+      {
+        "id": "req-warm-theme",
+        "statement": "Use a warm copper and cream neighborhood cafe palette with clean, approachable typography in light and dark modes.",
+        "priority": "should"
+      }
+    ],
+    "contexts": [
+      {
+        "id": "wholesale",
+        "name": "Wholesale Operations"
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "cap-org-workspace",
+        "name": "Organization-scoped workspace access",
+        "priority": "must",
+        "provenance": "inferred"
+      },
+      {
+        "id": "cap-customer-records",
+        "name": "Wholesale customer records",
+        "priority": "must",
+        "provenance": "brief"
+      },
+      {
+        "id": "cap-product-catalog",
+        "name": "Coffee product catalog",
+        "priority": "must",
+        "provenance": "brief"
+      },
+      {
+        "id": "cap-order-records",
+        "name": "Wholesale order records",
+        "priority": "must",
+        "provenance": "brief"
+      },
+      {
+        "id": "cap-order-fulfillment",
+        "name": "Order fulfillment workflow",
+        "priority": "must",
+        "provenance": "brief"
+      },
+      {
+        "id": "cap-table-views",
+        "name": "Table views for wholesale records",
+        "priority": "must",
+        "provenance": "brief"
+      },
+      {
+        "id": "cap-open-orders-dashboard",
+        "name": "Open orders dashboard",
+        "priority": "must",
+        "provenance": "brief"
+      },
+      {
+        "id": "cap-setup-import",
+        "name": "Setup data loading",
+        "priority": "must",
+        "provenance": "brief"
+      },
+      {
+        "id": "cap-warm-theme",
+        "name": "Warm cafe visual identity",
+        "priority": "should",
+        "provenance": "brief"
+      }
+    ],
+    "entities": [
+      {
+        "id": "wholesale_customer",
+        "name": "Wholesale Customer",
+        "fields": [
+          "business_name",
+          "contact_name",
+          "email",
+          "phone"
+        ],
+        "relations": [],
+        "ownerContext": "wholesale"
+      },
+      {
+        "id": "coffee_product",
+        "name": "Coffee Product",
+        "fields": [
+          "name",
+          "roast_level",
+          "price_per_kg"
+        ],
+        "relations": [],
+        "ownerContext": "wholesale"
+      },
+      {
+        "id": "wholesale_order",
+        "name": "Wholesale Order",
+        "fields": [
+          "order_number",
+          "order_date",
+          "quantity_kg",
+          "customer",
+          "coffee_product",
+          "status"
+        ],
+        "relations": [
+          "customer->wholesale_customer",
+          "coffee_product->coffee_product"
+        ],
+        "ownerContext": "wholesale"
+      }
+    ],
+    "workflows": [
+      {
+        "id": "order_fulfillment",
+        "name": "Order Fulfillment",
+        "entity": "wholesale_order",
+        "initial": "pending",
+        "states": [
+          "pending",
+          "roasted",
+          "delivered"
+        ],
+        "transitions": [
+          "pending->roasted",
+          "roasted->delivered"
+        ]
+      }
+    ],
+    "roles": [
+      {
+        "id": "wholesale_operator",
+        "name": "Wholesale Operator",
+        "platformRole": "manager",
+        "capabilities": [
+          "cap-org-workspace",
+          "cap-customer-records",
+          "cap-product-catalog",
+          "cap-order-records",
+          "cap-order-fulfillment",
+          "cap-table-views",
+          "cap-open-orders-dashboard",
+          "cap-setup-import"
+        ]
+      }
+    ],
+    "rules": [],
+    "unresolvedDecisions": []
+  },
+  "mappingSummary": [
+    {
+      "id": "map-org-workspace",
+      "capabilityId": "cap-org-workspace",
+      "disposition": "reuse",
+      "baselineCapabilities": [
+        "identity-and-sessions",
+        "tenant-organizations",
+        "api-persistence-infrastructure"
+      ],
+      "destination": "custom_frontend",
+      "rationale": "Copper Kettle staff use existing platform sign-in and organization scoping through the shared org shell and API client; no business role is encoded in auth records.",
+      "reuseLimitationsAcknowledged": true
+    },
+    {
+      "id": "map-customer-records",
+      "capabilityId": "cap-customer-records",
+      "disposition": "reuse",
+      "baselineCapabilities": [
+        "app-spec-runtime"
+      ],
+      "destination": "app_spec",
+      "rationale": "Four text fields on a single entity fit App Spec v1 records and table views without custom backend code.",
+      "reuseLimitationsAcknowledged": true
+    },
+    {
+      "id": "map-product-catalog",
+      "capabilityId": "cap-product-catalog",
+      "disposition": "reuse",
+      "baselineCapabilities": [
+        "app-spec-runtime"
+      ],
+      "destination": "app_spec",
+      "rationale": "Coffee products map to one App Spec entity with text and currency fields and a table view.",
+      "reuseLimitationsAcknowledged": true
+    },
+    {
+      "id": "map-order-records",
+      "capabilityId": "cap-order-records",
+      "disposition": "reuse",
+      "baselineCapabilities": [
+        "app-spec-runtime"
+      ],
+      "destination": "app_spec",
+      "rationale": "Wholesale orders fit App Spec v1 records with relation fields to customers and coffee products and a table view.",
+      "reuseLimitationsAcknowledged": true
+    },
+    {
+      "id": "map-order-fulfillment",
+      "capabilityId": "cap-order-fulfillment",
+      "disposition": "reuse",
+      "baselineCapabilities": [
+        "app-spec-runtime"
+      ],
+      "destination": "app_spec",
+      "rationale": "The brief needs exactly one status workflow with two forward transitions, which fits the App Spec v1 single-workflow model.",
+      "reuseLimitationsAcknowledged": true
+    },
+    {
+      "id": "map-table-views",
+      "capabilityId": "cap-table-views",
+      "disposition": "reuse",
+      "baselineCapabilities": [
+        "data-table-primitives",
+        "app-spec-runtime"
+      ],
+      "destination": "app_spec",
+      "rationale": "The brief explicitly requests list/table views only; generic App Spec table views cover the required columns without board or calendar complexity.",
+      "reuseLimitationsAcknowledged": true
+    },
+    {
+      "id": "map-open-orders-dashboard",
+      "capabilityId": "cap-open-orders-dashboard",
+      "disposition": "reuse",
+      "baselineCapabilities": [
+        "visualization-primitives",
+        "app-spec-runtime"
+      ],
+      "destination": "app_spec",
+      "rationale": "A single App Spec list dashboard card with a status-in filter expresses open orders without relative date or cross-entity aggregates.",
+      "reuseLimitationsAcknowledged": true
+    },
+    {
+      "id": "map-setup-import",
+      "capabilityId": "cap-setup-import",
+      "disposition": "introduce",
+      "baselineCapabilities": [],
+      "destination": "custom_frontend",
+      "rationale": "App Spec v1 has no first-class setup/intake form, so a focused business form is introduced in the frontend using existing record APIs.",
+      "reuseLimitationsAcknowledged": false,
+      "newCapability": {
+        "description": "Append-only setup form with table sections for current coffee products and wholesale customers.",
+        "moduleBoundary": "frontend/features/copper-kettle/setup/** and /orgs/[orgId]/app/setup route; consumes the existing platform app records client without backend changes."
+      }
+    },
+    {
+      "id": "map-warm-theme",
+      "capabilityId": "cap-warm-theme",
+      "disposition": "introduce",
+      "baselineCapabilities": [],
+      "destination": "custom_frontend",
+      "rationale": "The customer visual direction differs from baseline fixed colors, so a dedicated theme layer applies the compiled app.theme palette and supporting visual tokens.",
+      "reuseLimitationsAcknowledged": false,
+      "newCapability": {
+        "description": "Warm copper-and-cream theme tokens and typography, density and radius refinements for app routes.",
+        "moduleBoundary": "frontend/features/copper-kettle/theme/** and frontend/app/globals.css token layer; does not modify the protected platform app-theme runtime."
+      }
+    }
+  ],
+  "uiSpecSummary": {
+    "application": {
+      "name": "Copper Kettle Wholesale",
+      "purpose": "Wholesale coffee operations workspace for managing customers, products, orders, fulfillment status and open-order visibility."
+    },
+    "navigation": [
+      {
+        "id": "nav-orders",
+        "label": "Wholesale Orders",
+        "target": {
+          "type": "entity",
+          "id": "wholesale_order"
+        }
+      },
+      {
+        "id": "nav-customers",
+        "label": "Wholesale Customers",
+        "target": {
+          "type": "entity",
+          "id": "wholesale_customer"
+        }
+      },
+      {
+        "id": "nav-products",
+        "label": "Coffee Products",
+        "target": {
+          "type": "entity",
+          "id": "coffee_product"
+        }
+      }
+    ],
+    "pages": [
+      {
+        "id": "orders",
+        "purpose": "Browse wholesale orders in a table and open records to manage fulfillment transitions.",
+        "archetype": "list-workspace",
+        "entity": "wholesale_order",
+        "expressibility": "app_spec",
+        "roles": [
+          "wholesale_operator"
+        ],
+        "capabilities": [
+          "cap-order-records",
+          "cap-order-fulfillment",
+          "cap-table-views"
+        ],
+        "sections": [
+          {
+            "id": "orders-table",
+            "component": "data_table"
+          }
+        ],
+        "view": {
+          "type": "table",
+          "columns": [
+            "order_number",
+            "order_date",
+            "customer",
+            "coffee_product",
+            "quantity_kg",
+            "status"
+          ]
+        }
+      },
+      {
+        "id": "customers",
+        "purpose": "Browse wholesale customers and their contact details in a table.",
+        "archetype": "list-workspace",
+        "entity": "wholesale_customer",
+        "expressibility": "app_spec",
+        "roles": [
+          "wholesale_operator"
+        ],
+        "capabilities": [
+          "cap-customer-records",
+          "cap-table-views"
+        ],
+        "sections": [
+          {
+            "id": "customers-table",
+            "component": "data_table"
+          }
+        ],
+        "view": {
+          "type": "table",
+          "columns": [
+            "business_name",
+            "contact_name",
+            "email",
+            "phone"
+          ]
+        }
+      },
+      {
+        "id": "products",
+        "purpose": "Browse coffee products with roast level and price per kilogram in a table.",
+        "archetype": "list-workspace",
+        "entity": "coffee_product",
+        "expressibility": "app_spec",
+        "roles": [
+          "wholesale_operator"
+        ],
+        "capabilities": [
+          "cap-product-catalog",
+          "cap-table-views"
+        ],
+        "sections": [
+          {
+            "id": "products-table",
+            "component": "data_table"
+          }
+        ],
+        "view": {
+          "type": "table",
+          "columns": [
+            "name",
+            "roast_level",
+            "price_per_kg"
+          ]
+        }
+      },
+      {
+        "id": "setup",
+        "purpose": "Load current coffee products and wholesale customers through a validated table setup form.",
+        "archetype": "settings",
+        "expressibility": "custom_frontend",
+        "roles": [
+          "wholesale_operator"
+        ],
+        "capabilities": [
+          "cap-setup-import"
+        ],
+        "sections": [
+          {
+            "id": "setup-form",
+            "component": "record_form"
+          },
+          {
+            "id": "setup-actions",
+            "component": "action_toolbar"
+          }
+        ]
+      }
+    ],
+    "dashboards": [
+      {
+        "id": "open-orders",
+        "name": "Open Orders",
+        "purpose": "Show wholesale orders that are still pending or roasted so staff can focus fulfillment work.",
+        "expressibility": "app_spec",
+        "sections": [
+          {
+            "id": "open-orders-list",
+            "title": "Open Wholesale Orders",
+            "component": "list_view",
+            "entity": "wholesale_order",
+            "card": {
+              "type": "list",
+              "entity": "wholesale_order",
+              "limit": 10,
+              "filter": {
+                "field": "status",
+                "op": "in",
+                "value": [
+                  "pending",
+                  "roasted"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "roleExperiences": [
+      {
+        "role": "wholesale_operator",
+        "landingPage": "open-orders",
+        "navigation": [
+          "nav-orders",
+          "nav-customers",
+          "nav-products"
+        ]
+      }
+    ],
+    "accessibility": {
+      "requirements": [
+        "keyboard_operable",
+        "focus_visible",
+        "contrast_aa",
+        "semantic_headings",
+        "form_labels",
+        "Setup table rows expose labeled inputs and inline accessible validation errors"
+      ]
+    }
+  },
+  "compilationSummary": {
+    "appSpec": {
+      "app": {
+        "name": "Copper Kettle Wholesale",
+        "tagline": "wholesale coffee distribution",
+        "timezone": "UTC",
+        "currency": "USD"
+      },
+      "entities": [
+        {
+          "key": "wholesale_customer",
+          "name": "Wholesale Customer",
+          "pluralName": "Wholesale Customers",
+          "fields": [
+            "business_name",
+            "contact_name",
+            "email",
+            "phone"
+          ],
+          "views": [
+            {
+              "key": "all",
+              "name": "Wholesale Customer records",
+              "type": "table",
+              "columns": [
+                "business_name",
+                "contact_name",
+                "email",
+                "phone"
+              ]
+            },
+            {
+              "key": "page_customers",
+              "name": "Browse wholesale customers and their contact details in a table.",
+              "type": "table",
+              "columns": [
+                "business_name",
+                "contact_name",
+                "email",
+                "phone"
+              ]
+            }
+          ],
+          "workflow": null,
+          "permissions": null
+        },
+        {
+          "key": "coffee_product",
+          "name": "Coffee Product",
+          "pluralName": "Coffee Products",
+          "fields": [
+            "name",
+            "roast_level",
+            "price_per_kg"
+          ],
+          "views": [
+            {
+              "key": "all",
+              "name": "Coffee Product records",
+              "type": "table",
+              "columns": [
+                "name",
+                "roast_level",
+                "price_per_kg"
+              ]
+            },
+            {
+              "key": "page_products",
+              "name": "Browse coffee products with roast level and price per kilogram in a table.",
+              "type": "table",
+              "columns": [
+                "name",
+                "roast_level",
+                "price_per_kg"
+              ]
+            }
+          ],
+          "workflow": null,
+          "permissions": null
+        },
+        {
+          "key": "wholesale_order",
+          "name": "Wholesale Order",
+          "pluralName": "Wholesale Orders",
+          "fields": [
+            "order_number",
+            "order_date",
+            "quantity_kg",
+            "customer",
+            "coffee_product",
+            "status"
+          ],
+          "views": [
+            {
+              "key": "all",
+              "name": "Wholesale Order records",
+              "type": "table",
+              "columns": [
+                "order_number",
+                "order_date",
+                "quantity_kg",
+                "customer",
+                "coffee_product",
+                "status"
+              ]
+            },
+            {
+              "key": "page_orders",
+              "name": "Browse wholesale orders in a table and open records to manage fulfillment transi",
+              "type": "table",
+              "columns": [
+                "order_number",
+                "order_date",
+                "customer",
+                "coffee_product",
+                "quantity_kg",
+                "status"
+              ]
+            }
+          ],
+          "workflow": {
+            "field": "status",
+            "initial": "pending",
+            "states": [
+              {
+                "key": "pending",
+                "label": "Pending",
+                "category": "not_started"
+              },
+              {
+                "key": "roasted",
+                "label": "Roasted",
+                "category": "active"
+              },
+              {
+                "key": "delivered",
+                "label": "Delivered",
+                "category": "done"
+              }
+            ],
+            "transitions": [
+              {
+                "from": "pending",
+                "to": "roasted"
+              },
+              {
+                "from": "roasted",
+                "to": "delivered"
+              }
+            ]
+          },
+          "permissions": null
+        }
+      ],
+      "dashboards": [
+        {
+          "key": "open-orders",
+          "name": "Open Orders",
+          "cards": [
+            {
+              "key": "open-orders-list",
+              "title": "Open Wholesale Orders",
+              "type": "list",
+              "entity": "wholesale_order",
+              "filter": {
+                "field": "status",
+                "op": "in",
+                "value": [
+                  "pending",
+                  "roasted"
+                ]
+              },
+              "limit": 10
+            }
+          ]
+        }
+      ],
+      "navigation": [
+        {
+          "label": "Wholesale Orders",
+          "entity": "wholesale_order"
+        },
+        {
+          "label": "Wholesale Customers",
+          "entity": "wholesale_customer"
+        },
+        {
+          "label": "Coffee Products",
+          "entity": "coffee_product"
+        }
+      ],
+      "rules": []
+    },
+    "customFrontend": [
+      {
+        "id": "page:setup",
+        "kind": "page",
+        "sourceId": "setup",
+        "requirementRefs": [
+          "req-setup-load"
+        ],
+        "description": "Load current coffee products and wholesale customers through a validated table setup form.",
+        "semanticDefinition": {
+          "id": "setup",
+          "domainContext": "wholesale",
+          "purpose": "Load current coffee products and wholesale customers through a validated table setup form.",
+          "roles": [
+            "wholesale_operator"
+          ],
+          "capabilities": [
+            "cap-setup-import"
+          ],
+          "archetype": "settings",
+          "sections": [
+            {
+              "id": "setup-form",
+              "component": "record_form",
+              "source": "Copper Kettle setup form with Current Coffee Products and Current Wholesale Customers table sections backed by the App Spec records API"
+            },
+            {
+              "id": "setup-actions",
+              "component": "action_toolbar",
+              "source": "Append-only submit action with validation, duplicate skipping and per-row result summary"
+            }
+          ]
+        }
+      },
+      {
+        "id": "role:wholesale_operator",
+        "kind": "role",
+        "sourceId": "wholesale_operator",
+        "requirementRefs": [
+          "req-org-scoped-access",
+          "req-customer-records",
+          "req-order-records"
+        ],
+        "description": "Implement role-specific experience and permissions for role \"Wholesale Operator\": Copper Kettle staff member who maintains wholesale customers, coffee products and orders and advances fulfillment status.",
+        "reason": "App Spec v1 has fixed platform roles; domain role experiences are custom frontend"
+      },
+      {
+        "id": "capability:cap-org-workspace",
+        "kind": "capability",
+        "sourceId": "cap-org-workspace",
+        "capabilityId": "cap-org-workspace",
+        "requirementRefs": [
+          "req-org-scoped-access"
+        ],
+        "description": "Copper Kettle staff use existing platform sign-in and organization scoping through the shared org shell and API client; no business role is encoded in auth records."
+      },
+      {
+        "id": "capability:cap-setup-import",
+        "kind": "capability",
+        "sourceId": "cap-setup-import",
+        "capabilityId": "cap-setup-import",
+        "requirementRefs": [
+          "req-setup-load"
+        ],
+        "description": "Append-only setup form with table sections for current coffee products and wholesale customers.",
+        "semanticDefinition": {
+          "description": "Append-only setup form with table sections for current coffee products and wholesale customers.",
+          "moduleBoundary": "frontend/features/copper-kettle/setup/** and /orgs/[orgId]/app/setup route; consumes the existing platform app records client without backend changes."
+        }
+      },
+      {
+        "id": "capability:cap-warm-theme",
+        "kind": "capability",
+        "sourceId": "cap-warm-theme",
+        "capabilityId": "cap-warm-theme",
+        "requirementRefs": [
+          "req-warm-theme"
+        ],
+        "description": "Warm copper-and-cream theme tokens and typography, density and radius refinements for app routes.",
+        "semanticDefinition": {
+          "description": "Warm copper-and-cream theme tokens and typography, density and radius refinements for app routes.",
+          "moduleBoundary": "frontend/features/copper-kettle/theme/** and frontend/app/globals.css token layer; does not modify the protected platform app-theme runtime."
+        }
+      }
+    ],
+    "platformExtensions": [],
+    "unresolved": [],
+    "assignments": [
+      {
+        "requirementRef": "req-org-scoped-access",
+        "destinations": [
+          "custom_frontend"
+        ],
+        "refs": [
+          "capability:cap-org-workspace",
+          "mapping:map-org-workspace",
+          "role:wholesale_operator"
+        ]
+      },
+      {
+        "requirementRef": "req-customer-records",
+        "destinations": [
+          "app_spec",
+          "custom_frontend"
+        ],
+        "refs": [
+          "capability:cap-customer-records",
+          "entity:wholesale_customer",
+          "mapping:map-customer-records",
+          "page:customers",
+          "role:wholesale_operator"
+        ]
+      },
+      {
+        "requirementRef": "req-product-catalog",
+        "destinations": [
+          "app_spec"
+        ],
+        "refs": [
+          "capability:cap-product-catalog",
+          "entity:coffee_product",
+          "mapping:map-product-catalog",
+          "page:products"
+        ]
+      },
+      {
+        "requirementRef": "req-order-records",
+        "destinations": [
+          "app_spec",
+          "custom_frontend"
+        ],
+        "refs": [
+          "capability:cap-order-records",
+          "entity:wholesale_order",
+          "mapping:map-order-records",
+          "page:orders",
+          "role:wholesale_operator"
+        ]
+      },
+      {
+        "requirementRef": "req-output-workflow",
+        "destinations": [
+          "app_spec"
+        ],
+        "refs": [
+          "capability:cap-order-fulfillment",
+          "entity:wholesale_order",
+          "mapping:map-order-fulfillment",
+          "page:orders",
+          "workflow:order_fulfillment"
+        ]
+      },
+      {
+        "requirementRef": "req-table-views",
+        "destinations": [
+          "app_spec"
+        ],
+        "refs": [
+          "capability:cap-table-views",
+          "mapping:map-table-views",
+          "page:customers",
+          "page:orders",
+          "page:products"
+        ]
+      },
+      {
+        "requirementRef": "req-open-orders-dashboard",
+        "destinations": [
+          "app_spec"
+        ],
+        "refs": [
+          "capability:cap-open-orders-dashboard",
+          "dashboard:open-orders",
+          "mapping:map-open-orders-dashboard"
+        ]
+      },
+      {
+        "requirementRef": "req-setup-load",
+        "destinations": [
+          "custom_frontend"
+        ],
+        "refs": [
+          "capability:cap-setup-import",
+          "mapping:map-setup-import",
+          "page:setup"
+        ]
+      },
+      {
+        "requirementRef": "req-warm-theme",
+        "destinations": [
+          "custom_frontend"
+        ],
+        "refs": [
+          "capability:cap-warm-theme",
+          "mapping:map-warm-theme"
+        ]
+      }
+    ],
+    "unassignedRequirements": [],
+    "workflowDecisions": [
+      {
+        "workflowId": "order_fulfillment",
+        "entityId": "wholesale_order",
+        "destination": "app_spec",
+        "appSpecEntityKey": "wholesale_order"
+      }
+    ],
+    "ruleDecisions": [],
+    "compiledPageIds": [
+      "orders",
+      "customers",
+      "products"
+    ],
+    "compiledDashboardIds": [
+      "open-orders"
+    ]
+  },
+  "compiledAppSpecFile": {
+    "present": true,
+    "theme": null
+  },
+  "traceabilityFile": {
+    "present": true,
+    "nodes": 72,
+    "edges": 157
+  },
+  "architectureDecisionsFile": {
+    "present": true
+  },
+  "evaluation": {
+    "schema": "veyra-domain-architecture-evaluation-1",
+    "ok": false,
+    "structuralValidation": {
+      "ok": true,
+      "issues": []
+    },
+    "domainFidelity": {
+      "status": "fail",
+      "score": 0.7333,
+      "capabilityRecall": 0.2,
+      "entityRecall": 1,
+      "workflowRecall": 1,
+      "mustCapabilitiesMatched": false,
+      "evidence": [
+        "reference capabilities matched 1/5; entities matched 3/3; workflows matched 1/1",
+        "unmatched reference capability: Manage wholesale customers",
+        "unmatched reference capability: Manage coffee products",
+        "unmatched reference capability: Manage wholesale orders",
+        "unmatched reference capability: Load current wholesale data"
+      ]
+    },
+    "capabilityMapping": {
+      "status": "not_evaluated",
+      "reusePrecision": null,
+      "reusedPairCount": 11,
+      "judgedPairCount": 0,
+      "evidence": [
+        "no evaluator reuse judgments supplied; baseline reuse precision not evaluated"
+      ]
+    },
+    "domainToUiTraceability": {
+      "status": "pass",
+      "totalRequirements": 9,
+      "representedRequirements": [
+        "req-org-scoped-access",
+        "req-customer-records",
+        "req-product-catalog",
+        "req-order-records",
+        "req-output-workflow",
+        "req-table-views",
+        "req-open-orders-dashboard",
+        "req-setup-load",
+        "req-warm-theme"
+      ],
+      "missingRequirements": [],
+      "structuralCoverage": 100,
+      "validatedRequirements": [],
+      "unvalidatedRequirements": [
+        "req-org-scoped-access",
+        "req-customer-records",
+        "req-product-catalog",
+        "req-order-records",
+        "req-output-workflow",
+        "req-table-views",
+        "req-open-orders-dashboard",
+        "req-setup-load",
+        "req-warm-theme"
+      ],
+      "validatedCoverage": null,
+      "evidence": [
+        "domain-to-UI structural traceability coverage 9/9 = 100%",
+        "no validated workflow/UI evidence supplied; validated coverage not evaluated"
+      ]
+    },
+    "uiQuality": {
+      "dimensions": {
+        "domain_alignment": {
+          "status": "pass",
+          "evidence": [
+            "4 page(s) declare domain context, purpose, roles and capabilities"
+          ]
+        },
+        "information_architecture": {
+          "status": "pass",
+          "evidence": [
+            "3 navigation item(s) resolve to pages/dashboards/entities",
+            "1 role experience(s) validated"
+          ]
+        },
+        "composition": {
+          "status": "pass",
+          "evidence": [
+            "4 page(s) compose registered archetypes/components",
+            "1 dashboard(s) composed"
+          ]
+        },
+        "consistency": {
+          "status": "pass",
+          "evidence": [
+            "4 distinct component reference(s) checked against the composition registry"
+          ]
+        },
+        "usability": {
+          "status": "pass",
+          "evidence": [
+            "4 page(s) have purpose, roles and at least one section"
+          ]
+        },
+        "accessibility": {
+          "status": "pass",
+          "evidence": [
+            "6 accessibility requirement(s) declared against registry rules (5 available)",
+            "browser-level accessibility behavior requires separate evaluator evidence"
+          ]
+        }
+      },
+      "constraints": [
+        {
+          "id": "no_duplicate_components",
+          "ok": true,
+          "evidence": "structural validation passed (No duplicated component implementations without explicit justification.)"
+        },
+        {
+          "id": "no_direct_db_access",
+          "ok": true,
+          "evidence": "structural validation passed (No direct database access from presentation components.)"
+        },
+        {
+          "id": "no_ui_permission_logic",
+          "ok": true,
+          "evidence": "structural validation passed (No arbitrary permission logic in UI components; only declared domain roles.)"
+        },
+        {
+          "id": "no_invented_fields",
+          "ok": true,
+          "evidence": "structural validation passed (No invented business fields outside declared domain entity fields.)"
+        },
+        {
+          "id": "no_purposeless_pages",
+          "ok": true,
+          "evidence": "structural validation passed (No UI pages without a defined domain purpose and context.)"
+        },
+        {
+          "id": "no_dangling_navigation",
+          "ok": true,
+          "evidence": "structural validation passed (No navigation entries pointing to nonexistent pages, dashboards, entities or capabilities.)"
+        },
+        {
+          "id": "no_design_system_bypass",
+          "ok": true,
+          "evidence": "structural validation passed (No generated components bypassing the composition registry without justification.)"
+        }
+      ]
+    },
+    "baselineIntegrity": {
+      "status": "pass",
+      "evidence": [
+        "7 protected baseline capability reference(s) checked; no protected capability changed without approval reference",
+        "catalogue verification against the pinned baseline tree was not supplied"
+      ]
+    },
+    "evolutionSafety": {
+      "status": "not_evaluated",
+      "evidence": [
+        "no evolution/regression evidence supplied"
+      ]
+    },
+    "traceabilityDigest": "72 nodes/157 edges"
+  }
+}

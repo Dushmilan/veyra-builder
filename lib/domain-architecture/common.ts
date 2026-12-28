@@ -173,7 +173,10 @@ export function checkAllowedKeys(
   for (const key of Object.keys(obj)) {
     if (!set.has(key)) {
       const child = path ? `${path}.${key}` : key;
-      issues.push({ path: child, message: `${child}: unknown property "${key}"` });
+      issues.push({
+        path: child,
+        message: `${child}: unknown property "${key}" (allowed keys: ${allowed.join(", ")})`,
+      });
     }
   }
 }

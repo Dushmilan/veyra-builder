@@ -87,3 +87,24 @@ Model selected by owner for this deterministic test run: DeepSeek v4.1 Flash
    overhead, and env flags disable capture if needed.
 8. **Pre-existing Windows test environment failures** in `worker/agent.test.ts` and the
    pipeline screenshot path assertion remain upstream baseline issues.
+
+## Update 2026-12-28 — automatic maintenance and persistence
+
+- Added `lib/learning/maintenance.ts` (deterministic analysis + lesson extraction at
+  pipeline terminal boundaries, `BUILDER_LEARNING_MAINTENANCE=off` disables) and
+  `lib/learning/persistence.ts` (portable snapshot v1 across isolated DBs; excludes
+  experience/analysis/artifact tables).
+- `worker/pipeline.ts` now calls `finalizePipelineRun` at run completion, refusal,
+  failure, resume, and override boundaries. The benchmark imports/exports per-arm
+  snapshots under `data/learning/benchmark-arms/<arm>.json` and records a `learning`
+  summary in arm results/report. `scripts/learning.ts` adds `maintain`, `export`,
+  `import`, and `status.summary`.
+- Evaluation and strategy promotion remain explicit operator actions; no model calls
+  occur in maintenance or snapshot persistence.
+- Tests: `lib/learning/maintenance.test.ts` (4 passed), `lib/learning/learning.test.ts`
+  (13), `lib/domain-architecture/domain-architecture.test.ts` (27),
+  `worker/domain.test.ts` (7), `worker/generate.test.ts` (7),
+  `worker/iterations.test.ts` (23), `worker/pipeline.test.ts` (116/117 with
+  `--testTimeout=30000`; single remaining failure is the pre-existing Windows
+  path-split assertion). `npx tsc --noEmit` clean; CLI `maintain`/`export`/`status`
+  smoke on a temp DB exit 0.

@@ -1,0 +1,165 @@
+{
+  "schema": "veyra-application-scenario-1",
+  "schemaVersion": 1,
+  "id": "ck-wholesale-setup-current-data",
+  "version": "1.0.0",
+  "domain": "Wholesale coffee beans",
+  "title": "Setup form loads current products and customers without duplicating them",
+  "objective": "Copper Kettle Coffee staff open the setup form and load the current coffee products and wholesale customers; existing records are skipped and persisted product/customer data is unchanged.",
+  "kind": "deterministic_browser",
+  "executionMode": "deterministic",
+  "severity": "medium",
+  "actors": [
+    {
+      "id": "owner",
+      "role": "owner",
+      "description": "Copper Kettle Coffee staff member loading current wholesale data",
+      "permissions": ["wholesale_customer.read", "coffee_product.read", "setup.load"],
+      "credentialRef": "env:VERIFICATION_OWNER"
+    }
+  ],
+  "preconditions": [
+    {
+      "id": "seeded-current-data",
+      "kind": "dataset",
+      "description": "Current coffee products and wholesale customers are loaded from the frozen verification dataset verification/datasets/copper-kettle-current-catalog.v1.json",
+      "ref": "dataset:copper-kettle-current-catalog",
+      "required": true
+    }
+  ],
+  "initialData": [
+    {
+      "id": "seeded-catalog",
+      "datasetRef": "dataset:copper-kettle-current-catalog",
+      "description": "Four coffee products and three wholesale customers matching the frozen dataset v1.0.0 and the setup form rows",
+      "entities": ["coffee_product", "wholesale_customer"],
+      "required": true
+    }
+  ],
+  "steps": [
+    {
+      "id": "open-setup",
+      "actor": "owner",
+      "intent": "Open the setup form for current wholesale data",
+      "action": { "type": "navigate", "target": { "navigation": "Load Wholesale Data" } }
+    },
+    {
+      "id": "submit-setup",
+      "actor": "owner",
+      "intent": "Load the current coffee products and wholesale customers",
+      "action": { "type": "activate", "target": { "role": "button", "name": "Load Wholesale Data" } }
+    }
+  ],
+  "expectedState": [
+    {
+      "id": "coffee-product-count",
+      "kind": "record_count",
+      "description": "The four existing coffee products remain, with no duplicates",
+      "entity": "coffee_product",
+      "match": {},
+      "equals": 4
+    },
+    {
+      "id": "wholesale-customer-count",
+      "kind": "record_count",
+      "description": "The three existing wholesale customers remain, with no duplicates",
+      "entity": "wholesale_customer",
+      "match": {},
+      "equals": 3
+    },
+    {
+      "id": "product-price-preserved",
+      "kind": "field_equals",
+      "description": "Copper Kettle House Blend keeps its price per kilogram",
+      "entity": "coffee_product",
+      "match": { "name": "Copper Kettle House Blend" },
+      "field": "price_per_kg",
+      "value": 22
+    },
+    {
+      "id": "customer-contact-preserved",
+      "kind": "field_equals",
+      "description": "Harborview Bistro keeps its contact name",
+      "entity": "wholesale_customer",
+      "match": { "business_name": "Harborview Bistro" },
+      "field": "contact_name",
+      "value": "Maya Chen"
+    }
+  ],
+  "unchangedState": [
+    {
+      "id": "all-products-unchanged",
+      "kind": "unchanged",
+      "description": "Submitting existing product rows must not alter product records",
+      "entity": "coffee_product",
+      "match": {},
+      "fields": ["name", "roast_level", "price_per_kg"]
+    },
+    {
+      "id": "all-customers-unchanged",
+      "kind": "unchanged",
+      "description": "Submitting existing customer rows must not alter customer records",
+      "entity": "wholesale_customer",
+      "match": {},
+      "fields": ["business_name", "contact_name", "email", "phone"]
+    }
+  ],
+  "businessInvariants": [
+    {
+      "id": "setup-loading-does-not-duplicate",
+      "description": "Loading current wholesale data again must not duplicate existing products or customers",
+      "requirementRefs": ["req-setup-form"],
+      "severity": "critical",
+      "assertion": {
+        "id": "catalog-counts-stay-unique",
+        "kind": "record_count",
+        "description": "No extra coffee products were created",
+        "entity": "coffee_product",
+        "match": {},
+        "equals": 4
+      }
+    }
+  ],
+  "evidenceRequirements": [
+    { "kind": "screenshot", "required": true },
+    { "kind": "interaction_trace", "required": true },
+    { "kind": "state_snapshot_before", "required": true },
+    { "kind": "state_snapshot_after", "required": true },
+    { "kind": "oracle_results", "required": true },
+    { "kind": "console_errors", "required": true },
+    { "kind": "network_failures", "required": true },
+    { "kind": "accessibility_audit", "required": false }
+  ],
+  "traceability": {
+    "requirementRefs": ["req-setup-form", "req-product-records", "req-customer-records"],
+    "domainRefs": {
+      "capabilities": ["cap-load-setup-data", "cap-manage-products", "cap-manage-customers"],
+      "entities": ["coffee_product", "wholesale_customer"],
+      "rules": ["rule-setup-loads-current-data"],
+      "roles": ["owner"]
+    },
+    "persistedStateAssertionRefs": [
+      "coffee-product-count",
+      "wholesale-customer-count",
+      "product-price-preserved",
+      "customer-contact-preserved",
+      "all-products-unchanged",
+      "all-customers-unchanged",
+      "catalog-counts-stay-unique"
+    ]
+  },
+  "provenance": {
+    "author": "evaluator",
+    "sourceRefs": [
+      "verification/dossiers/copper-kettle-wholesale.v1.json",
+      "dossier-sha256:df40fa29a9e093b5053d05ba90f507c51d64e539bc2e545b1812f7699bab29ba",
+      "domain-bundle-sha256:bd1f7023ac439b9bc1a7713ec8bebfcd3e87a89fb6904ed00cfb332c98334310",
+      "verification/datasets/copper-kettle-current-catalog.v1.json",
+      "dataset-rows-sha256:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007",
+      "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    ],
+    "reviewStatus": "reviewed",
+    "reviewer": "independent-review-subagent (AI; not a human domain expert)",
+    "authority": "provisional"
+  }
+}

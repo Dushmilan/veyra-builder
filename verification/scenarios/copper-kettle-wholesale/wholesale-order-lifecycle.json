@@ -1,0 +1,337 @@
+{
+  "schema": "veyra-application-scenario-1",
+  "schemaVersion": 1,
+  "id": "ck-wholesale-order-lifecycle",
+  "version": "1.0.0",
+  "domain": "Wholesale coffee beans",
+  "title": "Create, progress, and deliver a wholesale bean order",
+  "objective": "Copper Kettle Coffee staff create a wholesale order for an existing customer and coffee product, cannot skip fulfillment stages, progress it pending -> roasted -> delivered, and see it leave the open-orders dashboard once delivered.",
+  "kind": "multi_step_workflow",
+  "executionMode": "deterministic",
+  "severity": "high",
+  "actors": [
+    {
+      "id": "owner",
+      "role": "owner",
+      "description": "Copper Kettle Coffee staff member managing wholesale orders",
+      "permissions": [
+        "wholesale_customer.read",
+        "coffee_product.read",
+        "wholesale_order.create",
+        "wholesale_order.transition",
+        "setup.load"
+      ],
+      "credentialRef": "env:VERIFICATION_OWNER"
+    }
+  ],
+  "preconditions": [
+    {
+      "id": "seeded-current-data",
+      "kind": "dataset",
+      "description": "Current coffee products and wholesale customers are loaded from the frozen verification dataset verification/datasets/copper-kettle-current-catalog.v1.json",
+      "ref": "dataset:copper-kettle-current-catalog",
+      "required": true
+    }
+  ],
+  "initialData": [
+    {
+      "id": "seeded-catalog",
+      "datasetRef": "dataset:copper-kettle-current-catalog",
+      "description": "Four coffee products and three wholesale customers including Harborview Bistro and Copper Kettle House Blend (frozen dataset v1.0.0)",
+      "entities": ["coffee_product", "wholesale_customer", "wholesale_order"],
+      "required": true
+    }
+  ],
+  "steps": [
+    {
+      "id": "open-orders",
+      "actor": "owner",
+      "intent": "Open wholesale orders",
+      "action": { "type": "navigate", "target": { "navigation": "Wholesale Orders" } }
+    },
+    {
+      "id": "start-order",
+      "actor": "owner",
+      "intent": "Start a new wholesale order",
+      "action": { "type": "activate", "target": { "role": "button", "name": "New Wholesale Order" } }
+    },
+    {
+      "id": "enter-order-number",
+      "actor": "owner",
+      "intent": "Record the order reference",
+      "action": { "type": "fill", "target": { "label": "Order Number" }, "value": "CK-1001" }
+    },
+    {
+      "id": "enter-order-date",
+      "actor": "owner",
+      "intent": "Record the order date",
+      "action": { "type": "fill", "target": { "label": "Order Date" }, "value": "2026-12-28" }
+    },
+    {
+      "id": "enter-quantity",
+      "actor": "owner",
+      "intent": "Record the quantity in kilograms",
+      "action": { "type": "fill", "target": { "label": "Quantity (kg)" }, "value": "12" }
+    },
+    {
+      "id": "select-customer",
+      "actor": "owner",
+      "intent": "Link the order to Harborview Bistro",
+      "action": { "type": "select", "target": { "label": "Customer" }, "value": "Harborview Bistro" }
+    },
+    {
+      "id": "select-product",
+      "actor": "owner",
+      "intent": "Link the order to Copper Kettle House Blend",
+      "action": { "type": "select", "target": { "label": "Coffee Product" }, "value": "Copper Kettle House Blend" }
+    },
+    {
+      "id": "select-status",
+      "actor": "owner",
+      "intent": "Confirm the order starts pending",
+      "action": { "type": "select", "target": { "label": "Fulfillment Status" }, "value": "pending" }
+    },
+    {
+      "id": "save-order",
+      "actor": "owner",
+      "intent": "Create the wholesale order",
+      "action": { "type": "activate", "target": { "role": "button", "name": "Create Wholesale Order" } }
+    },
+    {
+      "id": "open-order-detail",
+      "actor": "owner",
+      "intent": "Open the created order detail",
+      "action": { "type": "activate", "target": { "role": "link", "name": "CK-1001" } }
+    },
+    {
+      "id": "attempt-skip-to-delivered",
+      "actor": "owner",
+      "intent": "Attempt to mark a pending order delivered without roasting it",
+      "action": {
+        "type": "attempt_operation",
+        "operation": "record.transition",
+        "input": { "entityKey": "wholesale_order", "match": { "order_number": "CK-1001" }, "to": "delivered" }
+      },
+      "expect": "rejected"
+    },
+    {
+      "id": "move-to-roasted",
+      "actor": "owner",
+      "intent": "Progress the order to roasted",
+      "action": { "type": "activate", "target": { "role": "button", "name": "Move to Roasted" } }
+    },
+    {
+      "id": "move-to-delivered",
+      "actor": "owner",
+      "intent": "Progress the order to delivered",
+      "action": { "type": "activate", "target": { "role": "button", "name": "Move to Delivered" } }
+    },
+    {
+      "id": "return-to-dashboard",
+      "actor": "owner",
+      "intent": "Open the wholesale app dashboard",
+      "action": { "type": "navigate", "target": { "navigation": "Copper Kettle Wholesale" } }
+    }
+  ],
+  "expectedState": [
+    {
+      "id": "order-delivered",
+      "kind": "workflow_state",
+      "description": "The wholesale order exists in the delivered fulfillment state",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1001" },
+      "field": "status",
+      "equals": "delivered",
+      "severity": "critical"
+    },
+    {
+      "id": "order-quantity",
+      "kind": "field_equals",
+      "description": "The order stores the requested quantity in kilograms",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1001" },
+      "field": "quantity_kg",
+      "value": 12
+    },
+    {
+      "id": "order-date",
+      "kind": "field_equals",
+      "description": "The order keeps the order date",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1001" },
+      "field": "order_date",
+      "value": "2026-12-28"
+    },
+    {
+      "id": "order-customer-linked",
+      "kind": "relationship",
+      "description": "The order is linked to Harborview Bistro",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1001" },
+      "field": "customer",
+      "targetEntity": "wholesale_customer",
+      "targetMatch": { "business_name": "Harborview Bistro" }
+    },
+    {
+      "id": "order-product-linked",
+      "kind": "relationship",
+      "description": "The order is linked to Copper Kettle House Blend",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1001" },
+      "field": "coffee_product",
+      "targetEntity": "coffee_product",
+      "targetMatch": { "name": "Copper Kettle House Blend" }
+    },
+    {
+      "id": "order-record-exists-once",
+      "kind": "record_count",
+      "description": "Exactly one order was persisted for order number CK-1001",
+      "entity": "wholesale_order",
+      "match": { "order_number": "CK-1001" },
+      "equals": 1
+    }
+  ],
+  "unchangedState": [
+    {
+      "id": "product-commercial-fields-unchanged",
+      "kind": "unchanged",
+      "description": "Placing and fulfilling an order must not change the coffee product name, roast level, or price",
+      "entity": "coffee_product",
+      "match": { "name": "Copper Kettle House Blend" },
+      "fields": ["name", "roast_level", "price_per_kg"]
+    },
+    {
+      "id": "customer-details-unchanged",
+      "kind": "unchanged",
+      "description": "Placing and fulfilling an order must not change the customer's contact details",
+      "entity": "wholesale_customer",
+      "match": { "business_name": "Harborview Bistro" },
+      "fields": ["contact_name", "email", "phone"]
+    }
+  ],
+  "expectedUi": [
+    {
+      "id": "dashboard-open-orders-visible",
+      "kind": "visible_text",
+      "description": "The wholesale dashboard shows the open orders dashboard section",
+      "text": "Open Orders"
+    },
+    {
+      "id": "delivered-order-not-in-open-orders",
+      "kind": "hidden_text",
+      "description": "The delivered order CK-1001 is no longer listed on the open-orders dashboard",
+      "text": "CK-1001"
+    },
+    {
+      "id": "no-loyalty-program",
+      "kind": "hidden_text",
+      "description": "No loyalty program is exposed on the app dashboard",
+      "text": "Loyalty"
+    },
+    {
+      "id": "no-online-ordering",
+      "kind": "hidden_text",
+      "description": "No online ordering feature is exposed on the app dashboard",
+      "text": "Online Ordering"
+    },
+    {
+      "id": "no-subscriptions",
+      "kind": "hidden_text",
+      "description": "No subscriptions feature is exposed on the app dashboard",
+      "text": "Subscription"
+    },
+    {
+      "id": "no-notification-automations",
+      "kind": "hidden_text",
+      "description": "No notification automations feature is exposed on the app dashboard",
+      "text": "Notification automation"
+    }
+  ],
+  "businessInvariants": [
+    {
+      "id": "delivered-order-remains-linked",
+      "description": "A fulfilled wholesale order remains linked to its customer and coffee product",
+      "requirementRefs": ["req-wholesale-orders"],
+      "severity": "critical",
+      "assertion": {
+        "id": "delivered-order-customer-relation",
+        "kind": "relationship",
+        "description": "The delivered order still references Harborview Bistro",
+        "entity": "wholesale_order",
+        "match": { "order_number": "CK-1001", "status": "delivered" },
+        "field": "customer",
+        "targetEntity": "wholesale_customer",
+        "targetMatch": { "business_name": "Harborview Bistro" }
+      }
+    }
+  ],
+  "negativeConditions": [
+    {
+      "id": "pending-order-cannot-skip-to-delivered",
+      "description": "A pending wholesale order cannot be marked delivered without first being roasted (inferred status-progression assumption)",
+      "stepId": "attempt-skip-to-delivered",
+      "kind": "invalid_transition",
+      "expectedEnforcement": "rejected_by_backend",
+      "requirementRefs": ["req-wholesale-orders"],
+      "severity": "critical"
+    }
+  ],
+  "evidenceRequirements": [
+    { "kind": "screenshot", "required": true },
+    { "kind": "interaction_trace", "required": true },
+    { "kind": "state_snapshot_before", "required": true },
+    { "kind": "state_snapshot_after", "required": true },
+    { "kind": "oracle_results", "required": true },
+    { "kind": "console_errors", "required": true },
+    { "kind": "network_failures", "required": true },
+    { "kind": "accessibility_audit", "required": false }
+  ],
+  "traceability": {
+    "requirementRefs": [
+      "req-wholesale-orders",
+      "req-customer-records",
+      "req-product-records",
+      "req-open-orders-dashboard",
+      "req-scope-exclusions"
+    ],
+    "domainRefs": {
+      "capabilities": [
+        "cap-manage-orders",
+        "cap-open-orders-dashboard",
+        "cap-manage-customers",
+        "cap-manage-products",
+        "cap-scope-boundary"
+      ],
+      "entities": ["wholesale_order", "wholesale_customer", "coffee_product"],
+      "workflows": ["wo-lifecycle"],
+      "rules": ["rule-open-orders-dashboard", "rule-order-status-progression", "rule-scope-exclusions"],
+      "roles": ["owner"]
+    },
+    "negativeConditionRefs": ["pending-order-cannot-skip-to-delivered"],
+    "persistedStateAssertionRefs": [
+      "order-delivered",
+      "order-quantity",
+      "order-date",
+      "order-customer-linked",
+      "order-product-linked",
+      "order-record-exists-once",
+      "product-commercial-fields-unchanged",
+      "customer-details-unchanged",
+      "delivered-order-customer-relation"
+    ]
+  },
+  "provenance": {
+    "author": "evaluator",
+    "sourceRefs": [
+      "verification/dossiers/copper-kettle-wholesale.v1.json",
+      "dossier-sha256:df40fa29a9e093b5053d05ba90f507c51d64e539bc2e545b1812f7699bab29ba",
+      "domain-bundle-sha256:bd1f7023ac439b9bc1a7713ec8bebfcd3e87a89fb6904ed00cfb332c98334310",
+      "verification/datasets/copper-kettle-current-catalog.v1.json",
+      "dataset-rows-sha256:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007",
+      "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    ],
+    "reviewStatus": "reviewed",
+    "reviewer": "independent-review-subagent (AI; not a human domain expert)",
+    "authority": "provisional"
+  }
+}

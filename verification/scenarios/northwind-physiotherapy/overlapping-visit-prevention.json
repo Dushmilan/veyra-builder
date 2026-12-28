@@ -1,0 +1,117 @@
+{
+  "schema": "veyra-application-scenario-1",
+  "schemaVersion": 1,
+  "id": "nw-physio-overlapping-visit-prevention",
+  "version": "0.1.0",
+  "domain": "Mobile allied healthcare scheduling",
+  "title": "Prevent overlapping home visits for the same physiotherapist",
+  "objective": "Front desk staff schedule a home visit, and an attempt to schedule an overlapping visit for the same physiotherapist is rejected with no extra appointment persisted.",
+  "kind": "negative_adversarial",
+  "executionMode": "deterministic",
+  "severity": "critical",
+  "actors": [
+    {
+      "id": "front-desk",
+      "role": "front_desk",
+      "description": "Front desk coordinator scheduling home visits",
+      "permissions": ["appointment.create"],
+      "credentialRef": "env:VERIFICATION_FRONT_DESK"
+    }
+  ],
+  "preconditions": [
+    {
+      "id": "schedule-seed",
+      "kind": "dataset",
+      "description": "A client and physiotherapist exist with an available visit slot",
+      "ref": "dataset:northwind:schedule-seed",
+      "required": true
+    }
+  ],
+  "initialData": [
+    {
+      "id": "schedule-seed-data",
+      "datasetRef": "dataset:northwind:schedule-seed",
+      "description": "One client and one physiotherapist",
+      "entities": ["client", "physiotherapist", "appointment"],
+      "required": true
+    }
+  ],
+  "steps": [
+    {
+      "id": "open-appointments",
+      "actor": "front-desk",
+      "intent": "Open the appointment schedule",
+      "action": { "type": "navigate", "target": { "navigation": "Appointments" } }
+    },
+    {
+      "id": "book-first-visit",
+      "actor": "front-desk",
+      "intent": "Book the first home visit",
+      "action": { "type": "attempt_operation", "operation": "appointment.create", "input": { "visit_start": "2027-01-04T09:00", "duration_minutes": 60 } }
+    },
+    {
+      "id": "book-overlapping-visit",
+      "actor": "front-desk",
+      "intent": "Attempt to book an overlapping visit for the same physiotherapist",
+      "action": { "type": "attempt_operation", "operation": "appointment.create", "input": { "visit_start": "2027-01-04T09:30", "duration_minutes": 60 } },
+      "expect": "rejected"
+    }
+  ],
+  "expectedState": [
+    {
+      "id": "only-one-appointment",
+      "kind": "record_count",
+      "description": "Only the first appointment exists for the physiotherapist on that day",
+      "entity": "appointment",
+      "match": { "physiotherapist": "PT-1" },
+      "equals": 1,
+      "severity": "critical"
+    }
+  ],
+  "negativeConditions": [
+    {
+      "id": "overlap-rejected",
+      "description": "An overlapping visit must be rejected by the application",
+      "stepId": "book-overlapping-visit",
+      "kind": "invalid_input",
+      "expectedEnforcement": "rejected_by_application",
+      "requirementRefs": ["req-appointment-scheduling"],
+      "severity": "critical"
+    }
+  ],
+  "evidenceRequirements": [
+    { "kind": "state_snapshot_before", "required": true },
+    { "kind": "state_snapshot_after", "required": true },
+    { "kind": "oracle_results", "required": true },
+    { "kind": "interaction_trace", "required": true }
+  ],
+  "traceability": {
+    "requirementRefs": ["req-appointment-scheduling"],
+    "domainRefs": {
+      "capabilities": ["cap-appointment-scheduling"],
+      "entities": ["client", "physiotherapist", "appointment"],
+      "workflows": ["appointment-lifecycle"],
+      "rules": ["clinician-overlap-rule", "client-overlap-rule"],
+      "roles": ["front_desk"]
+    },
+    "negativeConditionRefs": ["overlap-rejected"],
+    "persistedStateAssertionRefs": ["only-one-appointment"]
+  },
+  "provenance": {
+    "author": "verification-fixture-author",
+    "sourceRefs": [
+      "docs/experiments/R-008/dossiers/bk-01.dossier.json",
+      "docs/experiments/R-008/reference/bk-01.reference.json",
+      "lib/domain-architecture/fixtures.ts#physiotherapy"
+    ],
+    "reviewStatus": "candidate",
+    "authority": "provisional"
+  },
+  "unresolvedExpectations": [
+    {
+      "id": "visit-duration-policy",
+      "description": "Dossier does not fix the default visit duration or travel buffer; scenario stays provisional until domain review.",
+      "requirementRefs": ["req-appointment-scheduling"]
+    }
+  ]
+}

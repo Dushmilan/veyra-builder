@@ -1,0 +1,116 @@
+{
+  "command": "run",
+  "runId": "ck-live-2026-12-28-03",
+  "validationMode": "execution",
+  "domainSource": "dossier",
+  "domainKey": "copper-kettle-wholesale",
+  "domainBundleDigest": "bd1f7023ac439b9bc1a7713ec8bebfcd3e87a89fb6904ed00cfb332c98334310",
+  "dossierDigest": "df40fa29a9e093b5053d05ba90f507c51d64e539bc2e545b1812f7699bab29ba",
+  "datasetPath": "C:\\Users\\dushm\\.local\\share\\opencode\\worktree\\d0313b\\application-verification\\verification\\datasets\\copper-kettle-current-catalog.v1.json",
+  "datasetIdentity": "dataset:copper-kettle-current-catalog:1.0.0:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007",
+  "suiteDigest": "6487de602ce70dcde4a5defc7ccccda6b1cd61e7c5155b51b8fbe7592011c8fa",
+  "suiteValid": true,
+  "binding": {
+    "candidateRevision": "863a161ef990a2277c5fee3ff68894b791cb49e2",
+    "baseCommit": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+    "domainBundleDigest": "bd1f7023ac439b9bc1a7713ec8bebfcd3e87a89fb6904ed00cfb332c98334310",
+    "appSpecDigest": "4b1f0bcae41f2b9eedfe09954da383b8911ddfbc5da89b59ccc5ef512a231e22",
+    "scenarioSuiteDigest": "6487de602ce70dcde4a5defc7ccccda6b1cd61e7c5155b51b8fbe7592011c8fa",
+    "datasetIdentity": "dataset:copper-kettle-current-catalog:1.0.0:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007",
+    "oracleVersion": "application-domain-oracle-1",
+    "evaluatorVersion": "application-verifier-1"
+  },
+  "evidenceRoot": "C:\\Users\\dushm\\.local\\share\\opencode\\worktree\\d0313b\\application-verification\\data\\application-verification\\runs",
+  "overall": "failed",
+  "scenarios": [
+    {
+      "file": "open-orders-dashboard.json",
+      "scenarioId": "ck-wholesale-open-orders-dashboard",
+      "status": "executed",
+      "runId": "ck-live-2026-12-28-03-ck-wholesale-open-orders-dashboard",
+      "validationIssues": [],
+      "outcome": "failed",
+      "hardFailure": true,
+      "evidenceComplete": true,
+      "sealValid": true,
+      "evidenceManifestDigest": "265d2835a494f8ae4ed1a4e741ef61806a5ad083772ede67610aeee20d8a2b83",
+      "failureClassifications": [
+        "domain_invariant_failure",
+        "ui_usability_failure"
+      ],
+      "failedAssertions": [
+        "pending-order-listed-on-dashboard",
+        "order-pending",
+        "order-quantity",
+        "order-customer-linked",
+        "order-product-linked",
+        "pending-open-order-record"
+      ],
+      "passedAssertions": [
+        "dashboard-open-orders-visible",
+        "product-fields-unchanged",
+        "customer-details-unchanged"
+      ]
+    },
+    {
+      "file": "setup-current-data.json",
+      "scenarioId": "ck-wholesale-setup-current-data",
+      "status": "executed",
+      "runId": "ck-live-2026-12-28-03-ck-wholesale-setup-current-data",
+      "validationIssues": [],
+      "outcome": "passed",
+      "hardFailure": false,
+      "evidenceComplete": true,
+      "sealValid": true,
+      "evidenceManifestDigest": "9350bfbc9c1019b53a55ce78049df50a2effe4309fe25bb3699e53f2ae1f6bb2",
+      "failureClassifications": [],
+      "failedAssertions": [],
+      "passedAssertions": [
+        "coffee-product-count",
+        "wholesale-customer-count",
+        "product-price-preserved",
+        "customer-contact-preserved",
+        "all-products-unchanged",
+        "all-customers-unchanged",
+        "catalog-counts-stay-unique"
+      ]
+    },
+    {
+      "file": "wholesale-order-lifecycle.json",
+      "scenarioId": "ck-wholesale-order-lifecycle",
+      "status": "executed",
+      "runId": "ck-live-2026-12-28-03-ck-wholesale-order-lifecycle",
+      "validationIssues": [],
+      "outcome": "failed",
+      "hardFailure": true,
+      "evidenceComplete": true,
+      "sealValid": true,
+      "evidenceManifestDigest": "4a4ef9d33b1c81b7cb89b287fbaa9508b89239890df33f083fcd64448b2dc074",
+      "failureClassifications": [
+        "business_workflow_failure",
+        "domain_invariant_failure",
+        "ui_usability_failure"
+      ],
+      "failedAssertions": [
+        "step:open-order-detail",
+        "dashboard-open-orders-visible",
+        "order-delivered",
+        "order-quantity",
+        "order-date",
+        "order-customer-linked",
+        "order-product-linked",
+        "order-record-exists-once",
+        "delivered-order-customer-relation"
+      ],
+      "passedAssertions": [
+        "delivered-order-not-in-open-orders",
+        "no-loyalty-program",
+        "no-online-ordering",
+        "no-subscriptions",
+        "no-notification-automations",
+        "product-commercial-fields-unchanged",
+        "customer-details-unchanged"
+      ]
+    }
+  ]
+}

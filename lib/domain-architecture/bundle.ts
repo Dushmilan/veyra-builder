@@ -54,6 +54,13 @@ export interface DomainArchitectureBundle {
   uiSpec: UiSpec;
 }
 
+function prefixBundleIssue(issue: DomainArchitectureIssue, prefix: string): DomainArchitectureIssue {
+  const message = issue.message.startsWith(issue.path)
+    ? `${prefix}${issue.message}`
+    : `${prefix}${issue.path}: ${issue.message}`;
+  return { ...issue, path: `${prefix}${issue.path}`, message };
+}
+
 export interface DomainBundleValidationResult {
   ok: boolean;
   issues: DomainArchitectureIssue[];
@@ -83,7 +90,7 @@ export function validateDomainArchitectureBundle(
 
   const domainResult = validateDomainModel(input.domain);
   if (!domainResult.ok || !domainResult.domain) {
-    issues.push(...domainResult.issues.map((i) => ({ ...i, path: `domainArchitecture.${i.path}` })));
+    issues.push(...domainResult.issues.map((i) => prefixBundleIssue(i, "domainArchitecture.")));
   }
   if (!domainResult.domain) {
     return { ok: false, issues, bundle: null, compilation: null };
@@ -93,9 +100,7 @@ export function validateDomainArchitectureBundle(
     catalogue,
   });
   if (!mappingResult.ok || !mappingResult.mapping) {
-    issues.push(
-      ...mappingResult.issues.map((i) => ({ ...i, path: `domainArchitecture.${i.path}` }))
-    );
+    issues.push(...mappingResult.issues.map((i) => prefixBundleIssue(i, "domainArchitecture.")));
   }
   if (!mappingResult.mapping) {
     return { ok: false, issues, bundle: null, compilation: null };
@@ -106,7 +111,7 @@ export function validateDomainArchitectureBundle(
     catalogue,
   });
   if (!uiResult.ok || !uiResult.uiSpec) {
-    issues.push(...uiResult.issues.map((i) => ({ ...i, path: `domainArchitecture.${i.path}` })));
+    issues.push(...uiResult.issues.map((i) => prefixBundleIssue(i, "domainArchitecture.")));
   }
   if (!uiResult.uiSpec) {
     return { ok: false, issues, bundle: null, compilation: null };
@@ -120,7 +125,7 @@ export function validateDomainArchitectureBundle(
   });
   if (!compilation.ok) {
     issues.push(
-      ...compilation.issues.map((i) => ({ ...i, path: `domainArchitecture.compilation.${i.path}` }))
+      ...compilation.issues.map((i) => prefixBundleIssue(i, "domainArchitecture.compilation."))
     );
   }
   if (issues.length > 0) {

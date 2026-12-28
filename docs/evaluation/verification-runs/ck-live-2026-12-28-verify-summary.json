@@ -1,0 +1,34 @@
+﻿[
+    {
+        "runId":  "ck-live-2026-12-28-03-ck-wholesale-open-orders-dashboard",
+        "valid":  true,
+        "sealed":  true,
+        "complete":  true,
+        "digest":  "265d2835a494f8ae4ed1a4e741ef61806a5ad083772ede67610aeee20d8a2b83",
+        "issues":  ""
+    },
+    {
+        "runId":  "ck-live-2026-12-28-03-ck-wholesale-setup-current-data",
+        "valid":  true,
+        "sealed":  true,
+        "complete":  true,
+        "digest":  "9350bfbc9c1019b53a55ce78049df50a2effe4309fe25bb3699e53f2ae1f6bb2",
+        "issues":  ""
+    },
+    {
+        "runId":  "ck-live-2026-12-28-03-ck-wholesale-order-lifecycle",
+        "valid":  true,
+        "sealed":  true,
+        "complete":  true,
+        "digest":  "4a4ef9d33b1c81b7cb89b287fbaa9508b89239890df33f083fcd64448b2dc074",
+        "issues":  ""
+    },
+    {
+        "runId":  "ck-live-2026-12-28-nc2-ck-negative-control-deliberate-wrong-status",
+        "valid":  true,
+        "sealed":  true,
+        "complete":  true,
+        "digest":  "6b98d9522580cb2f22eb2f19170c897c2f75e8db6b96ded53a1b0c5253bd45f7",
+        "issues":  ""
+    }
+]

@@ -463,6 +463,7 @@ export function compileDomainApplication(
           entity: entityKeyByDomainId[card.entity]!,
           ...(card.aggregate ? { aggregate: card.aggregate } : {}),
           ...(card.field ? { field: card.field } : {}),
+          ...(card.filter ? { filter: card.filter } : {}),
           ...(card.limit !== undefined ? { limit: card.limit } : {}),
         };
       });
@@ -534,13 +535,16 @@ export function compileDomainApplication(
           });
         } else {
           existing.options = [...new Set([...(existing.options ?? []), ...stateKeys])];
+          // Workflow status is managed by transitions and initialized on
+          // create by the App Spec runtime; requiring it in record payloads
+          // makes creation impossible because direct status writes are rejected.
+          delete existing.required;
         }
       } else {
         fields.push({
           key: "status",
           label: "Status",
           type: "select",
-          required: true,
           options: stateKeys,
         });
       }

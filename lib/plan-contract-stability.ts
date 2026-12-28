@@ -31,7 +31,7 @@ export const PLAN_CONTRACT_STABILITY_HYPOTHESIS = "H-08" as const;
 export const PLAN_CONTRACT_STABILITY_SCHEMA_VERSION = 3 as const;
 export const PLAN_CONTRACT_STABILITY_PATH_ENV = "BUILDER_PLAN_STABILITY_PATH";
 
-export type PlanContractErrorClass = "json" | "schema" | "review_targets" | "infra";
+export type PlanContractErrorClass = "json" | "schema" | "review_targets" | "scope" | "infra";
 
 export interface PlanAttemptInput {
   /** Zero-based planner call index. */

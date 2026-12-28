@@ -1,0 +1,1613 @@
+{
+  "schema": "veyra-r009-browser-inspection-1",
+  "generatedAt": "2026-12-28T18:09:50.315Z",
+  "webUrl": "http://127.0.0.1:3200",
+  "orgId": "c555e670-81ca-5832-885f-02871a74524b",
+  "appPrefix": "/orgs/c555e670-81ca-5832-885f-02871a74524b/app",
+  "pageCount": 5,
+  "pages": {
+    "landing": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Copper Kettle Wholesale",
+        "Open Orders",
+        "Open Wholesale Orders"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "View all",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Back to organization",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        }
+      ],
+      "buttons": [
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz",
+        "New taskC",
+        ""
+      ],
+      "bodyText": "YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA OPERATING LEDGER Commands ⌘K RD Rosa Diaz ORGANIZATION Copper Kettle Coffee HOME New task C Home My tasks Inbox Notifications INSIGHTS Dashboard Reports Workload Blocked ORGANIZATION Timesheets Docs Settings APP Copper Kettle Wholesale Wholesale Orders Wholesale Customers Coffee Products WORKSPACES Copper Kettle Coffee HQ SERVICE JOBS Maple Street Dental Hilltop Clinic Bayview Gym Old Mill Bakery Cedar Grove School BACK OFFICE Billing & Invoices Crew Scheduling CK Copper Kettle Wholesale Neighborhood cafe wholesale beans Open Orders Wholesale Orders Wholesale Customers Coffee Products Setup APP Copper Kettle Wholesale Neighborhood cafe wholesale beans Open Orders OPEN WHOLESALE ORDERS View all No records. Back to organization",
+      "tables": [],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-28-r009-exploratory-domain-5/browser/landing.png"
+    },
+    "01-wholesale-orders": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Wholesale Orders"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        }
+      ],
+      "buttons": [
+        "Preview feedback",
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz",
+        "New taskC",
+        "",
+        "New Wholesale Order",
+        "New Wholesale Order"
+      ],
+      "bodyText": "Preview feedback YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA OPERATING LEDGER Commands ⌘K RD Rosa Diaz ORGANIZATION Copper Kettle Coffee HOME New task C Home My tasks Inbox Notifications INSIGHTS Dashboard Reports Workload Blocked ORGANIZATION Timesheets Docs Settings APP Copper Kettle Wholesale Wholesale Orders Wholesale Customers Coffee Products WORKSPACES Copper Kettle Coffee HQ SERVICE JOBS Maple Street Dental Hilltop Clinic Bayview Gym Old Mill Bakery Cedar Grove School BACK OFFICE Billing & Invoices Crew Scheduling CK Copper Kettle Wholesale Neighborhood cafe wholesale beans Open Orders Wholesale Orders Wholesale Customers Coffee Products Setup COPPER KETTLE WHOLESALE Wholesale Orders 0 wholesale orders on record New Wholesale Order Wholesale Orders · 6 columns Search records No wholesale orders yet Create the first wholesale order to get started. New Wholesale Order",
+      "tables": [],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-28-r009-exploratory-domain-5/browser/01-wholesale-orders.png"
+    },
+    "02-wholesale-customers": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Wholesale Customers"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Harborview Bistro",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer/9d13dced-22fd-5133-8421-ff8868804a6f"
+        },
+        {
+          "text": "The Copper Spoon",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer/7ab5ec29-2651-5660-a300-26e9cc908c3c"
+        },
+        {
+          "text": "Juniper Bakery & Cafe",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer/4585df0d-80cd-52ea-8e9e-51dc57d3018a"
+        }
+      ],
+      "buttons": [
+        "Preview feedback",
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz",
+        "New taskC",
+        "",
+        "New Wholesale Customer"
+      ],
+      "bodyText": "Preview feedback YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA OPERATING LEDGER Commands ⌘K RD Rosa Diaz ORGANIZATION Copper Kettle Coffee HOME New task C Home My tasks Inbox Notifications INSIGHTS Dashboard Reports Workload Blocked ORGANIZATION Timesheets Docs Settings APP Copper Kettle Wholesale Wholesale Orders Wholesale Customers Coffee Products WORKSPACES Copper Kettle Coffee HQ SERVICE JOBS Maple Street Dental Hilltop Clinic Bayview Gym Old Mill Bakery Cedar Grove School BACK OFFICE Billing & Invoices Crew Scheduling CK Copper Kettle Wholesale Neighborhood cafe wholesale beans Open Orders Wholesale Orders Wholesale Customers Coffee Products Setup COPPER KETTLE WHOLESALE Wholesale Customers 3 wholesale customers on record New Wholesale Customer Wholesale Customers · 4 columns Search records BUSINESS NAME CONTACT NAME EMAIL PHONE Harborview Bistro Maya Chen maya@harborviewbistro.example 555-0142 The Copper Spoon Nadia Patel nadia@copperspoon.example 555-0193 Juniper Bakery & Cafe Theo Alvarez theo@juniperbakery.example 555-0177",
+      "tables": [
+        {
+          "headers": [
+            "Business Name",
+            "Contact Name",
+            "Email",
+            "Phone"
+          ],
+          "rowCount": 3,
+          "sampleRows": [
+            [
+              "Harborview Bistro",
+              "Maya Chen",
+              "maya@harborviewbistro.example",
+              "555-0142"
+            ],
+            [
+              "The Copper Spoon",
+              "Nadia Patel",
+              "nadia@copperspoon.example",
+              "555-0193"
+            ],
+            [
+              "Juniper Bakery & Cafe",
+              "Theo Alvarez",
+              "theo@juniperbakery.example",
+              "555-0177"
+            ]
+          ]
+        }
+      ],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-28-r009-exploratory-domain-5/browser/02-wholesale-customers.png"
+    },
+    "03-coffee-products": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Coffee Products"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Morning Light",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product/e0a0c0a2-b790-5e08-9258-2e076443bfa5"
+        },
+        {
+          "text": "Sunrise Espresso",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product/a76c4553-1e9a-54ae-8ec3-f1156fdf3756"
+        },
+        {
+          "text": "Copper Kettle House Blend",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product/a591fcb8-5a97-5841-b32c-3b9ff454a87d"
+        },
+        {
+          "text": "Highland Dark Roast",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product/2a5c59b9-e9e1-5efd-8d6c-abebd548a015"
+        }
+      ],
+      "buttons": [
+        "Preview feedback",
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz",
+        "New taskC",
+        "",
+        "New Coffee Product"
+      ],
+      "bodyText": "Preview feedback YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA OPERATING LEDGER Commands ⌘K RD Rosa Diaz ORGANIZATION Copper Kettle Coffee HOME New task C Home My tasks Inbox Notifications INSIGHTS Dashboard Reports Workload Blocked ORGANIZATION Timesheets Docs Settings APP Copper Kettle Wholesale Wholesale Orders Wholesale Customers Coffee Products WORKSPACES Copper Kettle Coffee HQ SERVICE JOBS Maple Street Dental Hilltop Clinic Bayview Gym Old Mill Bakery Cedar Grove School BACK OFFICE Billing & Invoices Crew Scheduling CK Copper Kettle Wholesale Neighborhood cafe wholesale beans Open Orders Wholesale Orders Wholesale Customers Coffee Products Setup COPPER KETTLE WHOLESALE Coffee Products 4 coffee products on record New Coffee Product Coffee Products · 3 columns Search records PRODUCT NAME ROAST LEVEL PRICE PER KILOGRAM Morning Light Light $28.00 Sunrise Espresso Medium-Dark $26.00 Copper Kettle House Blend Medium $22.00 Highland Dark Roast Dark $24.00",
+      "tables": [
+        {
+          "headers": [
+            "Product Name",
+            "Roast Level",
+            "Price per Kilogram"
+          ],
+          "rowCount": 4,
+          "sampleRows": [
+            [
+              "Morning Light",
+              "Light",
+              "$28.00"
+            ],
+            [
+              "Sunrise Espresso",
+              "Medium-Dark",
+              "$26.00"
+            ],
+            [
+              "Copper Kettle House Blend",
+              "Medium",
+              "$22.00"
+            ]
+          ]
+        }
+      ],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-28-r009-exploratory-domain-5/browser/03-coffee-products.png"
+    },
+    "04-setup": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Load Coffee Products and Wholesale Customers",
+        "Current Coffee Products",
+        "Current Wholesale Customers"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Home",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        },
+        {
+          "text": "My tasks",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/my-tasks"
+        },
+        {
+          "text": "Inbox",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/inbox"
+        },
+        {
+          "text": "Notifications",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/notifications"
+        },
+        {
+          "text": "Dashboard",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/dashboard"
+        },
+        {
+          "text": "Reports",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/reports"
+        },
+        {
+          "text": "Workload",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workload"
+        },
+        {
+          "text": "Blocked",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/blocked"
+        },
+        {
+          "text": "Timesheets",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/timesheets"
+        },
+        {
+          "text": "Docs",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/docs"
+        },
+        {
+          "text": "Settings",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/settings"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Copper Kettle Coffee HQ",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/workspaces/b027e92a-9c89-5e64-b3e0-3d4349e907fa"
+        },
+        {
+          "text": "Maple Street Dental",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/1797cfad-a165-58a4-894b-f2fad604e16d"
+        },
+        {
+          "text": "Hilltop Clinic",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/6f1a0c1d-8699-5c2a-9060-88ff6cd6b98b"
+        },
+        {
+          "text": "Bayview Gym",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/7b518300-47d8-5573-b137-fccd1b9fdb83"
+        },
+        {
+          "text": "Old Mill Bakery",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/a4cd2802-1a5e-5b89-b0ae-776987122f06"
+        },
+        {
+          "text": "Cedar Grove School",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/f49a68ad-f82f-5455-9303-e293897e3a44"
+        },
+        {
+          "text": "Billing & Invoices",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/339f2aac-88f9-526b-b67a-13f9bbd4a9be"
+        },
+        {
+          "text": "Crew Scheduling",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/lists/c5201ddd-fcb3-5fd7-b1ef-1d27244284ed"
+        },
+        {
+          "text": "CKCopper Kettle WholesaleNeighborhood cafe wholesale beans",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Open Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        }
+      ],
+      "buttons": [
+        "Preview feedback",
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz",
+        "New taskC",
+        "",
+        "Add coffee product row",
+        "Remove",
+        "Remove",
+        "Load Coffee Products",
+        "Add wholesale customer row",
+        "Remove",
+        "Remove",
+        "Load Wholesale Customers",
+        "Load Setup Data"
+      ],
+      "bodyText": "Preview feedback YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA OPERATING LEDGER Commands ⌘K RD Rosa Diaz ORGANIZATION Copper Kettle Coffee HOME New task C Home My tasks Inbox Notifications INSIGHTS Dashboard Reports Workload Blocked ORGANIZATION Timesheets Docs Settings APP Copper Kettle Wholesale Wholesale Orders Wholesale Customers Coffee Products WORKSPACES Copper Kettle Coffee HQ SERVICE JOBS Maple Street Dental Hilltop Clinic Bayview Gym Old Mill Bakery Cedar Grove School BACK OFFICE Billing & Invoices Crew Scheduling CK Copper Kettle Wholesale Neighborhood cafe wholesale beans Open Orders Wholesale Orders Wholesale Customers Coffee Products Setup WHOLESALE SETUP Load Coffee Products and Wholesale Customers Add the coffee products and wholesale customers you work with today. Rows are appended through the App Spec records API; existing records are never changed or deleted, and duplicates are skipped automatically. Ready — 4 coffee products and 3 wholesale customers already on file. Duplicates will be skipped. Current Coffee Products Load the coffee products available for wholesale orders. Add coffee product row Product Name * Roast Level * Price per Kilogram * Actions Remove Remove Load Coffee Products Current Wholesale Customers Load the restaurants and other businesses currently buying wholesale beans. Add wholesale customer row Business Name * Contact Name * Email * Phone * Actions Remove Remove Load Wholesale Customers Fill in at least one row to load records. Load Setup Data",
+      "tables": [
+        {
+          "headers": [
+            "Product Name *",
+            "Roast Level *",
+            "Price per Kilogram *",
+            "Actions"
+          ],
+          "rowCount": 2,
+          "sampleRows": [
+            [
+              "",
+              "",
+              "",
+              "Remove"
+            ],
+            [
+              "",
+              "",
+              "",
+              "Remove"
+            ]
+          ]
+        },
+        {
+          "headers": [
+            "Business Name *",
+            "Contact Name *",
+            "Email *",
+            "Phone *",
+            "Actions"
+          ],
+          "rowCount": 2,
+          "sampleRows": [
+            [
+              "",
+              "",
+              "",
+              "",
+              "Remove"
+            ],
+            [
+              "",
+              "",
+              "",
+              "",
+              "Remove"
+            ]
+          ]
+        }
+      ],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "coffee_products.0.name",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "coffee_products.0.roast_level",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "number",
+              "name": "coffee_products.0.price_per_kg",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "coffee_products.1.name",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "coffee_products.1.roast_level",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "number",
+              "name": "coffee_products.1.price_per_kg",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "wholesale_customers.0.business_name",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "wholesale_customers.0.contact_name",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "wholesale_customers.0.email",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "wholesale_customers.0.phone",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "wholesale_customers.1.business_name",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "wholesale_customers.1.contact_name",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "wholesale_customers.1.email",
+              "label": ""
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "wholesale_customers.1.phone",
+              "label": ""
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-28-r009-exploratory-domain-5/browser/04-setup.png"
+    }
+  }
+}

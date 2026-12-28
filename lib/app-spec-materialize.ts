@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { validateAppSpec, type AppSpec } from "./app-spec";
+import {
+  validateAppSpec,
+  type AppConfig,
+  type AppSpec,
+  type AppTheme,
+} from "./app-spec";
 import { prepareSeedRowsForSpec } from "./app-apply";
 import {
   ARCHITECTURE_DECISIONS_PATH,
@@ -41,6 +46,45 @@ export interface MaterializeAppSpecInput {
   organizationId: string;
   /** Pipeline-owned source revision recorded in domain architecture sidecar seals. */
   sourceRevision?: string;
+  /**
+   * Domain-driven correction retries: restore pipeline-owned canonical files
+   * (compiled App Spec, seed, domain sidecars, architecture decisions) when a
+   * prior attempt's committed tree drifted from the contract. Non-domain
+   * materialization always fails closed on differing existing files.
+   */
+  restoreCanonical?: boolean;
+}
+
+export interface DomainPresentationOptions {
+  appConfig?: Partial<AppConfig>;
+  theme?: AppTheme;
+}
+
+/**
+ * Brief blueprint presentation (app config + theme) compiled into the
+ * canonical App Spec for domain-driven contracts. Explicit overrides win over
+ * the brief so callers can pass derived values when no brief is available.
+ */
+export function domainPresentationOptions(
+  brief: BriefRevision | null | undefined,
+  override: DomainPresentationOptions = {}
+): DomainPresentationOptions {
+  const app = brief?.blueprint?.spec?.app;
+  const appConfig: Partial<AppConfig> | undefined =
+    override.appConfig ??
+    (app
+      ? {
+          name: app.name,
+          tagline: app.tagline,
+          timezone: app.timezone,
+          currency: app.currency,
+        }
+      : undefined);
+  const theme = override.theme ?? app?.theme;
+  return {
+    ...(appConfig ? { appConfig } : {}),
+    ...(theme ? { theme } : {}),
+  };
 }
 
 export interface MaterializeAppSpecResult {
@@ -150,9 +194,12 @@ export function materializeAppSpecInWorktree(
   let domainFiles: Record<string, string> = {};
   let domainParsed: Record<string, unknown> = {};
   let compiledDomainSpec: AppSpec | null = null;
+  const restoreCanonical =
+    input.restoreCanonical === true && input.contract?.domainArchitecture !== undefined;
   if (input.contract?.domainArchitecture !== undefined) {
     const built = buildDomainArchitectureFiles(input.contract.domainArchitecture, {
       sourceRevision: input.sourceRevision,
+      ...domainPresentationOptions(brief),
     });
     if (!built.ok || !built.compilation?.appSpec) {
       return emptyResult("failed", "invalid domain architecture for materialization", {
@@ -227,6 +274,10 @@ export function materializeAppSpecInWorktree(
       const existing = readFileSync(specPath, "utf8");
       if (sameParsedSpec(existing, spec)) {
         specStatus = "unchanged";
+      } else if (restoreCanonical) {
+        writeFileSync(specPath, specJson, "utf8");
+        specStatus = "written";
+        files.push(SPEC_PATH);
       } else {
         specStatus = "conflict";
         conflicts.push(SPEC_PATH);
@@ -241,6 +292,10 @@ export function materializeAppSpecInWorktree(
       const existing = readFileSync(seedPath, "utf8");
       if (sameSeedFile(existing, canonicalSeed)) {
         seedStatus = "unchanged";
+      } else if (restoreCanonical) {
+        writeFileSync(seedPath, seedJson, "utf8");
+        seedStatus = "written";
+        files.push(SEED_PATH);
       } else {
         seedStatus = "conflict";
         conflicts.push(SEED_PATH);
@@ -256,6 +311,10 @@ export function materializeAppSpecInWorktree(
         const existing = readFileSync(architecturePath, "utf8");
         if (sameArchitectureFile(existing, architectureArtifact)) {
           architectureStatus = "unchanged";
+        } else if (restoreCanonical) {
+          writeFileSync(architecturePath, architectureJson, "utf8");
+          architectureStatus = "written";
+          files.push(ARCHITECTURE_DECISIONS_PATH);
         } else {
           architectureStatus = "conflict";
           conflicts.push(ARCHITECTURE_DECISIONS_PATH);
@@ -286,6 +345,10 @@ export function materializeAppSpecInWorktree(
           }
           if (same) {
             anyUnchanged = true;
+          } else if (restoreCanonical) {
+            writeFileSync(abs, expectedJson, "utf8");
+            anyWritten = true;
+            files.push(path);
           } else {
             anyConflict = true;
             conflicts.push(path);
@@ -395,12 +458,21 @@ export function materializeDomainArchitectureInWorktree(input: {
   worktree: string;
   contract?: TaskContract | null;
   sourceRevision?: string;
+  brief?: BriefRevision | null;
+  appConfig?: Partial<AppConfig>;
+  theme?: AppTheme;
 }): MaterializeAppSpecResult {
   const bundle = input.contract?.domainArchitecture;
   if (bundle === undefined) {
     return emptyResult("skipped", "no domainArchitecture in iteration contract");
   }
-  const built = buildDomainArchitectureFiles(bundle, { sourceRevision: input.sourceRevision });
+  const built = buildDomainArchitectureFiles(bundle, {
+    sourceRevision: input.sourceRevision,
+    ...domainPresentationOptions(input.brief, {
+      ...(input.appConfig ? { appConfig: input.appConfig } : {}),
+      ...(input.theme ? { theme: input.theme } : {}),
+    }),
+  });
   if (!built.ok || !built.compilation?.appSpec) {
     return emptyResult("failed", "invalid domain architecture for materialization", {
       error: built.issues.map((issue) => issue.message).join("; ") ||

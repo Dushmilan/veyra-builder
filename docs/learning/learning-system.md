@@ -108,7 +108,36 @@ Strategy resolution maps each role/stage to its agent (`planning`, `implementati
 `AGENT_DEFINITIONS`). Baseline version `1.0.0` has `promptAppendix: ""`, so
 `applyStrategyAppendix(agent, prompt).prompt === prompt` until a candidate is promoted.
 
-## 6. Cost controls
+## 6. Automatic maintenance and persistence across runs
+
+- `finalizeLearningBestEffort` runs at every pipeline terminal boundary
+  (`runPipeline` success/refusal/error paths, resume, override, and initial
+  generate) through `finalizePipelineRun` in `worker/pipeline.ts`. It calls
+  deterministic `runLearningMaintenance()` (analysis + lesson extraction, no
+  model tokens) and, when `BUILDER_LEARNING_STATE_PATH` is set, exports a
+  portable learning snapshot to that path. Failures are swallowed and never
+  mask pipeline outcomes.
+- Disable maintenance with `BUILDER_LEARNING_MAINTENANCE=off` (or `0`, `false`,
+  `disabled`); `BUILDER_LEARNING=off` disables all learning behavior.
+- `lib/learning/persistence.ts` snapshot v1 carries portable state across
+  isolated databases: `knowledge_entries`, `knowledge_evidence`,
+  `knowledge_status_history`, `agent_strategies`, `learning_proposals`,
+  `strategy_evaluations`, `strategy_promotions`. Experience runs, analyses,
+  artifacts and retrieval logs are intentionally excluded because they describe
+  one database's execution. Imports preserve ids, skip business knowledge whose
+  organization does not exist, keep pre-existing ids, and supersede the current
+  active strategy when an imported strategy is active.
+- Benchmark arms import their snapshot at arm start and export it after the run
+  under `data/learning/benchmark-arms/<arm>.json` (override with
+  `--learning-state-dir` or `BUILDER_LEARNING_STATE_PATH`). Each arm keeps its
+  own state file so arms stay isolated within a run, while repeated runs reuse
+  the same arm's learned state. Result JSON and the run report include a
+  `learning` summary.
+- Operator CLI additions: `scripts/learning.ts maintain [--min 2]`,
+  `export <path>`, `import <path>`, and `status` now includes
+  `summary` (`learningStateSummary()`).
+
+## 7. Cost controls
 
 - Deterministic analysis/extraction/classification: zero model tokens.
 - Retrieval defaults disabled and bounded by entries + tokens when enabled.

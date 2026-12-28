@@ -1,0 +1,343 @@
+{
+  "schema": "veyra-business-dossier-1",
+  "schemaVersion": 1,
+  "id": "copper-kettle-wholesale",
+  "version": "1.0.0",
+  "title": "Copper Kettle Coffee — Wholesale Bean Program",
+  "business": {
+    "name": "Copper Kettle Coffee",
+    "description": "A neighborhood cafe launching a small wholesale bean program for local restaurants. Staff manage wholesale customers, coffee products, wholesale bean orders, a simple open-orders dashboard, and a setup form for current products and customers.",
+    "domain": "Wholesale coffee beans"
+  },
+  "sources": [
+    {
+      "kind": "frozen_customer_brief",
+      "ref": "scripts/research-briefs.ts#WHOLESALE_BRIEF",
+      "sha256": "d53c221b1ff1c6e28204be714be1fa21be5ff8250b91706805884e95253cba47",
+      "note": "Authoritative customer brief frozen in scripts/research-briefs.ts."
+    },
+    {
+      "kind": "visual_direction",
+      "ref": "scripts/research-briefs.ts#WHOLESALE_VISUAL",
+      "sha256": "2229dabbab232459cbf57400102a40b6b04357dc712698669ea44541d804bc94",
+      "note": "Customer visual direction; visual quality is not part of this functional dossier."
+    }
+  ],
+  "scope": {
+    "included": [
+      "Manage wholesale customers and their bean orders.",
+      "Track customers with contact name, email, phone, and business name.",
+      "Track coffee products with name, roast level, and price per kilogram.",
+      "Track wholesale orders with order date, quantity in kilograms, the customer, the coffee product, and fulfillment status pending/roasted/delivered.",
+      "List/table views for the domain entities.",
+      "One simple dashboard showing open orders.",
+      "A setup form to load current coffee products and wholesale customers."
+    ],
+    "excluded": [
+      "Loyalty programs",
+      "Online ordering",
+      "Subscriptions",
+      "Notification automations"
+    ]
+  },
+  "assumptions": [
+    {
+      "id": "order-identifier",
+      "statement": "Each wholesale order needs a stable human-readable order number so staff can distinguish and reference orders in lists and details.",
+      "basis": "inferred_operational_identifier",
+      "sourceRef": "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    },
+    {
+      "id": "status-progression",
+      "statement": "A wholesale order progresses through fulfillment stages pending -> roasted -> delivered; it is not marked delivered directly from pending.",
+      "basis": "inferred_from_stated_status_order",
+      "sourceRef": "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    },
+    {
+      "id": "open-order-definition",
+      "statement": "Open wholesale orders are orders whose fulfillment status is pending or roasted; delivered orders are no longer open.",
+      "basis": "inferred_from_stated_statuses_and_open_orders_dashboard",
+      "sourceRef": "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    },
+    {
+      "id": "setup-idempotency",
+      "statement": "Loading current wholesale data again must not duplicate existing products or customers.",
+      "basis": "inferred_non_destructive_data_handling",
+      "sourceRef": "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    },
+    {
+      "id": "field-requiredness",
+      "statement": "The customer, coffee product, and wholesale order fields stated in the brief are required when creating records; order_number is the operational identifier for an order.",
+      "basis": "inferred_from_stated_tracking_fields",
+      "sourceRef": "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    },
+    {
+      "id": "numeric-types",
+      "statement": "Quantity kilograms and price per kilogram persist as JSON numbers; order_date persists as a YYYY-MM-DD date string.",
+      "basis": "app_spec_v1_field_types",
+      "sourceRef": "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    },
+    {
+      "id": "non-negative-price",
+      "statement": "Price per kilogram is a non-negative amount.",
+      "basis": "inferred_commercial_data_sanity",
+      "sourceRef": "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    },
+    {
+      "id": "single-role-owner",
+      "statement": "The brief describes one staff workflow without role-specific views; owner is the single business role exercising all listed capabilities.",
+      "basis": "inferred_from_brief_no_role_views",
+      "sourceRef": "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+    }
+  ],
+  "domain": {
+    "owner": "pipeline",
+    "schema": "veyra-domain-model-1",
+    "domainModelVersion": "1.0.0",
+    "business": {
+      "name": "Copper Kettle Coffee — Wholesale Bean Program",
+      "description": "A neighborhood cafe launching a small wholesale bean program for local restaurants, managing wholesale customers, coffee products, wholesale bean orders, an open-orders dashboard, and a setup form for current products and customers.",
+      "domain": "Wholesale coffee beans"
+    },
+    "requirements": [
+      {
+        "id": "req-customer-records",
+        "statement": "Staff must track wholesale customers with contact name, email, phone, and business name.",
+        "priority": "must"
+      },
+      {
+        "id": "req-product-records",
+        "statement": "Staff must track coffee products with name, roast level, and price per kilogram.",
+        "priority": "must"
+      },
+      {
+        "id": "req-wholesale-orders",
+        "statement": "Staff must track wholesale orders with order date, quantity in kilograms, the customer, the coffee product, and a fulfillment status of pending, roasted, or delivered.",
+        "priority": "must"
+      },
+      {
+        "id": "req-open-orders-dashboard",
+        "statement": "The app must provide one simple dashboard showing open wholesale orders.",
+        "priority": "must"
+      },
+      {
+        "id": "req-setup-form",
+        "statement": "The app must provide a setup form to load current coffee products and wholesale customers.",
+        "priority": "must"
+      },
+      {
+        "id": "req-scope-exclusions",
+        "statement": "The app must not add loyalty programs, online ordering, subscriptions, or notification automations.",
+        "priority": "must"
+      }
+    ],
+    "contexts": [
+      { "id": "customers", "name": "Wholesale Customers", "description": "Restaurants and businesses buying wholesale beans." },
+      { "id": "products", "name": "Coffee Products", "description": "Coffee bean products offered to wholesale customers." },
+      { "id": "orders", "name": "Wholesale Orders", "description": "Bean orders placed by wholesale customers and their fulfillment status." },
+      { "id": "operations", "name": "Data Setup and Scope", "description": "Loading current product/customer data and keeping the app within the requested scope." }
+    ],
+    "capabilities": [
+      {
+        "id": "cap-manage-customers",
+        "name": "Manage wholesale customers",
+        "description": "View and create wholesale customer records with business and contact details.",
+        "context": "customers",
+        "priority": "must",
+        "provenance": { "source": "brief", "requirementRefs": ["req-customer-records"] }
+      },
+      {
+        "id": "cap-manage-products",
+        "name": "Manage coffee products",
+        "description": "View and create coffee products with name, roast level, and price per kilogram.",
+        "context": "products",
+        "priority": "must",
+        "provenance": { "source": "brief", "requirementRefs": ["req-product-records"] }
+      },
+      {
+        "id": "cap-manage-orders",
+        "name": "Manage wholesale orders",
+        "description": "Create wholesale orders linked to a customer and coffee product and progress fulfillment status.",
+        "context": "orders",
+        "priority": "must",
+        "provenance": { "source": "brief", "requirementRefs": ["req-wholesale-orders"] }
+      },
+      {
+        "id": "cap-open-orders-dashboard",
+        "name": "Open orders dashboard",
+        "description": "Show open wholesale orders on the dashboard.",
+        "context": "orders",
+        "priority": "must",
+        "provenance": { "source": "brief", "requirementRefs": ["req-open-orders-dashboard"] }
+      },
+      {
+        "id": "cap-load-setup-data",
+        "name": "Load current wholesale data",
+        "description": "Use the setup form to load coffee products and wholesale customers.",
+        "context": "operations",
+        "priority": "must",
+        "provenance": { "source": "brief", "requirementRefs": ["req-setup-form"] }
+      },
+      {
+        "id": "cap-scope-boundary",
+        "name": "Requested scope boundary",
+        "description": "Keep the app limited to wholesale customer, product, order, dashboard, and setup requirements.",
+        "context": "operations",
+        "priority": "must",
+        "provenance": { "source": "brief", "requirementRefs": ["req-scope-exclusions"] }
+      }
+    ],
+    "entities": [
+      {
+        "id": "wholesale_customer",
+        "name": "Wholesale Customer",
+        "description": "A restaurant or business buying wholesale coffee beans.",
+        "context": "customers",
+        "fields": [
+          { "key": "business_name", "label": "Business Name", "type": "text", "required": true },
+          { "key": "contact_name", "label": "Contact Name", "type": "text", "required": true },
+          { "key": "email", "label": "Email", "type": "text", "required": true },
+          { "key": "phone", "label": "Phone", "type": "text", "required": true }
+        ],
+        "ownership": {
+          "ownerContext": "customers",
+          "readableBy": ["customers", "orders", "operations"],
+          "writableBy": ["customers", "operations"],
+          "createdByWorkflows": [],
+          "transitionedByWorkflows": [],
+          "invariants": ["business_name identifies the wholesale customer"],
+          "exposedVia": "App Spec v1 wholesale_customer records"
+        },
+        "provenance": { "source": "brief", "requirementRefs": ["req-customer-records", "req-setup-form"] }
+      },
+      {
+        "id": "coffee_product",
+        "name": "Coffee Product",
+        "description": "A coffee bean product offered for wholesale orders.",
+        "context": "products",
+        "fields": [
+          { "key": "name", "label": "Product Name", "type": "text", "required": true },
+          { "key": "roast_level", "label": "Roast Level", "type": "text", "required": true },
+          { "key": "price_per_kg", "label": "Price per Kilogram", "type": "currency", "required": true }
+        ],
+        "ownership": {
+          "ownerContext": "products",
+          "readableBy": ["products", "orders", "operations"],
+          "writableBy": ["products", "operations"],
+          "createdByWorkflows": [],
+          "transitionedByWorkflows": [],
+          "invariants": ["price_per_kg is non-negative"],
+          "exposedVia": "App Spec v1 coffee_product records"
+        },
+        "provenance": { "source": "brief", "requirementRefs": ["req-product-records", "req-setup-form"] }
+      },
+      {
+        "id": "wholesale_order",
+        "name": "Wholesale Order",
+        "description": "A wholesale bean order for one customer and one coffee product.",
+        "context": "orders",
+        "fields": [
+          { "key": "order_number", "label": "Order Number", "type": "text", "required": true },
+          { "key": "order_date", "label": "Order Date", "type": "date", "required": true },
+          { "key": "quantity_kg", "label": "Quantity (kg)", "type": "number", "required": true },
+          { "key": "customer", "label": "Customer", "type": "relation", "relationTo": "wholesale_customer", "required": true },
+          { "key": "coffee_product", "label": "Coffee Product", "type": "relation", "relationTo": "coffee_product", "required": true },
+          { "key": "status", "label": "Fulfillment Status", "type": "select", "required": true, "options": ["pending", "roasted", "delivered"] }
+        ],
+        "ownership": {
+          "ownerContext": "orders",
+          "readableBy": ["orders", "customers", "products"],
+          "writableBy": ["orders"],
+          "createdByWorkflows": ["wo-lifecycle"],
+          "transitionedByWorkflows": ["wo-lifecycle"],
+          "invariants": ["status advances only pending -> roasted -> delivered", "customer and coffee_product relations reference existing records"],
+          "exposedVia": "App Spec v1 wholesale_order records"
+        },
+        "provenance": { "source": "brief", "requirementRefs": ["req-wholesale-orders", "req-open-orders-dashboard"] }
+      }
+    ],
+    "workflows": [
+      {
+        "id": "wo-lifecycle",
+        "name": "Wholesale order fulfillment lifecycle",
+        "entity": "wholesale_order",
+        "context": "orders",
+        "initial": "pending",
+        "states": [
+          { "key": "pending", "label": "Pending", "category": "not_started" },
+          { "key": "roasted", "label": "Roasted", "category": "active" },
+          { "key": "delivered", "label": "Delivered", "category": "done" }
+        ],
+        "transitions": [
+          { "from": "pending", "to": "roasted", "roles": ["owner"] },
+          { "from": "roasted", "to": "delivered", "roles": ["owner"] }
+        ],
+        "capabilities": ["cap-manage-orders", "cap-open-orders-dashboard"],
+        "provenance": { "source": "brief", "requirementRefs": ["req-wholesale-orders", "req-open-orders-dashboard"] }
+      }
+    ],
+    "roles": [
+      {
+        "id": "owner",
+        "name": "Business owner",
+        "description": "Copper Kettle Coffee staff member managing wholesale customers, products, orders, setup data, and the open-orders dashboard.",
+        "capabilities": [
+          "cap-manage-customers",
+          "cap-manage-products",
+          "cap-manage-orders",
+          "cap-open-orders-dashboard",
+          "cap-load-setup-data",
+          "cap-scope-boundary"
+        ],
+        "platformRole": "owner",
+        "provenance": { "source": "inferred", "requirementRefs": ["req-wholesale-orders", "req-setup-form"] }
+      }
+    ],
+    "rules": [
+      {
+        "id": "rule-open-orders-dashboard",
+        "name": "Open orders dashboard",
+        "description": "The open orders dashboard includes pending and roasted wholesale orders and excludes delivered orders. Definition of open is the inferred assumption open-order-definition.",
+        "entity": "wholesale_order",
+        "context": "orders",
+        "capability": "cap-open-orders-dashboard",
+        "invariant": "status in [pending, roasted] iff order is listed as open",
+        "provenance": { "source": "inferred", "requirementRefs": ["req-open-orders-dashboard"] }
+      },
+      {
+        "id": "rule-order-status-progression",
+        "name": "Order status progression",
+        "description": "Wholesale order fulfillment follows pending -> roasted -> delivered without skipping. Progression constraint is the inferred assumption status-progression.",
+        "entity": "wholesale_order",
+        "context": "orders",
+        "capability": "cap-manage-orders",
+        "invariant": "allowed transitions are pending->roasted and roasted->delivered only",
+        "provenance": { "source": "inferred", "requirementRefs": ["req-wholesale-orders"] }
+      },
+      {
+        "id": "rule-setup-loads-current-data",
+        "name": "Setup loads current products and customers",
+        "description": "The setup form loads the current coffee products and wholesale customers without duplicating records that already exist.",
+        "context": "operations",
+        "capability": "cap-load-setup-data",
+        "invariant": "loading setup data is non-duplicating",
+        "provenance": { "source": "brief", "requirementRefs": ["req-setup-form"] }
+      },
+      {
+        "id": "rule-scope-exclusions",
+        "name": "Requested scope exclusions",
+        "description": "Do not add loyalty programs, online ordering, subscriptions, or notification automations.",
+        "context": "operations",
+        "capability": "cap-scope-boundary",
+        "invariant": "excluded features are not part of the wholesale app scope",
+        "provenance": { "source": "brief", "requirementRefs": ["req-scope-exclusions"] }
+      }
+    ]
+  },
+  "review": {
+    "status": "reviewed",
+    "reviewer": "independent-review-subagent (AI; not a human domain expert)",
+    "reviewedAt": "2026-12-28",
+    "notes": "AI read-only review confirmed the dossier and scenarios match the frozen WHOLESALE_BRIEF/WHOLESALE_VISUAL and domain-model schema. Review changes applied: inferred dashboard/status rules re-labeled as inferred, field-requiredness/numeric-types/non-negative-price/single-role assumptions added, setup scenario copy and dashboard title generalized, canonical seed dataset frozen under verification/datasets, and negative-control discovery guard added. Authority remains provisional; human/owner approval is still required for gate/authoritative use."
+  }
+}

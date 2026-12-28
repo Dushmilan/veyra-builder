@@ -53,6 +53,12 @@ import {
   buildDomainArchitectureFiles,
 } from "../lib/domain-architecture/bundle";
 import { getDomainArchitectureFixture } from "../lib/domain-architecture/fixtures";
+import type {
+  VerificationBinding,
+  VerificationReport,
+} from "../lib/application-verification/contracts";
+import { APPLICATION_EVALUATOR_VERSION } from "../lib/application-verification/evaluator";
+import { ORACLE_VERSION } from "../lib/application-verification/oracle";
 
 // Isolated sqlite + data root (same pattern as worker/iterations.test.ts).
 process.env.BUILDER_DB_PATH = join(tmpdir(), `veyra-builder-pipeline-${process.pid}.db`);
@@ -649,6 +655,10 @@ describe("pipeline corrections and escalation", () => {
     expect((gates.failures as string[]).some((f) => f.startsWith("domain-architecture-artifact:"))).toBe(false);
     // Legacy contracts without domainArchitecture carry no domain diagnostics.
     expect(Array.isArray(gates.domainArchitectureDiagnostics)).toBe(true);
+    const implPrompt = h.calls.implementPrompts[0] ?? "";
+    expect(implPrompt).toContain("Domain-driven override for visual customization");
+    expect(implPrompt).toContain("never edit, rewrite, reformat or delete any app-spec/** file");
+    expect(implPrompt).toContain("card.filter");
   });
 
   test("domain-driven planning mode is opt-in and keeps default prompts unchanged", async () => {
@@ -687,12 +697,174 @@ describe("pipeline corrections and escalation", () => {
       expect(prompt).toContain("identity-and-sessions");
       expect(prompt).toContain("list-workspace");
       expect(prompt).toContain("app-spec/traceability.json");
+      // Nested domain-architecture object schemas are documented in the prompt
+      // so the planner does not guess field/view/ownership property names.
+      expect(prompt).toContain("relationTo");
+      expect(prompt).toContain("exposedVia");
+      expect(prompt).toContain("ownerContext");
+      expect(prompt).toContain("Unknown/extra properties are rejected");
+      expect(prompt).toContain("view must be an OBJECT");
+      expect(prompt).toContain("NEVER include app-spec/** files in any task");
+      expect(prompt).toContain("NEVER list app-spec/** or any canonical app-spec file");
+      expect(prompt).toContain("card.filter");
+      expect(prompt).toContain("MUST be expressed in card.filter");
       expect(iterationRow(onIteration).status).toBe("completed");
     } finally {
       if (previous === undefined) delete process.env.BUILDER_DOMAIN_DRIVEN_MODE;
       else process.env.BUILDER_DOMAIN_DRIVEN_MODE = previous;
     }
   });
+
+  test("domain contract protecting materialized app-spec paths fails plan validation and recovers", async () => {
+    const slug = "domain-scope-repair-org";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug);
+    pointOrgAtRealBase(slug, baseSha);
+    const fixture = getDomainArchitectureFixture("wholesale");
+    const domainArchitecture = {
+      domain: JSON.parse(JSON.stringify(fixture.domain)),
+      capabilityMapping: JSON.parse(JSON.stringify(fixture.capabilityMapping)),
+      uiSpec: JSON.parse(JSON.stringify(fixture.uiSpec)),
+    };
+    const bad = contractFixture({
+      allowedPaths: ["frontend/**"],
+      protectedPaths: ["app-spec/**"],
+      exclusions: ["app-spec/**"],
+      domainArchitecture,
+    });
+    const good = contractFixture({
+      allowedPaths: [
+        "frontend/**",
+        "app-spec/app.json",
+        "app-spec/seed.json",
+        ...DOMAIN_ARTIFACT_PATHS_ALL,
+      ],
+      protectedPaths: ["backend/**"],
+      exclusions: [],
+      domainArchitecture,
+    });
+    const h = harness({ planTexts: [JSON.stringify(bad), JSON.stringify(good)] });
+    const origRun = h.deps.runAgent!;
+    h.deps.runAgent = async (args) => {
+      const res = await origRun(args);
+      if (args.role === "implement") {
+        const sha = commitWorktree(wt, `scope repair ${args.attempt}\n`, `scope repair ${args.attempt}`);
+        return { ...res, commitSha: sha };
+      }
+      return res;
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+
+    expect(iterationRow(iterationId).status, iterationRow(iterationId).error ?? "").toBe("completed");
+    expect(h.calls.plan).toHaveLength(2);
+    const correction = h.calls.plan[1]!.prompt;
+    expect(correction).toContain(
+      "pipeline-owned materialized file app-spec/app.json would be rejected by the scope gate"
+    );
+    expect(correction).toContain("Repair cells (top-level contract fields): protectedPaths, exclusions");
+    expect(correction).toContain("protected path");
+    const stored = JSON.parse(iterationRow(iterationId).planner_spec_json ?? "{}") as TaskContract;
+    expect(stored.protectedPaths).not.toContain("app-spec/**");
+    expect(stored.allowedPaths).toContain("app-spec/app.json");
+  });
+
+  test("domain-driven generate correction restores canonical App Spec drift and passes gates", async () => {
+    const slug = "domain-generate-retry-org";
+    const { wt, baseSha } = initWorktreeRepo(slug);
+    const { feedbackIds } = await seedOrg(slug, []);
+    pointOrgAtRealBase(slug, baseSha);
+    const fixture = getDomainArchitectureFixture("wholesale");
+    const contract = contractFixture({
+      allowedPaths: ["frontend/**", "app-spec/**"],
+      domainArchitecture: {
+        domain: JSON.parse(JSON.stringify(fixture.domain)),
+        capabilityMapping: JSON.parse(JSON.stringify(fixture.capabilityMapping)),
+        uiSpec: JSON.parse(JSON.stringify(fixture.uiSpec)),
+      },
+    });
+    const fixtureSpec = buildDomainArchitectureFiles({
+      domain: fixture.domain,
+      capabilityMapping: fixture.capabilityMapping,
+      uiSpec: fixture.uiSpec,
+    }).compilation!.appSpec!;
+    const brief: BriefRevision = {
+      id: 1,
+      organizationId: 1,
+      revision: 1,
+      businessDescription: "Wholesale operations",
+      visualDirection: "",
+      blueprint: { spec: fixtureSpec, setupForm: { sections: [] } },
+      setupData: { completed: true },
+      seedRows: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const h = harness({ contract });
+    h.deps.applyAppSpec = async () => ({
+      specVersion: 1,
+      specHash: "b".repeat(64),
+      specChanged: true,
+      seedCreated: 0,
+      seedUpdated: 0,
+      seedSkipped: 0,
+    });
+    const origRun = h.deps.runAgent!;
+    let implementCalls = 0;
+    let restoredTagline: string | null = null;
+    h.deps.runAgent = async (args) => {
+      if (args.role !== "implement") return origRun(args);
+      implementCalls += 1;
+      const appPath = join(wt, "app-spec/app.json");
+      if (implementCalls === 1) {
+        const parsed = JSON.parse(readFileSync(appPath, "utf8")) as { app: { tagline: string } };
+        parsed.app.tagline = "Agent drift";
+        writeFileSync(appPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+      } else {
+        restoredTagline = (
+          JSON.parse(readFileSync(appPath, "utf8")) as { app: { tagline: string } }
+        ).app.tagline;
+      }
+      const res = await origRun(args);
+      const sha = commitWorktree(wt, `attempt ${args.attempt}\n`, `attempt ${args.attempt}`);
+      return { ...res, commitSha: sha };
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({
+      iterationId,
+      slug,
+      kind: "generate",
+      feedbackIds,
+      brief,
+      deps: h.deps,
+    });
+
+    expect(iterationRow(iterationId).status, iterationRow(iterationId).error ?? "").toBe("completed");
+    expect(implementCalls).toBe(2);
+    expect(restoredTagline).toBe(fixtureSpec.app.tagline);
+    const gatesRows = getDb()
+      .prepare(
+        "SELECT attempt, artifact_json FROM iteration_stages WHERE iteration_id = ? AND stage = 'gates' ORDER BY id"
+      )
+      .all(iterationId) as Array<{ attempt: number; artifact_json: string }>;
+    expect(gatesRows.map((r) => r.attempt)).toEqual([0, 1]);
+    const attempt0 = JSON.parse(gatesRows[0]!.artifact_json) as { failures?: string[] };
+    expect(
+      attempt0.failures?.some((f) => f.startsWith("domain-architecture-artifact:"))
+    ).toBe(true);
+    const implRows = getDb()
+      .prepare(
+        "SELECT attempt, artifact_json FROM iteration_stages WHERE iteration_id = ? AND stage = 'implement' ORDER BY id"
+      )
+      .all(iterationId) as Array<{ attempt: number; artifact_json: string }>;
+    const attempt1Impl = JSON.parse(implRows[1]!.artifact_json) as {
+      appSpecMaterialization?: { ok?: boolean; specStatus?: string; conflicts?: string[] };
+    };
+    expect(attempt1Impl.appSpecMaterialization).toMatchObject({
+      ok: true,
+      specStatus: "written",
+      conflicts: [],
+    });
+  }, 20000);
 
   test("gates reject a tampered committed domain architecture sidecar", async () => {
     const slug = "domain-arch-tamper-org";
@@ -2721,6 +2893,8 @@ describe("plan-stage review-target validation", () => {
     );
     expect(correctionPrompt).toContain("Original objective must be preserved");
     expect(correctionPrompt).toContain("Keep this task objective");
+    expect(correctionPrompt).toContain("Repair cells (top-level contract fields):");
+    expect(correctionPrompt).toContain("return the COMPLETE value for each repair cell");
     expect(correctionPrompt).toContain("Current contract:");
     expect(correctionPrompt).toContain(
       "The harness locks every field not named in the errors and keeps its current value."
@@ -5176,5 +5350,215 @@ describe("P2 parallel task worktrees", () => {
     expect(gitIn(wt, ["rev-parse", "HEAD"])).toBe(baseSha);
     expect(gitIn(wt, ["status", "--porcelain"])).toBe("");
     expect(h.calls.stage).toEqual([]);
+  });
+});
+
+describe("opt-in application verification stage", () => {
+  function verificationBinding(candidateRevision: string): VerificationBinding {
+    return {
+      candidateRevision,
+      baseCommit: SHA_A,
+      domainBundleDigest: "sha256:domain-bundle",
+      appSpecDigest: "sha256:app-spec",
+      scenarioSuiteDigest: "sha256:scenario-suite",
+      datasetIdentity: "dataset:pipeline-test:seed-1",
+      oracleVersion: ORACLE_VERSION,
+      evaluatorVersion: APPLICATION_EVALUATOR_VERSION,
+    };
+  }
+
+  function verificationReport(
+    runId: string,
+    candidateRevision: string,
+    overrides: Partial<VerificationReport> = {}
+  ): VerificationReport {
+    return {
+      schema: "veyra-application-verification-report-1",
+      schemaVersion: 1,
+      runId,
+      binding: verificationBinding(candidateRevision),
+      outcome: "passed",
+      hardFailure: false,
+      scenarioId: "s1",
+      scenarioVersion: "1.0.0",
+      scenarioDigest: "sha256:scenario-s1",
+      scenarioValidation: { ok: true, issueCodes: [] },
+      assertions: [],
+      failureClassifications: [],
+      coverage: {
+        requirements: ["req-1"],
+        entities: ["sales_order"],
+        workflows: ["so-lifecycle"],
+        roles: ["sales_coordinator"],
+        invariants: [],
+        negativeConditions: [],
+        persistedStateAssertions: ["stock-reserved"],
+      },
+      evidenceManifestDigest: "sha256:evidence-seal",
+      evidenceComplete: true,
+      evidenceGaps: [],
+      sealValid: true,
+      startedAt: "2027-01-01T00:00:00.000Z",
+      finishedAt: "2027-01-01T00:00:01.000Z",
+      durationMs: 1000,
+      ...overrides,
+    };
+  }
+
+  test("mode off preserves the legacy pipeline and never calls verification", async () => {
+    const slug = "verify-off-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B] });
+    h.deps.applicationVerificationMode = "off";
+    let calls = 0;
+    h.deps.applicationVerification = async () => {
+      calls += 1;
+      return null;
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(calls).toBe(0);
+    expect(h.calls.promote).toHaveLength(1);
+    const rows = getDb()
+      .prepare("SELECT COUNT(*) AS n FROM iteration_stages WHERE iteration_id = ? AND stage = 'application_verification'")
+      .get(iterationId) as { n: number };
+    expect(rows.n).toBe(0);
+  });
+
+  test("mode report stores reports but never alters promotion even when the report failed", async () => {
+    const slug = "verify-report-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B] });
+    h.deps.applicationVerificationMode = "report";
+    let modeSeen = "";
+    h.deps.applicationVerification = async (input) => {
+      modeSeen = input.mode;
+      return {
+        binding: verificationBinding(input.commitSha),
+        reports: [
+          verificationReport("report-failed", input.commitSha, {
+            outcome: "failed",
+            hardFailure: true,
+            failureClassifications: ["domain_invariant_failure"],
+            assertions: [
+              {
+                assertionId: "stock-reserved",
+                kind: "field_equals",
+                passed: false,
+                description: "stock must be reserved",
+                detail: { expected: 8, actual: 10 },
+              },
+            ],
+          }),
+        ],
+      };
+    };
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+    expect(modeSeen).toBe("report");
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.promote).toHaveLength(1);
+    const artifact = stageArtifact(iterationId, "application_verification")!;
+    expect(artifact).toMatchObject({
+      mode: "report",
+      scenarioCount: 1,
+      promotionAffected: false,
+      outcomes: [{ runId: "report-failed", outcome: "failed" }],
+    });
+    const stored = getDb()
+      .prepare("SELECT outcome, mode, report_sha256 FROM application_verification_runs WHERE run_id = ?")
+      .get("report-failed") as { outcome: string; mode: string; report_sha256: string } | undefined;
+    expect(stored).toMatchObject({ outcome: "failed", mode: "report" });
+    expect(stored?.report_sha256).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  test("mode gate promotes after a passing suite bound to the staged commit", async () => {
+    const slug = "verify-gate-pass-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B] });
+    h.deps.applicationVerificationMode = "gate";
+    h.deps.applicationVerification = async (input) => ({
+      binding: verificationBinding(input.commitSha),
+      reports: [verificationReport("gate-pass", input.commitSha)],
+    });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+    expect(iterationRow(iterationId).status).toBe("completed");
+    expect(h.calls.promote).toHaveLength(1);
+    const artifact = stageArtifact(iterationId, "application_verification")!;
+    expect(artifact).toMatchObject({
+      mode: "gate",
+      scenarioCount: 1,
+      promotionAffected: true,
+      decision: { allowed: true, evaluated: true },
+    });
+    const stored = getDb()
+      .prepare("SELECT outcome, mode, version_id FROM application_verification_runs WHERE run_id = ?")
+      .get("gate-pass") as { outcome: string; mode: string; version_id: number } | undefined;
+    expect(stored).toMatchObject({ outcome: "passed", mode: "gate" });
+    expect(stored?.version_id).toBeGreaterThan(0);
+  });
+
+  test("mode gate fails closed when the runner returns no bound suite", async () => {
+    const slug = "verify-gate-missing-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B] });
+    h.deps.applicationVerificationMode = "gate";
+    h.deps.applicationVerification = async () => null;
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+    expect(iterationRow(iterationId).status).toBe("paused");
+    expect(iterationRow(iterationId).error).toMatch(/no bound suite result/);
+    expect(h.calls.promote).toEqual([]);
+    const failedStage = getDb()
+      .prepare(
+        "SELECT status, error FROM iteration_stages WHERE iteration_id = ? AND stage = 'application_verification' ORDER BY id DESC LIMIT 1"
+      )
+      .get(iterationId) as { status: string; error: string | null };
+    expect(failedStage.status).toBe("failed");
+    expect(failedStage.error).toMatch(/no bound suite result/);
+  });
+
+  test("mode gate injects failing scenario assertions as corrections and escalates", async () => {
+    const slug = "verify-gate-fail-org";
+    const { feedbackIds } = await seedOrg(slug);
+    const h = harness({ implementShas: [SHA_B, SHA_C, SHA_D] });
+    h.deps.applicationVerificationMode = "gate";
+    let call = 0;
+    h.deps.applicationVerification = async (input) => ({
+      binding: verificationBinding(input.commitSha),
+      reports: [
+        verificationReport(`gate-failed-${++call}`, input.commitSha, {
+          outcome: "failed",
+          hardFailure: true,
+          failureClassifications: ["domain_invariant_failure"],
+          assertions: [
+            {
+              assertionId: "stock-reserved",
+              kind: "field_equals",
+              passed: false,
+              description: "House Blend stock must be reduced by the ordered quantity",
+              detail: { expected: 8, actual: 10 },
+            },
+          ],
+        }),
+      ],
+    });
+    const iterationId = createIteration(slug, feedbackIds);
+    await runPipeline({ iterationId, slug, kind: "iteration", feedbackIds, deps: h.deps });
+    expect(iterationRow(iterationId).status).toBe("escalated");
+    expect(iterationRow(iterationId).error).toContain("House Blend stock must be reduced");
+    expect(h.calls.promote).toEqual([]);
+    expect(h.calls.implement).toHaveLength(3);
+    expect(h.calls.implementPrompts[1]).toContain("House Blend stock must be reduced");
+    const artifact = stageArtifact(iterationId, "application_verification")!;
+    expect(artifact.promotionAffected).toBe(true);
+    expect(artifact.decision.allowed).toBe(false);
+    expect(artifact.gateFailures[0]).toContain("[s1:stock-reserved]");
+    const stored = getDb()
+      .prepare("SELECT COUNT(*) AS n FROM application_verification_runs WHERE run_id LIKE 'gate-failed-%'")
+      .get() as { n: number };
+    expect(stored.n).toBe(3);
   });
 });

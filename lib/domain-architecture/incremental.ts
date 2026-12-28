@@ -200,6 +200,10 @@ export function planIncrementalRegeneration(
   const changedRules = new Set(rules.changed);
   const changedPages = new Set(pages.changed);
   const changedDashboards = new Set(dashboards.changed);
+  const markLandingTarget = (id: string): void => {
+    if ((nextUi.dashboards ?? []).some((d) => d.id === id)) changedDashboards.add(id);
+    else changedPages.add(id);
+  };
 
   // context propagation
   for (const cap of nextDomain.capabilities) {
@@ -272,7 +276,7 @@ export function planIncrementalRegeneration(
   for (const roleId of changedRoles) {
     const experience = nextUi.roleExperiences.find((exp) => exp.role === roleId);
     if (experience) {
-      if (experience.landingPage) changedPages.add(experience.landingPage);
+      if (experience.landingPage) markLandingTarget(experience.landingPage);
       for (const navId of experience.navigation) {
         const nav = nextUi.navigation.find((n) => n.id === navId);
         if (nav?.target.type === "page") changedPages.add(nav.target.id);
@@ -291,7 +295,7 @@ export function planIncrementalRegeneration(
   // role experience changes -> landing pages
   for (const roleId of roleExperiences.changed) {
     const experience = nextUi.roleExperiences.find((exp) => exp.role === roleId);
-    if (experience?.landingPage) changedPages.add(experience.landingPage);
+    if (experience?.landingPage) markLandingTarget(experience.landingPage);
   }
 
   // Filter impacted to existing next ids (removed ids only appear in changed)

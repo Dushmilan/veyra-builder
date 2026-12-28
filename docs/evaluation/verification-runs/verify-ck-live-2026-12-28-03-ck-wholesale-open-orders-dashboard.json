@@ -1,0 +1,209 @@
+{
+  "command": "verify",
+  "runId": "ck-live-2026-12-28-03-ck-wholesale-open-orders-dashboard",
+  "evidenceRoot": "C:\\Users\\dushm\\.local\\share\\opencode\\worktree\\d0313b\\application-verification\\data\\application-verification\\runs",
+  "verification": {
+    "valid": true,
+    "sealed": true,
+    "complete": true,
+    "digest": "265d2835a494f8ae4ed1a4e741ef61806a5ad083772ede67610aeee20d8a2b83",
+    "issues": [],
+    "manifest": {
+      "schema": "veyra-application-verification-evidence-1",
+      "runId": "ck-live-2026-12-28-03-ck-wholesale-open-orders-dashboard",
+      "binding": {
+        "candidateRevision": "863a161ef990a2277c5fee3ff68894b791cb49e2",
+        "baseCommit": "276c2345b4328aa6a9f7a68ebfd827f13c774acb",
+        "domainBundleDigest": "bd1f7023ac439b9bc1a7713ec8bebfcd3e87a89fb6904ed00cfb332c98334310",
+        "appSpecDigest": "4b1f0bcae41f2b9eedfe09954da383b8911ddfbc5da89b59ccc5ef512a231e22",
+        "scenarioSuiteDigest": "6487de602ce70dcde4a5defc7ccccda6b1cd61e7c5155b51b8fbe7592011c8fa",
+        "datasetIdentity": "dataset:copper-kettle-current-catalog:1.0.0:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007",
+        "oracleVersion": "application-domain-oracle-1",
+        "evaluatorVersion": "application-verifier-1"
+      },
+      "scenario": {
+        "id": "ck-wholesale-open-orders-dashboard",
+        "version": "1.0.0",
+        "digest": "75c72b66f45839453703ea5909e8b4bc7c52c8b94a829a307a686c0e22ff947e"
+      },
+      "environment": {
+        "provider": "attached-preview-serve",
+        "environmentId": "attached:c555e670-81ca-5832-885f-02871a74524b",
+        "datasetIdentity": "dataset:copper-kettle-current-catalog:1.0.0:3fa0561367100d9fd2cc1b458095a1cea848404fe063b712ed539de4b4550007"
+      },
+      "startedAt": "2026-12-28T15:32:09.447Z",
+      "finishedAt": "2026-12-28T15:32:22.507Z",
+      "artifacts": [
+        {
+          "id": "before",
+          "kind": "state_snapshot_before",
+          "sha256": "61d0fa2ceccd3ea9209d369142724ed025b67d8791b2d1f49355d7db7ba48121",
+          "bytes": 1444,
+          "path": "_blobs/61d0fa2ceccd3ea9209d369142724ed025b67d8791b2d1f49355d7db7ba48121",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:09.452Z"
+        },
+        {
+          "id": "open-orders",
+          "kind": "screenshot",
+          "sha256": "6c2222a1eecb6edfa6ff9de9edcc81093c5494d5ffb95078526f61b962a4614e",
+          "bytes": 241592,
+          "path": "_blobs/6c2222a1eecb6edfa6ff9de9edcc81093c5494d5ffb95078526f61b962a4614e",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.116Z"
+        },
+        {
+          "id": "start-order",
+          "kind": "screenshot",
+          "sha256": "b6aee43849e51e0c0e74d6d6094795e7878e5958f0c20a0dc8f52e3aec09ecc9",
+          "bytes": 214253,
+          "path": "_blobs/b6aee43849e51e0c0e74d6d6094795e7878e5958f0c20a0dc8f52e3aec09ecc9",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.239Z"
+        },
+        {
+          "id": "enter-order-number",
+          "kind": "screenshot",
+          "sha256": "e7148bf7f97630efe8b70b184ea08c5f84b78dd4c04cc861eb7965b02b7a8e72",
+          "bytes": 215387,
+          "path": "_blobs/e7148bf7f97630efe8b70b184ea08c5f84b78dd4c04cc861eb7965b02b7a8e72",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.320Z"
+        },
+        {
+          "id": "enter-order-date",
+          "kind": "screenshot",
+          "sha256": "6c15e5d698c28b0823f69cf5ad52411fcf6f3566a6d86729b93e8c10abccde83",
+          "bytes": 216063,
+          "path": "_blobs/6c15e5d698c28b0823f69cf5ad52411fcf6f3566a6d86729b93e8c10abccde83",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.404Z"
+        },
+        {
+          "id": "enter-quantity",
+          "kind": "screenshot",
+          "sha256": "cdc84585e899cb0dc6e633f4194f3ea36b14f13188da3f48bfdac8f74a0bea05",
+          "bytes": 216334,
+          "path": "_blobs/cdc84585e899cb0dc6e633f4194f3ea36b14f13188da3f48bfdac8f74a0bea05",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.492Z"
+        },
+        {
+          "id": "select-customer",
+          "kind": "screenshot",
+          "sha256": "d4d29be6bfb6841e587a511cfbed3d9c849b1e985d3f4abc44f2469470383852",
+          "bytes": 218162,
+          "path": "_blobs/d4d29be6bfb6841e587a511cfbed3d9c849b1e985d3f4abc44f2469470383852",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.598Z"
+        },
+        {
+          "id": "select-product",
+          "kind": "screenshot",
+          "sha256": "53de5686e89877524de4ddb7c92beca11fb30caaaa02ef867db191a013e2beec",
+          "bytes": 219572,
+          "path": "_blobs/53de5686e89877524de4ddb7c92beca11fb30caaaa02ef867db191a013e2beec",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.671Z"
+        },
+        {
+          "id": "select-status",
+          "kind": "screenshot",
+          "sha256": "6ae7db87cbd5616820a959ca7392cf92ec73e66b613c1265d681780f2824ef04",
+          "bytes": 219522,
+          "path": "_blobs/6ae7db87cbd5616820a959ca7392cf92ec73e66b613c1265d681780f2824ef04",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.734Z"
+        },
+        {
+          "id": "save-order",
+          "kind": "screenshot",
+          "sha256": "20907a7b3c21b9015fab2d51d405ab475ff663d29e7ede4d839810bc42f3bfb0",
+          "bytes": 204011,
+          "path": "_blobs/20907a7b3c21b9015fab2d51d405ab475ff663d29e7ede4d839810bc42f3bfb0",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.837Z"
+        },
+        {
+          "id": "open-dashboard",
+          "kind": "screenshot",
+          "sha256": "f80c0522636bee7c2344655b9549202edf928f1146e94f456aadd3c92074ecb8",
+          "bytes": 220231,
+          "path": "_blobs/f80c0522636bee7c2344655b9549202edf928f1146e94f456aadd3c92074ecb8",
+          "redacted": false,
+          "createdAt": "2026-12-28T15:32:11.939Z"
+        },
+        {
+          "id": "after",
+          "kind": "state_snapshot_after",
+          "sha256": "16f8975d9f209460f35cbf9f97a62dae25d30b77d7736076f2d12a1433807f54",
+          "bytes": 1444,
+          "path": "_blobs/16f8975d9f209460f35cbf9f97a62dae25d30b77d7736076f2d12a1433807f54",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:21.982Z"
+        },
+        {
+          "id": "before_after",
+          "kind": "state_diff",
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "bytes": 2,
+          "path": "_blobs/4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:21.983Z"
+        },
+        {
+          "id": "oracle",
+          "kind": "oracle_results",
+          "sha256": "cd29564ee0914ab5e5ff85cd9294b86f2451c11f167388daded41e6de246030c",
+          "bytes": 2649,
+          "path": "_blobs/cd29564ee0914ab5e5ff85cd9294b86f2451c11f167388daded41e6de246030c",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:21.986Z"
+        },
+        {
+          "id": "steps",
+          "kind": "interaction_trace",
+          "sha256": "f6819fb02a0af4057ee82fb9714e91ba6eb4dabc188754fd3208e18bd471db80",
+          "bytes": 4226,
+          "path": "_blobs/f6819fb02a0af4057ee82fb9714e91ba6eb4dabc188754fd3208e18bd471db80",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:21.989Z"
+        },
+        {
+          "id": "all",
+          "kind": "console_errors",
+          "sha256": "41f9fb8ea2854caa850947ec00f116440feb20d8b625d97f8cf0300aabdd6773",
+          "bytes": 125,
+          "path": "_blobs/41f9fb8ea2854caa850947ec00f116440feb20d8b625d97f8cf0300aabdd6773",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:21.991Z"
+        },
+        {
+          "id": "all",
+          "kind": "network_failures",
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "bytes": 2,
+          "path": "_blobs/4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:21.991Z"
+        },
+        {
+          "id": "final",
+          "kind": "accessibility_audit",
+          "sha256": "26aa504e57a6df887e8f8343a5f7f3470b140dc7b5e950f56f7b5e849a826d18",
+          "bytes": 605,
+          "path": "_blobs/26aa504e57a6df887e8f8343a5f7f3470b140dc7b5e950f56f7b5e849a826d18",
+          "redacted": true,
+          "createdAt": "2026-12-28T15:32:22.503Z"
+        }
+      ],
+      "gaps": [],
+      "sealed": true,
+      "seal": {
+        "algorithm": "sha256",
+        "digest": "265d2835a494f8ae4ed1a4e741ef61806a5ad083772ede67610aeee20d8a2b83",
+        "sealedAt": "2026-12-28T15:32:22.507Z"
+      }
+    }
+  }
+}

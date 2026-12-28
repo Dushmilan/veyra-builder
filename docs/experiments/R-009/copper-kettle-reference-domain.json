@@ -1,0 +1,19 @@
+{
+  "businessName": "Copper Kettle Coffee",
+  "source": "Derived from docs/experiments/R-009/copper-kettle-intended-experience.json; evaluator-owned, not shown to generation.",
+  "capabilities": [
+    { "id": "cap-manage-customers", "name": "Manage wholesale customers", "priority": "must" },
+    { "id": "cap-manage-products", "name": "Manage coffee products", "priority": "must" },
+    { "id": "cap-manage-orders", "name": "Manage wholesale orders", "priority": "must" },
+    { "id": "cap-open-orders-dashboard", "name": "Open orders dashboard", "priority": "must" },
+    { "id": "cap-load-setup-data", "name": "Load current wholesale data", "priority": "must" }
+  ],
+  "entities": [
+    { "id": "wholesale_customer", "name": "Wholesale customer", "fields": ["business_name", "contact_name", "email", "phone"] },
+    { "id": "coffee_product", "name": "Coffee product", "fields": ["name", "roast_level", "price_per_kg"] },
+    { "id": "wholesale_order", "name": "Wholesale order", "fields": ["order_date", "quantity_kg", "customer", "coffee_product", "status"] }
+  ],
+  "workflows": [
+    { "name": "Wholesale order fulfillment lifecycle", "entity": "wholesale_order" }
+  ]
+}

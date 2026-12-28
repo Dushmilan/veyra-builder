@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import {
+  evaluateSuitePromotion,
+  resolveVerificationMode,
+  verificationCorrectionTask,
+  type VerificationMode,
+  type VerificationSuiteResult,
+} from "../lib/application-verification/pipeline-integration";
+import { saveVerificationReport } from "../lib/application-verification/store";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { getDb, runMigrations } from "../lib/db";
@@ -14,6 +22,8 @@ import {
   checkContractScope,
   clampTaskContract,
   inspectTaskContract,
+  matchesPathPattern,
+  materializedPipelinePaths,
   validateTaskContract,
   type TaskContract,
 } from "../lib/contracts";
@@ -62,13 +72,20 @@ import { isTransientInfraError, transientRetryBackoffMs, transientRetryMax } fro
 import { syncGenerationJobForIteration } from "../lib/generation-job";
 import { buildSeedPlan, seedPreviewDb, seedUuid } from "../lib/seed";
 import type { BusinessProfile } from "../lib/seed-templates/types";
-import { validateAppSpec, type AppSpec } from "../lib/app-spec";
+import {
+  APP_CONDITION_OPS,
+  APP_ROLES,
+  APP_RULE_EVENTS,
+  validateAppSpec,
+  type AppSpec,
+} from "../lib/app-spec";
 import {
   classifyToolchainFailure,
   runToolchainPreflight,
   type ToolchainPreflightResult,
 } from "../lib/toolchain-preflight";
 import {
+  domainPresentationOptions,
   materializeAppSpecInWorktree,
   materializeArchitectureDecisionsInWorktree,
   materializeDomainArchitectureInWorktree,
@@ -85,6 +102,25 @@ import {
   UI_COMPOSITION_REGISTRY,
 } from "../lib/domain-architecture/catalogue";
 import { stableDomainJson } from "../lib/domain-architecture/common";
+import {
+  DOMAIN_FIELD_TYPES,
+  DOMAIN_MODEL_SCHEMA,
+  DOMAIN_MODEL_VERSION,
+  DOMAIN_PRIORITIES,
+  DOMAIN_PROVENANCE_SOURCES,
+} from "../lib/domain-architecture/domain-model";
+import {
+  CAPABILITY_DISPOSITIONS,
+  CAPABILITY_MAPPING_SCHEMA,
+  CAPABILITY_MAPPING_VERSION,
+  IMPLEMENTATION_DESTINATIONS,
+} from "../lib/domain-architecture/capability-mapping";
+import {
+  UI_EXPRESSIBILITY,
+  UI_SECTION_DATA_ACCESS,
+  UI_SPEC_SCHEMA,
+  UI_SPEC_VERSION,
+} from "../lib/domain-architecture/ui-spec";
 import {
   checkpointRefFor,
   recordWorktreeCheckpoint,
@@ -216,6 +252,7 @@ import {
   type RunReviewArgs,
 } from "./review";
 import { captureStageOutcome } from "../lib/learning/experience";
+import { finalizeLearningBestEffort } from "../lib/learning/maintenance";
 import type { WorkflowRegressionReport } from "../lib/workflow-regression";
 import {
   ARCHITECTURE_DECISIONS_PATH,
@@ -395,6 +432,7 @@ export interface PipelineDeps {
     worktree: string;
     contract?: TaskContract | null;
     sourceRevision?: string;
+    brief?: BriefRevision | null;
   }) => MaterializeAppSpecResult;
   /**
    * Implement dispatch mode: `tasks` (default) runs decomposed contract
@@ -420,6 +458,27 @@ export interface PipelineDeps {
   workflowRegression?: (
     input: WorkflowRegressionHookInput
   ) => Promise<WorkflowRegressionReport | null> | WorkflowRegressionReport | null;
+  /**
+   * Opt-in application verification stage. Called after review and before
+   * promotion only when BUILDER_APPLICATION_VERIFICATION is report/gate.
+   * report never affects promotion; gate fails closed on any non-passing or
+   * missing result. Default off preserves the legacy pipeline exactly.
+   */
+  applicationVerification?: (
+    input: ApplicationVerificationStageInput
+  ) => Promise<VerificationSuiteResult | null> | VerificationSuiteResult | null;
+  /** Test seam; production reads BUILDER_APPLICATION_VERIFICATION. */
+  applicationVerificationMode?: VerificationMode;
+}
+
+export interface ApplicationVerificationStageInput {
+  slug: string;
+  kind: PipelineKind;
+  iterationId: number;
+  versionId: number;
+  commitSha: string;
+  attempt: number;
+  mode: Exclude<VerificationMode, "off">;
 }
 
 export interface WorkflowRegressionHookInput {
@@ -565,20 +624,27 @@ export function parseDiffStat(text: string): FileChangeStat[] {
  */
 function buildContractSchemaLines(includeDomainArchitecture = false): string[] {
   const domainField = includeDomainArchitecture ? `,"domainArchitecture":{}` : "";
+  const tasksRule = includeDomainArchitecture
+    ? `- tasks: optional ordered decomposition of at most ${MAX_PLAN_TASKS} tasks (1-${MAX_PLAN_TASKS}). For substantive multi-area work emit 3 tasks: "core-theme" (frontend theme/tokens/shared UI only — app-spec files are pipeline-owned), "setup-flow" (setup data/form/onboarding), and "integration" (page/API/data wiring). Fold UI ownership into core-theme or integration until disjoint ownership is proven. In domain-driven mode every task ownedPaths must list only frontend/** paths — never include app-spec/** files in a task's ownedPaths and never ask the implementer to edit app-spec files. Each task needs: id (lowercase slug, max ${MAX_TASK_ID_LENGTH} chars), title (max ${MAX_TASK_TITLE_LENGTH} chars), objective (max ${MAX_TASK_OBJECTIVE_LENGTH} chars), 1-${MAX_TASK_OWNED_PATHS} ownedPaths (each max ${MAX_TASK_PATH_LENGTH} chars; must stay inside allowedPaths), optional affectedPages (max ${MAX_TASK_AFFECTED_PAGES} entries, each max ${MAX_TASK_AFFECTED_PAGE_LENGTH} chars), reuseComponents (max ${MAX_TASK_REUSE_COMPONENTS} entries, each max ${MAX_TASK_REUSE_COMPONENT_LENGTH} chars), acceptanceCriteria (max ${MAX_TASK_ACCEPTANCE_CRITERIA} entries, each max ${MAX_TASK_ACCEPTANCE_CRITERION_LENGTH} chars), and 0-${MAX_TASKS_TEST_DESCRIPTORS} testDescriptors. Each test descriptor has kind (${TEST_DESCRIPTOR_KINDS.join("|")}), target (max ${MAX_TEST_DESCRIPTOR_TARGET_LENGTH} chars), expectation (max ${MAX_TEST_DESCRIPTOR_EXPECTATION_LENGTH} chars), and optional command (max ${MAX_TEST_DESCRIPTOR_COMMAND_LENGTH} chars); never emit test code. Top-level fields are strings or arrays of strings with no additional length cap.`
+    : `- tasks: optional ordered decomposition of at most ${MAX_PLAN_TASKS} tasks (1-${MAX_PLAN_TASKS}). For substantive multi-area work emit 3 tasks: "core-theme" (theme/tokens/shared UI and any app-spec changes), "setup-flow" (setup data/form/onboarding), and "integration" (page/API/data wiring). Fold UI ownership into core-theme or integration until disjoint ownership is proven. Each task needs: id (lowercase slug, max ${MAX_TASK_ID_LENGTH} chars), title (max ${MAX_TASK_TITLE_LENGTH} chars), objective (max ${MAX_TASK_OBJECTIVE_LENGTH} chars), 1-${MAX_TASK_OWNED_PATHS} ownedPaths (each max ${MAX_TASK_PATH_LENGTH} chars; must stay inside allowedPaths), optional affectedPages (max ${MAX_TASK_AFFECTED_PAGES} entries, each max ${MAX_TASK_AFFECTED_PAGE_LENGTH} chars), reuseComponents (max ${MAX_TASK_REUSE_COMPONENTS} entries, each max ${MAX_TASK_REUSE_COMPONENT_LENGTH} chars), acceptanceCriteria (max ${MAX_TASK_ACCEPTANCE_CRITERIA} entries, each max ${MAX_TASK_ACCEPTANCE_CRITERION_LENGTH} chars), and 0-${MAX_TASKS_TEST_DESCRIPTORS} testDescriptors. Each test descriptor has kind (${TEST_DESCRIPTOR_KINDS.join("|")}), target (max ${MAX_TEST_DESCRIPTOR_TARGET_LENGTH} chars), expectation (max ${MAX_TEST_DESCRIPTOR_EXPECTATION_LENGTH} chars), and optional command (max ${MAX_TEST_DESCRIPTOR_COMMAND_LENGTH} chars); never emit test code. Top-level fields are strings or arrays of strings with no additional length cap.`;
   return [
     "Respond with ONLY a single JSON object (no prose, no markdown fences) matching this task-contract schema:",
     `{"objective":"string","requirements":["string"],"affectedPages":["string"],"reuseComponents":["string"],"allowedPaths":["string"],"protectedPaths":["string"],"exclusions":["string"],"acceptanceCriteria":["string"],"testRequirements":["string"],"appSpec":{},"tasks":[{"id":"lowercase-slug","title":"string","objective":"string","ownedPaths":["string"],"affectedPages":["string"],"reuseComponents":["string"],"acceptanceCriteria":["string"],"testDescriptors":[{"kind":"${TEST_DESCRIPTOR_KINDS.join("|")}","target":"string","expectation":"string","command":"optional string"}]}],"architectureDecisions":{}${domainField}}`,
     "Rules:",
-    `- tasks: optional ordered decomposition of at most ${MAX_PLAN_TASKS} tasks (1-${MAX_PLAN_TASKS}). For substantive multi-area work emit 3 tasks: "core-theme" (theme/tokens/shared UI and any app-spec changes), "setup-flow" (setup data/form/onboarding), and "integration" (page/API/data wiring). Fold UI ownership into core-theme or integration until disjoint ownership is proven. Each task needs: id (lowercase slug, max ${MAX_TASK_ID_LENGTH} chars), title (max ${MAX_TASK_TITLE_LENGTH} chars), objective (max ${MAX_TASK_OBJECTIVE_LENGTH} chars), 1-${MAX_TASK_OWNED_PATHS} ownedPaths (each max ${MAX_TASK_PATH_LENGTH} chars; must stay inside allowedPaths), optional affectedPages (max ${MAX_TASK_AFFECTED_PAGES} entries, each max ${MAX_TASK_AFFECTED_PAGE_LENGTH} chars), reuseComponents (max ${MAX_TASK_REUSE_COMPONENTS} entries, each max ${MAX_TASK_REUSE_COMPONENT_LENGTH} chars), acceptanceCriteria (max ${MAX_TASK_ACCEPTANCE_CRITERIA} entries, each max ${MAX_TASK_ACCEPTANCE_CRITERION_LENGTH} chars), and 0-${MAX_TASKS_TEST_DESCRIPTORS} testDescriptors. Each test descriptor has kind (${TEST_DESCRIPTOR_KINDS.join("|")}), target (max ${MAX_TEST_DESCRIPTOR_TARGET_LENGTH} chars), expectation (max ${MAX_TEST_DESCRIPTOR_EXPECTATION_LENGTH} chars), and optional command (max ${MAX_TEST_DESCRIPTOR_COMMAND_LENGTH} chars); never emit test code. Top-level fields are strings or arrays of strings with no additional length cap.`,
+    tasksRule,
     `- affectedPages: review targets touched by the change, as strings. Use only these typed target forms: (1) canonical page keys: ${DEFAULT_REVIEW_PAGE_KEYS.join(", ")}; (2) App Spec entity identifiers: entity keys (e.g. clients) or entity routes (e.g. /orgs/[orgId]/app/clients); (3) the App Spec landing/dashboard route: /orgs/[orgId]/app; (4) pipeline-generated app routes: ${GENERATED_APP_PAGE_KEYS.join(", ")} (e.g. /orgs/[orgId]/app/setup). Do NOT use App Spec dashboards[].key or dashboard card keys (for example open_orders) as page targets — they are dashboard definitions rendered on /orgs/[orgId]/app, so use /orgs/[orgId]/app or "dashboard" instead. Use [] when unclear.`,
-    '- allowedPaths: paths/patterns the implementer may touch — only under frontend/ or app-spec/ (include "app-spec/app.json", "app-spec/seed.json", and "app-spec/architecture.json" when emitting architectureDecisions, plus the frontend paths needed for the integration; never protected paths such as Makefile, .github/, deploy/, scripts/, next.config.ts, .opencode/, backend/migrations/).',
+    includeDomainArchitecture
+      ? '- allowedPaths: paths/patterns the implementer may touch — only under frontend/ or app-spec/ (in domain-driven mode include the pipeline-owned canonical app-spec files "app-spec/app.json", "app-spec/seed.json", "app-spec/architecture.json" when emitting architectureDecisions, "app-spec/domain.json", "app-spec/capability-mapping.json", "app-spec/ui-spec.json", "app-spec/traceability.json" in contract.allowedPaths because the pipeline commits them, plus the frontend paths needed for the integration; never protected paths such as Makefile, .github/, deploy/, scripts/, next.config.ts, .opencode/, backend/migrations/).'
+      : '- allowedPaths: paths/patterns the implementer may touch — only under frontend/ or app-spec/ (include "app-spec/app.json", "app-spec/seed.json", and "app-spec/architecture.json" when emitting architectureDecisions, plus the frontend paths needed for the integration; never protected paths such as Makefile, .github/, deploy/, scripts/, next.config.ts, .opencode/, backend/migrations/).',
     "- protectedPaths: paths the implementer must never touch.",
     "- exclusions: explicit out-of-scope items.",
-    "- appSpec: optional validated App Spec v1 document. On generate, carry the brief's validated blueprint spec in contract.appSpec unchanged and require app-spec/app.json and app-spec/seed.json to be committed. On iterations, read the current app-spec/app.json and emit the reconciled updated spec matching the latest brief/feedback: additions, updates, and refactors are allowed, and obsolete generated domain features (entities, fields, views, dashboard cards, rules, workflows, seeds) may be removed or stripped, but never request data wipes/destructive migrations or deletion of persisted records. Keep writes limited to frontend/** and app-spec/**; baseline components are reference options, not mandatory.",
+    includeDomainArchitecture
+      ? "- appSpec: optional. In domain-driven mode contract.domainArchitecture is authoritative: the pipeline compiles and materializes the canonical App Spec v1 (entities, fields, views, dashboards including card filters, navigation, rules, brief blueprint app config/theme, and app-spec/seed.json) before implementation; do not rely on contract.appSpec to override compiled output or ask the implementer to edit app-spec files."
+      : "- appSpec: optional validated App Spec v1 document. On generate, carry the brief's validated blueprint spec in contract.appSpec unchanged and require app-spec/app.json and app-spec/seed.json to be committed. On iterations, read the current app-spec/app.json and emit the reconciled updated spec matching the latest brief/feedback: additions, updates, and refactors are allowed, and obsolete generated domain features (entities, fields, views, dashboard cards, rules, workflows, seeds) may be removed or stripped, but never request data wipes/destructive migrations or deletion of persisted records. Keep writes limited to frontend/** and app-spec/**; baseline components are reference options, not mandatory.",
     "- architectureDecisions: emit the baseline transformation decision artifact (policy v1.0.0). Classify every relevant baseline component as retain|extend|replace|remove|introduce with requirementRefs, justification, consequences, affected paths and protected-invariant impact (see the BASELINE-AS-REFERENCE ARCHITECTURE POLICY block). Ordinary business customization within frontend/** and app-spec/** needs no approval; never plan changes to protected invariant paths or platform components without explicit prior recorded approval.",
     ...(includeDomainArchitecture
       ? [
-          "- domainArchitecture: emit the domain-driven architecture bundle {domain,capabilityMapping,uiSpec}. It is validated, compiled and materialized by the pipeline as sealed sidecars (app-spec/domain.json, app-spec/capability-mapping.json, app-spec/ui-spec.json, app-spec/traceability.json); include those paths in allowedPaths and treat them as pipeline-owned. Follow the DOMAIN-DRIVEN ARCHITECTURE MODE block.",
+          "- domainArchitecture: emit the domain-driven architecture bundle {domain,capabilityMapping,uiSpec}. It is validated, compiled and materialized by the pipeline as sealed sidecars (app-spec/domain.json, app-spec/capability-mapping.json, app-spec/ui-spec.json, app-spec/traceability.json) plus canonical app-spec/app.json and app-spec/seed.json; include those canonical app-spec paths in contract.allowedPaths so the scope gate accepts pipeline-materialized commits. NEVER list app-spec/** or any canonical app-spec file in contract.protectedPaths or contract.exclusions (the pipeline commits them; the scope gate must accept them), NEVER include app-spec/** files in any task's ownedPaths, and never instruct the implementer to edit app-spec files. The implementer edits frontend/** only (CSS/tokens for the theme; the theme and card filters are compiled into app-spec/app.json by the pipeline). Follow the DOMAIN-DRIVEN ARCHITECTURE MODE block.",
         ]
       : []),
   ];
@@ -604,24 +670,211 @@ function formatDomainDrivenArchitecturePrompt(): string[] {
     .map((a) => `- ${a.id}: allowed sections ${a.allowedSections.join(", ")}`)
     .join("\n");
   const components = UI_COMPOSITION_REGISTRY.components
-    .map((c) => `- ${c.id} (${c.renderer})`)
-    .join(", ");
+    .map((c) => `- ${c.id} (${c.renderer}): ${c.responsibility}`)
+    .join("\n");
+  const accessibility = UI_COMPOSITION_REGISTRY.accessibility
+    .map((a) => `- ${a.id}: ${a.requirement}`)
+    .join("\n");
+  const fieldTypes = DOMAIN_FIELD_TYPES.join("|");
+  const priorities = DOMAIN_PRIORITIES.join("|");
+  const provenanceSources = DOMAIN_PROVENANCE_SOURCES.join("|");
+  const expressibility = UI_EXPRESSIBILITY.join("|");
+  const dataAccess = UI_SECTION_DATA_ACCESS.join("|");
+  const dispositions = CAPABILITY_DISPOSITIONS.join("|");
+  const destinations = IMPLEMENTATION_DESTINATIONS.join("|");
+  const platformRoles = APP_ROLES.join("|");
+  const ruleEvents = APP_RULE_EVENTS.join("|");
+  const domainSchema = JSON.stringify({
+    owner: "pipeline",
+    schema: DOMAIN_MODEL_SCHEMA,
+    domainModelVersion: DOMAIN_MODEL_VERSION,
+    business: { name: "string", description: "string", domain: "string" },
+    requirements: [{ id: "slug", statement: "string", priority: priorities }],
+    contexts: [{ id: "slug", name: "string", description: "string" }],
+    capabilities: [
+      {
+        id: "slug",
+        name: "string",
+        description: "string",
+        context: "context-id",
+        priority: priorities,
+        provenance: { source: provenanceSources, requirementRefs: ["requirement-id"] },
+      },
+    ],
+    entities: [
+      {
+        id: "slug",
+        name: "string",
+        description: "string",
+        context: "context-id",
+        fields: [{ key: "snake_case", label: "string", type: fieldTypes }],
+        ownership: {
+          ownerContext: "context-id",
+          readableBy: ["context-id"],
+          writableBy: ["context-id"],
+          createdByWorkflows: ["workflow-id"],
+          transitionedByWorkflows: ["workflow-id"],
+          invariants: ["string"],
+          exposedVia: "string",
+        },
+        provenance: { source: provenanceSources, requirementRefs: ["requirement-id"] },
+      },
+    ],
+    workflows: [
+      {
+        id: "slug",
+        name: "string",
+        entity: "entity-id",
+        context: "context-id",
+        initial: "state-key",
+        states: [{ key: "state-key", label: "string", category: "not_started|active|done|cancelled" }],
+        transitions: [{ from: "state-key or *", to: "state-key" }],
+        capabilities: ["capability-id"],
+        provenance: { source: provenanceSources, requirementRefs: ["requirement-id"] },
+      },
+    ],
+    roles: [
+      {
+        id: "slug",
+        name: "string",
+        description: "string",
+        capabilities: ["capability-id"],
+        provenance: { source: provenanceSources, requirementRefs: ["requirement-id"] },
+      },
+    ],
+    rules: [
+      {
+        id: "slug",
+        name: "string",
+        description: "string",
+        provenance: { source: provenanceSources, requirementRefs: ["requirement-id"] },
+      },
+    ],
+  });
+  const mappingSchema = JSON.stringify({
+    owner: "pipeline",
+    schema: CAPABILITY_MAPPING_SCHEMA,
+    mappingVersion: CAPABILITY_MAPPING_VERSION,
+    baselineSha: BASELINE_CAPABILITY_CATALOGUE.baselineSha,
+    catalogueVersion: BASELINE_CAPABILITY_CATALOGUE.catalogueVersion,
+    mappings: [
+      {
+        id: "slug",
+        capabilityId: "capability-id",
+        disposition: dispositions,
+        baselineCapabilities: ["baseline-capability-id"],
+        destination: destinations,
+        rationale: "string",
+        requirementRefs: ["requirement-id"],
+      },
+    ],
+  });
+  const uiSchema = JSON.stringify({
+    owner: "pipeline",
+    schema: UI_SPEC_SCHEMA,
+    uiSpecVersion: UI_SPEC_VERSION,
+    application: { name: "string", purpose: "string" },
+    navigation: [
+      {
+        id: "slug",
+        label: "string",
+        target: { type: "page|dashboard|entity", id: "target-id" },
+      },
+    ],
+    dashboards: [
+      {
+        id: "slug",
+        name: "string",
+        purpose: "string",
+        roles: ["role-id"],
+        capabilities: ["capability-id"],
+        expressibility,
+        sections: [
+          {
+            id: "slug",
+            component: "component-id",
+            source: "string",
+            card: {
+              type: "metric|list",
+              entity: "entity-id",
+              aggregate: "count|sum|avg",
+              field: "entity-field-key",
+              limit: 10,
+              filter: { field: "entity-field-key", op: "in", value: ["state-a", "state-b"] },
+            },
+          },
+        ],
+        requirementRefs: ["requirement-id"],
+      },
+    ],
+    pages: [
+      {
+        id: "slug",
+        domainContext: "context-id",
+        purpose: "string",
+        roles: ["role-id"],
+        capabilities: ["capability-id"],
+        archetype: "archetype-id",
+        expressibility,
+        sections: [
+          {
+            id: "slug",
+            component: "component-id",
+            source: "string",
+          },
+        ],
+        requirementRefs: ["requirement-id"],
+      },
+    ],
+    roleExperiences: [
+      { role: "role-id", navigation: ["nav-id"] },
+    ],
+    accessibility: { requirements: ["non-empty accessibility rule text or registry rule id"] },
+  });
   return [
     "DOMAIN-DRIVEN ARCHITECTURE MODE (BUILDER_DOMAIN_DRIVEN_MODE=on):",
     "The baseline is a capability source, not the application template. Derive Layer 2 (domain model) from the business requirements/brief/discovery only; map domain capabilities to Layer 1 baseline capabilities; derive Layer 3 (UI specification) from the domain and composition registry. Do not copy generic baseline entities/pages into the domain model.",
     "Emit contract.domainArchitecture = {\"domain\":...,\"capabilityMapping\":...,\"uiSpec\":...}. Every artifact carries \"owner\":\"pipeline\". Schemas: domain = veyra-domain-model-1 (domainModelVersion 1.0.0), capabilityMapping = veyra-capability-mapping-1 (mappingVersion 1.0.0), uiSpec = veyra-ui-spec-1 (uiSpecVersion 1.0.0).",
-    "Domain model minimum sufficient rules: business {name,description,domain}; requirements [{id,statement,priority: must|should|could}]; contexts [{id,name,description}] (a single context is valid); capabilities [{id,name,description,context,priority,provenance}]; entities [{id,name,description,context,fields,ownership,provenance}] where ownership = {ownerContext,readableBy,writableBy,createdByWorkflows,transitionedByWorkflows,invariants,exposedVia} and ownerContext must be in writableBy; workflows [{id,name,entity,context,initial,states:[{key,label,category: not_started|active|done|cancelled}],transitions:[{from,to,roles?}],capabilities,provenance}]; roles [{id,name,description,capabilities,platformRole?,provenance}] where platformRole ∈ owner|admin|manager|employee|external_collaborator is required for roles used in workflow transitions; rules [{id,name,description,entity?,context?,capability?,invariant?,appSpecRule?,provenance}]; include events[] only if the business truly needs them. provenance = {source: customer_stated|brief|inferred|unresolved, requirementRefs:[declared requirement ids]}. Every entity/capability/workflow/role/rule must have provenance; unresolved elements must be affected by explicit unresolvedDecisions [{id,question,context?,affects:[\"entity:<id>\"/\"capability:<id>\"...],requirementRefs?}]. Omit optional sections rather than inventing domain facts.",
+    "Schema strictness (validators reject violations): every id/slug must match ^[a-z][a-z0-9_-]{0,79}$ (lowercase ASCII letters, digits, - or _; uppercase, spaces and dots are rejected); entity field keys must match ^[a-z][a-z0-9_]{0,63}$ (snake_case). Unknown/extra properties are rejected at every object level, so use only the exact property names documented below (for example entity fields accept ONLY key, label, type and optional required, options, relationTo, multiple — never name, description, default or relation). Omit optional properties that do not apply instead of emitting placeholder, empty or null values.",
+    `DOMAIN MODEL schema (core shape; optional properties omitted unless needed): ${domainSchema}`,
+    "Domain model rules: requirements are non-empty; contexts may be a single context; entities must declare non-empty fields; each field has key, label, type (" +
+      fieldTypes +
+      ") and optional required (boolean), options (non-empty string[] required for select/multi_select), relationTo (declared entity id required for relation), multiple (boolean) — no other field properties. Ownership requires ownerContext (declared context, also listed in writableBy), readableBy and writableBy (declared context ids), createdByWorkflows and transitionedByWorkflows (workflow ids governing this entity), invariants (string[]), exposedVia (non-empty string). Workflows: states non-empty with unique key/label/category, initial one of the state keys, transitions from/to state keys (from may be *) with optional roles (declared role ids), capabilities declared. Roles: capabilities declared; platformRole (" +
+      platformRoles +
+      ") required for roles used in workflow transitions. Rules: optional entity/context/capability (must resolve), invariant, appSpecRule; if appSpecRule is present, entity is required and appSpecRule uses only event (" +
+      ruleEvents +
+      "), optional guards, conditions, effects. provenance = {source: " +
+      provenanceSources +
+      ", requirementRefs:[declared requirement ids]}; customer_stated and inferred require at least one requirementRef; every entity/capability/workflow/role/rule needs provenance. Elements with provenance.source unresolved must be listed in unresolvedDecisions [{id,question,context?,affects:[\"entity:<id>\"|\"capability:<id>\"|\"workflow:<id>\"|\"role:<id>\"|\"rule:<id>\"|\"context:<id>\"],requirementRefs?}]; include events[] only if the business truly needs them (id,name,trigger,entity?,context?,provenance).",
     "Layer 1 baseline capability catalogue (reuse only when responsibility fits without forcing business semantics):",
     ...capabilityLines,
-    "Capability mapping rules: every domain capability mapped exactly once: {id,capabilityId,disposition: reuse|extend|introduce|replace|exclude, baselineCapabilities:[baseline capability ids], newCapability?:{description,moduleBoundary}, destination: app_spec|custom_frontend|platform_extension|unresolved|excluded, rationale, requirementRefs:[domain requirement ids], reuseLimitationsAcknowledged?, protectedApprovalRef?}. reuse/extend/replace need baselineCapabilities; introduce needs newCapability and no baselineCapabilities; reuse/extend of a capability with documented limitations requires reuseLimitationsAcknowledged:true; any non-reuse disposition referencing a protected baseline capability requires protectedApprovalRef; exclude is only for should/could capabilities and must use destination excluded. Top-level baselineSha and catalogueVersion must equal the catalogue below.",
+    `CAPABILITY MAPPING schema (core shape; optional properties omitted unless needed): ${mappingSchema}`,
+    "Capability mapping rules: every domain capability mapped exactly once; disposition (" +
+      dispositions +
+      ") and destination (" +
+      destinations +
+      ") must be valid enum values. reuse/extend/replace require baselineCapabilities ids; introduce requires newCapability {description,moduleBoundary} and an empty baselineCapabilities array; omit newCapability otherwise. Optional reuseLimitationsAcknowledged (boolean) is required true when reuse/extend touches a baseline capability with documented limitations; optional protectedApprovalRef is required when a non-reuse disposition references a protected baseline capability; exclude is only for should/could capabilities and must use destination excluded. Top-level baselineSha and catalogueVersion must equal the catalogue identity below.",
     `Catalogue identity: baselineSha ${BASELINE_CAPABILITY_CATALOGUE.baselineSha}, catalogueVersion ${BASELINE_CAPABILITY_CATALOGUE.catalogueVersion}.`,
-    "UI spec rules: application {name,purpose}; navigation [{id,label,target:{type: page|dashboard|entity,id},capability?,icon?}]; pages [{id,domainContext,purpose,roles,capabilities,archetype,entity?,expressibility: app_spec|custom_frontend|platform_unsupported|unresolved,sections,customComponents?,view?,requirementRefs}]; dashboards [{id,name,purpose,roles,capabilities,expressibility,sections,customComponents?,requirementRefs}] where app_spec dashboards require a card {type: metric|list,entity,aggregate?,field?,limit?} on every section; roleExperiences [{role,landingPage?,navigation:[nav ids]}]; accessibility {requirements:[non-empty strings]}. Every page/dashboard must trace to requirementRefs; every field reference must exist on the referenced domain entity. app_spec pages require entity and may only use registry components whose renderer is app_spec. Sections: {id,title?,component,source,capability?,entity?,fields?,dataAccess: app_spec_runtime|platform_api|domain_service|none,roles?,card?}; never use direct_db or arbitrary UI permission logic. Custom components must be declared in customComponents [{id,registryEquivalent?,justification}] on a custom_frontend page/dashboard.",
+    `UI SPEC schema (core shape; optional properties omitted unless needed): ${uiSchema}`,
+    "UI spec rules: application {name,purpose}; navigation item optional capability/icon, target {type: page|dashboard|entity,id} must resolve to an existing page/dashboard/entity id. Every page declares id, domainContext (declared context), purpose, roles (declared role ids), capabilities (declared domain capability ids), archetype (registry archetype id), expressibility (" +
+      expressibility +
+      ") and requirementRefs (declared requirement ids, at least one unless expressibility is unresolved); optional entity (declared domain entity id) is required for app_spec pages; app_spec and custom_frontend pages need non-empty sections; sections only reference declared entity fields. Optional page view must be an OBJECT with exactly {type: table|list|board|calendar, columns?:[entity field keys], groupBy?:[select field key; required for board], dateField?:[date/datetime field key; required for calendar]} — never a string or array, and only on a page with entity. Every dashboard declares id,name,purpose,roles,capabilities,expressibility,sections,requirementRefs (at least one unless unresolved); app_spec dashboards require a card on every section with {type: metric|list,entity,aggregate?: count|sum|avg,field?: entity field key,limit?: positive integer,filter?: condition}. Card filter conditions compile into AppDashboardCard.filter: a leaf {field: declared entity field key,op: " +
+      APP_CONDITION_OPS.join("|") +
+      ",value?: primitive or array} or a recursive {all:[conditions]}|{any:[conditions]}|{not:condition} combination. Any business restriction on a dashboard card (for example open orders = status in pending, roasted) MUST be expressed in card.filter — section.source and titles are descriptive text only and are not compiled into the App Spec. Every section uses exactly {id,component,source (required string)} plus optional title,capability,entity,fields,dataAccess (" +
+      dataAccess +
+      "),roles,card; never use direct_db or arbitrary UI permission logic; section component must be allowed by the page archetype and app_spec pages/dashboards may only use registry components whose renderer is app_spec. Optional customComponents entries use exactly {id,registryEquivalent?,justification,designSystemBypass?}, must use ids distinct from registry components, and are only allowed on custom_frontend pages/dashboards. roleExperiences must be a non-empty array of exactly {role (declared role id),landingPage? (existing page id OR dashboard id; dashboards are valid landing targets),navigation:[existing navigation ids]}; accessibility.requirements must be a non-empty array of strings.",
+    "UI information architecture rules: uiSpec.navigation MUST include a navigation item for every declared page and dashboard (including the role landing dashboard and any setup/settings/entry page), and each roleExperiences.navigation array must reference all primary navigation items for that role; do not leave an operational page or the landing dashboard reachable only by an implicit brand link or route guess.",
+    "Workflow interaction composition rules: when a domain entity has a status workflow, the page that operates on it must explicitly specify creation and progression interactions. Compose the workspace as custom_frontend with a data_table/list_view section plus an action_toolbar section, or add a record-editor/detail-workspace page with record_form/detail_panel sections; declare the matching custom_frontend capability mapping destination when custom frontend is introduced. The workflow field (status) is managed by transitions and must not be specified as an editable create field; a bare app_spec data_table page is insufficient for a primary workflow workspace that needs create and transition actions.",
+    "Baseline transformation rules: do not merely place a domain header under an unchanged generic baseline sidebar. Plan to subordinate or replace generic baseline collaboration navigation within app routes (scoped frontend CSS or a dedicated domain workspace shell under allowed frontend paths; record the baseline_navigation_shell treatment in architectureDecisions) so domain destinations, not baseline modules such as tasks/inbox/reports/timesheets/docs, carry the primary app navigation. Never modify protected platform files.",
     "Composition registry page archetypes:",
     archetypes,
-    `Registry components: ${components}.`,
+    "Composition registry components (allowed sections/components must use these ids):",
+    components,
+    "Registry accessibility rules:",
+    accessibility,
     "Every declared domain requirement must receive at least one destination (through capabilities/mapping/entities/workflows/roles/rules/pages/dashboards). Unsupported semantics must be explicit (custom_frontend, platform_unsupported or unresolved), never silently dropped. Every entity compiles to App Spec v1; App Spec supports one status workflow per entity, so additional workflows are explicit custom_frontend requirements.",
-    "When decomposing substantive work into contract.tasks, scope each task to a bounded context, domain module or page area, and keep each task's ownedPaths/affectedPages aligned with those domain artifacts.",
-    "The pipeline compiles App Spec v1 (entities, views, dashboards, navigation, rules) from these artifacts and materializes the compiled App Spec as app-spec/app.json plus sealed sidecars app-spec/domain.json, app-spec/capability-mapping.json, app-spec/ui-spec.json and app-spec/traceability.json before implementation. The compiled App Spec is canonical in domain-driven mode: contract.domainArchitecture is authoritative for compilation and contract.appSpec is not used as the materialized App Spec. Include those paths in contract.allowedPaths and instruct the implementer to consume them as read-only authoritative context; do not ask the implementer to redesign them.",
+    "When decomposing substantive work into contract.tasks, scope each task to a bounded context, domain module or page area, and keep each task's ownedPaths/affectedPages aligned with those domain artifacts. Task ownedPaths must contain only frontend/** paths; never assign app-spec/** files to a task.",
+    "The pipeline compiles App Spec v1 (entities, views, dashboards including card.filter conditions, navigation, rules) plus the brief blueprint app config/theme from these artifacts and materializes the canonical app-spec/app.json, app-spec/seed.json and sealed sidecars app-spec/domain.json, app-spec/capability-mapping.json, app-spec/ui-spec.json and app-spec/traceability.json before implementation. The compiled App Spec is canonical in domain-driven mode: contract.domainArchitecture is authoritative for compilation and contract.appSpec is not used as the materialized App Spec. Put those canonical app-spec paths in contract.allowedPaths (the pipeline commits them) and instruct the implementer to consume them as read-only authoritative context; NEVER include app-spec files in task ownedPaths, NEVER list app-spec/** or any canonical app-spec file (app-spec/app.json, app-spec/seed.json, app-spec/domain.json, app-spec/capability-mapping.json, app-spec/ui-spec.json, app-spec/traceability.json, app-spec/architecture.json) in contract.protectedPaths or contract.exclusions, and never ask the implementer to edit app-spec files. protectedPaths/exclusions are only for platform invariant paths outside app-spec and non-goal features. The implementer edits frontend/** only and applies the compiled theme through frontend CSS design tokens rather than editing app.theme in app-spec/app.json.",
   ];
 }
 
@@ -890,14 +1143,20 @@ function parseValidAppSpec(rawText: string | null): AppSpec | null {
   }
 }
 
-function compiledDomainAppSpec(contract?: TaskContract | null): AppSpec | null {
+function compiledDomainAppSpec(
+  ctx: Pick<ExecContext, "brief">,
+  contract?: TaskContract | null
+): AppSpec | null {
   if (!contract?.domainArchitecture) return null;
-  const built = buildDomainArchitectureFiles(contract.domainArchitecture);
+  const built = buildDomainArchitectureFiles(
+    contract.domainArchitecture,
+    domainPresentationOptions(ctx.brief)
+  );
   return built.ok ? built.compilation?.appSpec ?? null : null;
 }
 
 function planValidationSpec(ctx: ExecContext, contract: TaskContract): AppSpec | null {
-  const domainSpec = compiledDomainAppSpec(contract);
+  const domainSpec = compiledDomainAppSpec(ctx, contract);
   if (domainSpec) return domainSpec;
   if (contract.appSpec) return contract.appSpec;
   if (ctx.kind === "iteration") {
@@ -1361,10 +1620,14 @@ function buildImplementPrompt(args: {
     parts.push(
       [
         "Domain-driven architecture artifacts (pipeline-owned, authoritative context):",
-        "- The pipeline materialized sealed sidecars app-spec/domain.json (Layer 2 business domain model), app-spec/capability-mapping.json (baseline capability reuse/extend/introduce/replace/exclude decisions), app-spec/ui-spec.json (navigation, dashboards, pages, role experiences) and derived app-spec/traceability.json.",
-        "- Read them as authoritative implementation context; preserve them verbatim and never rewrite, reformat or delete them (the gates compare committed sidecars against the approved contract).",
-        "- Implement the domain-driven UI specified by ui-spec.json: App Spec-expressible pages/entities/workflows are already compiled into app-spec/app.json; pages with expressibility custom_frontend and capability custom_frontend requirements must be implemented under frontend/**. Pages marked platform_unsupported or unresolved stay explicit — do not invent replacements.",
+        "- The pipeline materialized sealed sidecars app-spec/domain.json (Layer 2 business domain model), app-spec/capability-mapping.json (baseline capability reuse/extend/introduce/replace/exclude decisions), app-spec/ui-spec.json (navigation, dashboards, pages, role experiences), derived app-spec/traceability.json, canonical app-spec/app.json (compiled App Spec including card filters, blueprint app tagline and theme) and canonical app-spec/seed.json.",
+        "- Read them as authoritative implementation context; preserve them verbatim and never edit, rewrite, reformat or delete any app-spec/** file (the gates compare committed app-spec files against the approved contract, and manual edits fail validation). Ignore any task ownedPaths or acceptance criteria that ask you to change app-spec files; they are pipeline-owned.",
+        "- Domain-driven override for visual customization: app.theme in app-spec/app.json is already compiled from the brief blueprint by the pipeline — do NOT edit app-spec/app.json to add or change app.theme. Apply the compiled theme through frontend CSS variables/design tokens and components under frontend/** only.",
+        "- Implement the domain-driven UI specified by ui-spec.json: App Spec-expressible pages/entities/workflows/dashboards are already compiled into app-spec/app.json; pages with expressibility custom_frontend and capability custom_frontend requirements must be implemented under frontend/**. Dashboards and cards render from the compiled App Spec, including card.filter conditions — render and honor them, never drop or replace them. Pages marked platform_unsupported or unresolved stay explicit — do not invent replacements.",
         "- Use only declared domain roles, capabilities and entity fields; do not invent business fields or bypass the composition registry without the declared justification.",
+        "- App Spec workflow/date payload contract (mandatory): an entity's workflow field (status) is managed by workflow transitions. On create omit it from the request payload — the backend initializes the workflow's initial state and rejects direct status values with validation_failed; on update omit it and progress with the transition API/action. Date fields require YYYY-MM-DD strings, never ISO timestamps (send date input values unchanged; do not call toISOString, which shifts timezone/day). The generic platform RecordForm may render the workflow field and serialize dates as ISO timestamps, so do not rely on it for workflow or date entities: implement a business-specific form/controls under frontend/features/** that send compliant payloads, or wrap/subclass within allowed frontend paths, and render visible status plus allowed transition actions.",
+        "- Primary navigation and shell transformation: domain destinations (including the landing dashboard, record workspaces and setup/entry pages) must be the primary navigation. If the outer org shell renders generic baseline navigation around the app workspace, subordinate or hide that generic chrome within app routes using scoped frontend CSS or a dedicated domain workspace shell inside allowedPaths; never modify protected platform files or shared shell components unless allowedPaths and architecture decisions explicitly authorize it.",
+        "- Domain interaction verification: add frontend tests that assert workflow-entity creation omits the workflow status field and sends date fields as YYYY-MM-DD, and that workflow progression/dashboard filtering behavior works.",
       ].join("\n")
     );
   }
@@ -1747,6 +2010,7 @@ interface ResolvedDeps {
     worktree: string;
     contract?: TaskContract | null;
     sourceRevision?: string;
+    brief?: BriefRevision | null;
   }) => MaterializeAppSpecResult;
   implementMode: ImplementMode;
   taskContext: (input: TaskContextInput) => string;
@@ -1754,6 +2018,8 @@ interface ResolvedDeps {
   workflowRegression?: (
     input: WorkflowRegressionHookInput
   ) => Promise<WorkflowRegressionReport | null> | WorkflowRegressionReport | null;
+  applicationVerification?: PipelineDeps["applicationVerification"];
+  applicationVerificationMode?: VerificationMode;
 }
 
 function resolveDeps(deps: PipelineDeps = {}): ResolvedDeps {
@@ -1811,6 +2077,8 @@ function resolveDeps(deps: PipelineDeps = {}): ResolvedDeps {
     taskContext: deps.taskContext ?? ((input) => buildTaskContextPacket(input)),
     taskParallelism: resolveTaskParallelism(process.env, deps.taskParallelism),
     workflowRegression: deps.workflowRegression,
+    applicationVerification: deps.applicationVerification,
+    applicationVerificationMode: deps.applicationVerificationMode,
   };
 }
 
@@ -2376,7 +2644,7 @@ async function applyBriefAppSpec(
   }
   const versionId = ctx.versionId;
   const committedSpec = parseValidAppSpec(readCommittedAppSpecText(ctx.slug, ctx.commitSha));
-  const spec: AppSpec = committedSpec ?? compiledDomainAppSpec(ctx.contract) ?? briefSpec;
+  const spec: AppSpec = committedSpec ?? compiledDomainAppSpec(ctx, ctx.contract) ?? briefSpec;
   const projectedSeedRows = projectSeedRowsForSpec(brief.seedRows, spec);
   const evaluatedSeed = evaluateSeedRowsForCreate(spec, projectedSeedRows, {
     allowUnresolvedRelations: true,
@@ -2457,6 +2725,48 @@ function architecturePolicyContractErrors(
   };
 }
 
+function materializedScopeContractErrors(
+  contract: TaskContract
+): { errors: string[]; fields: string[] } {
+  const materialized = materializedPipelinePaths(contract);
+  if (materialized.length === 0) return { errors: [], fields: [] };
+  const errors: string[] = [];
+  const fields = new Set<string>();
+  const report = (path: string, cell: string, reason: string) => {
+    fields.add(`contract.${cell}`);
+    errors.push(
+      `contract pipeline-owned materialized file ${path} would be rejected by the scope gate (${reason}); ` +
+        `the pipeline materializes and commits it, so keep it in allowedPaths and never list it (or a broad app-spec/** pattern that covers it) in protectedPaths or exclusions`
+    );
+  };
+  for (const path of materialized) {
+    if (contract.protectedPaths.some((pattern) => matchesPathPattern(path, pattern))) {
+      report(path, "protectedPaths", "protected path");
+    }
+    if (contract.exclusions.some((pattern) => matchesPathPattern(path, pattern))) {
+      report(path, "exclusions", "excluded");
+    }
+    if (!contract.allowedPaths.some((pattern) => matchesPathPattern(path, pattern))) {
+      report(path, "allowedPaths", "outside allowed_paths");
+    }
+  }
+  // Final safety check with the real gate (diffguard-protected paths, etc.).
+  for (const violation of checkContractScope(materialized, contract).violations) {
+    const cell =
+      violation.reason === "protected path"
+        ? "protectedPaths"
+        : violation.reason === "excluded"
+          ? "exclusions"
+          : "allowedPaths";
+    fields.add(`contract.${cell}`);
+    errors.push(
+      `contract pipeline-owned materialized file ${violation.path} would be rejected by the scope gate (${violation.reason}); ` +
+        `the pipeline materializes and commits it, so keep it in allowedPaths and never list it (or a broad app-spec/** pattern that covers it) in protectedPaths or exclusions`
+    );
+  }
+  return { errors: [...new Set(errors)], fields: [...fields] };
+}
+
 function evaluatePlanReply(
   rawText: string,
   ctx: ExecContext,
@@ -2517,6 +2827,19 @@ function evaluatePlanReply(
       mergeEnforced,
     };
   }
+  const materializedScope = materializedScopeContractErrors(contract);
+  if (materializedScope.errors.length > 0) {
+    return {
+      contract: null,
+      mergedContract: null,
+      draft,
+      parsed,
+      errorClass: "scope",
+      errors: materializedScope.errors,
+      errorFields: normalizeIssueCells(materializedScope.fields),
+      mergeEnforced,
+    };
+  }
   const target = collectContractAffectedPageErrors(
     contract,
     ctx.slug,
@@ -2560,10 +2883,13 @@ function compactPreviousPlanReply(raw: string): string {
   return `${trimmed.slice(0, MAX_PREVIOUS_PLAN_REPLY_CHARS)}\n...[truncated]`;
 }
 
+const MAX_FULL_REPAIR_CELL_CHARS = 200_000;
+
 function formatPlanCorrectionPrompt(args: {
   attempt: number;
   previousReply: string;
   currentContract: Record<string, unknown> | null;
+  repairFields: string[];
   errors: string[];
 }): string {
   const lines = [
@@ -2572,13 +2898,29 @@ function formatPlanCorrectionPrompt(args: {
     "",
   ];
   if (args.currentContract) {
+    const cells = args.repairFields.length > 0 ? args.repairFields.join(", ") : "(none)";
     lines.push(
       "Preserve the current contract and repair only fields named in the errors. The harness locks every field not named in the errors and keeps its current value.",
+      `Repair cells (top-level contract fields): ${cells}. Each error path starts with contract.<cell>. The entire value of every repair cell is replaced from your reply, so return the COMPLETE value for each repair cell, including all required nested objects and keys — never only the changed sub-path.`,
       "Current contract:",
       "```json",
       compactPreviousPlanReply(JSON.stringify(args.currentContract)),
-      "```",
-      "Return ONLY a JSON object matching the schema above. Only fields named in the errors are read from your reply; every other field keeps its current value."
+      "```"
+    );
+    for (const field of args.repairFields) {
+      if (!Object.prototype.hasOwnProperty.call(args.currentContract, field)) continue;
+      const valueJson = JSON.stringify(args.currentContract[field]) ?? "null";
+      lines.push(
+        `Current full value of repair cell "${field}" (return its complete replacement):`,
+        "```json",
+        valueJson.length <= MAX_FULL_REPAIR_CELL_CHARS
+          ? valueJson
+          : `${valueJson.slice(0, MAX_FULL_REPAIR_CELL_CHARS)}\n...[truncated]`,
+        "```"
+      );
+    }
+    lines.push(
+      "Return ONLY a JSON object matching the schema above. Only the repair cells listed above are read from your reply; every other field keeps its current value."
     );
   } else {
     lines.push(
@@ -2649,6 +2991,7 @@ async function runPlanStage(ctx: ExecContext, attempt: number): Promise<StageOut
             previousReply,
             currentContract:
               currentDraft && pendingFields.length > 0 ? currentDraft : null,
+            repairFields: pendingFields,
             errors: lastErrorsForPrompt,
           })}`;
     const rawPrompt = `${basePrompt}${correctionBlock}`;
@@ -2884,6 +3227,7 @@ async function runImplementStage(
         contract: ctx.contract,
         organizationId: runtimeOrganizationId(ctx.slug, ctx.profile),
         sourceRevision: domainArchitectureRevision(ctx),
+        restoreCanonical: attempt > 0 && ctx.contract.domainArchitecture !== undefined,
       });
     } catch (err) {
       const message = `app-spec materialization failed: ${errMessage(err)}`;
@@ -2994,6 +3338,7 @@ async function runImplementStage(
         worktree,
         contract: ctx.contract,
         sourceRevision: domainArchitectureRevision(ctx),
+        brief: ctx.brief,
       });
     } catch (err) {
       const message = `domain architecture materialization failed: ${errMessage(err)}`;
@@ -3562,6 +3907,7 @@ function checkDomainArchitectureArtifactSync(
   if (expected === undefined) return { failures: [], diagnostics: [] };
   const built = buildDomainArchitectureFiles(expected, {
     sourceRevision: domainArchitectureRevision(ctx),
+    ...domainPresentationOptions(ctx.brief),
   });
   if (!built.ok) {
     return {
@@ -4206,7 +4552,7 @@ function acceptanceSpecsForReview(ctx: ExecContext): {
 } {
   const committedSpec = parseValidAppSpec(readCommittedAppSpecText(ctx.slug, ctx.commitSha));
   const briefSpec = ctx.brief?.blueprint?.spec ?? null;
-  const domainSpec = compiledDomainAppSpec(ctx.contract);
+  const domainSpec = compiledDomainAppSpec(ctx, ctx.contract);
   const effectiveSpec = committedSpec ?? domainSpec ?? briefSpec ?? ctx.contract?.appSpec ?? null;
   const requiredSpec =
     domainSpec ??
@@ -4495,6 +4841,147 @@ function isActiveVersion(versionId: number): boolean {
     | { state: string; isActive: number }
     | undefined;
   return row?.state === "active" && row.isActive === 1;
+}
+
+/**
+ * Opt-in application verification stage. It is not part of
+ * ITERATION_STAGES so legacy resume ordering is unchanged; runs are stored in
+ * application_verification_runs and gate mode requires a passing suite.
+ */
+async function runApplicationVerificationStage(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
+  let mode: VerificationMode;
+  try {
+    mode = ctx.deps.applicationVerificationMode ?? resolveVerificationMode(process.env);
+  } catch (err) {
+    const stageId = startStage(ctx.iterationId, attempt, "application_verification", {
+      allowCustomStage: true,
+    });
+    return { type: "infra", stageId, error: errMessage(err) };
+  }
+  if (mode === "off") return { type: "passed" };
+
+  if (ctx.versionId === null || ctx.commitSha === null) {
+    if (mode === "report") return { type: "passed" };
+    const stageId = startStage(ctx.iterationId, attempt, "application_verification", {
+      allowCustomStage: true,
+    });
+    return {
+      type: "infra",
+      stageId,
+      error: "application verification gate requires a staged candidate version and commit",
+    };
+  }
+
+  if (!ctx.deps.applicationVerification) {
+    if (mode === "report") return { type: "passed" };
+    const stageId = startStage(ctx.iterationId, attempt, "application_verification", {
+      allowCustomStage: true,
+    });
+    return {
+      type: "infra",
+      stageId,
+      error: "application verification gate is enabled but no verification runner is configured",
+    };
+  }
+
+  const stageId = startStage(ctx.iterationId, attempt, "application_verification", {
+    allowCustomStage: true,
+  });
+  let suite: VerificationSuiteResult | null;
+  try {
+    suite = await ctx.deps.applicationVerification({
+      slug: ctx.slug,
+      kind: ctx.kind,
+      iterationId: ctx.iterationId,
+      versionId: ctx.versionId,
+      commitSha: ctx.commitSha,
+      attempt,
+      mode,
+    });
+  } catch (err) {
+    return { type: "infra", stageId, error: `application verification failed to execute: ${errMessage(err)}` };
+  }
+
+  if (suite) {
+    try {
+      for (const report of suite.reports) {
+        saveVerificationReport(report, {
+          versionId: ctx.versionId,
+          iterationId: ctx.iterationId,
+          mode,
+        });
+      }
+    } catch (err) {
+      return { type: "infra", stageId, error: `application verification evidence persistence failed: ${errMessage(err)}` };
+    }
+  }
+
+  if (mode === "report") {
+    passStage(stageId, {
+      mode,
+      scenarioCount: suite?.reports.length ?? 0,
+      outcomes: suite?.reports.map((report) => ({
+        runId: report.runId,
+        outcome: report.outcome,
+      })) ?? [],
+      promotionAffected: false,
+    });
+    return { type: "passed" };
+  }
+
+  // Gate mode needs the candidate binding to compare reports against it.
+  // The runner supplies the binding; a missing suite or binding fails closed.
+  const binding = suite?.binding ?? null;
+  if (!suite || !binding) {
+    return { type: "infra", stageId, error: "application verification gate produced no bound suite result" };
+  }
+  if (binding.candidateRevision !== ctx.commitSha) {
+    return {
+      type: "infra",
+      stageId,
+      error: "application verification binding does not match the staged candidate commit",
+    };
+  }
+  const decision = evaluateSuitePromotion({ mode, candidateBinding: binding, suite });
+  if (decision.allowed) {
+    passStage(stageId, {
+      mode,
+      scenarioCount: suite.reports.length,
+      outcomes: suite.reports.map((report) => ({ runId: report.runId, outcome: report.outcome })),
+      promotionAffected: true,
+      decision,
+    });
+    return { type: "passed" };
+  }
+
+  const applicationFailures = suite.reports.filter((report) => report.outcome === "failed");
+  if (applicationFailures.length === 0) {
+    return { type: "infra", stageId, error: `application verification gate blocked: ${decision.reason}` };
+  }
+
+  const gateFailures = applicationFailures.flatMap((report) => {
+    const task = verificationCorrectionTask(report);
+    return task.failures.map(
+      (failure) =>
+        `[${report.scenarioId}:${failure.assertionId}] ${failure.description} (${failure.kind})`
+    );
+  });
+  passStage(stageId, {
+    mode,
+    scenarioCount: suite.reports.length,
+    outcomes: suite.reports.map((report) => ({ runId: report.runId, outcome: report.outcome })),
+    promotionAffected: true,
+    decision,
+    gateFailures,
+  });
+  return {
+    type: "correction",
+    context: {
+      gateFailures,
+      changedPaths: attemptChangedPaths(ctx.iterationId, attempt),
+    },
+    summary: `application verification failed: ${gateFailures.slice(0, 5).join("; ")}`,
+  };
 }
 
 async function runPromoteStage(ctx: ExecContext, attempt: number): Promise<StageOutcome> {
@@ -4925,6 +5412,19 @@ async function executePipeline(
       }
     }
 
+    // ---- opt-in application verification ----
+    if (isIterationCancelled(ctx.iterationId)) return;
+    const verification = await runApplicationVerificationStage(ctx, attempt);
+    if (isIterationCancelled(ctx.iterationId)) return;
+    if (verification.type === "infra") {
+      await pauseAt(ctx, verification.stageId, verification.error, verification.artifact);
+      return;
+    }
+    if (verification.type === "correction") {
+      if (applyCorrection(verification)) return;
+      continue;
+    }
+
     // ---- promote ----
     if (isIterationCancelled(ctx.iterationId)) return;
     const out = await runPromoteStage(ctx, attempt);
@@ -5040,6 +5540,22 @@ function recordContextDedupOutcome(ctx: ExecContext): void {
   }
 }
 
+/**
+ * Terminal-boundary finalization: persist experiment measurement, run
+ * deterministic learning maintenance and, when configured, export the
+ * portable learning snapshot. Best-effort; never masks pipeline outcomes.
+ */
+function finalizePipelineRun(ctx: ExecContext): void {
+  recordContextDedupOutcome(ctx);
+  try {
+    finalizeLearningBestEffort({
+      statePath: process.env.BUILDER_LEARNING_STATE_PATH ?? null,
+    });
+  } catch {
+    // Learning finalization must never mask pipeline outcomes.
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Public entry points
 // ---------------------------------------------------------------------------
@@ -5092,7 +5608,7 @@ export async function runPipeline(args: RunPipelineArgs): Promise<void> {
   try {
     await executePipeline(ctx, 0, null);
   } finally {
-    recordContextDedupOutcome(ctx);
+    finalizePipelineRun(ctx);
   }
 }
 
@@ -5170,7 +5686,7 @@ export async function resumeIteration(iterationId: number, deps?: PipelineDeps):
       transitionIteration(iterationId, "paused", { error: truncate(message, 4000) });
       syncGenerationJobForIteration(iterationId, slug, "failed", message);
     } finally {
-      recordContextDedupOutcome(ctx);
+      finalizePipelineRun(ctx);
     }
     return;
   }
@@ -5187,7 +5703,7 @@ export async function resumeIteration(iterationId: number, deps?: PipelineDeps):
     const artifact = latestStageArtifact(iterationId, "review", row.attempt);
     ctx.report = (artifact?.report as ReviewReport | undefined) ?? null;
     completeIteration(ctx);
-    recordContextDedupOutcome(ctx);
+    finalizePipelineRun(ctx);
     return;
   }
   transitionIteration(iterationId, "running", { error: null });
@@ -5195,7 +5711,7 @@ export async function resumeIteration(iterationId: number, deps?: PipelineDeps):
   try {
     await executePipeline(ctx, point.attempt, point.stage);
   } finally {
-    recordContextDedupOutcome(ctx);
+    finalizePipelineRun(ctx);
   }
 }
 
@@ -5460,6 +5976,8 @@ export async function overrideEscalation(
       // Restore/pause is best-effort; preserve the original failure.
     }
     throw err;
+  } finally {
+    finalizePipelineRun(ctx);
   }
 }
 

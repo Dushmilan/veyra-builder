@@ -1,0 +1,680 @@
+{
+  "schema": "veyra-r009-browser-inspection-1",
+  "generatedAt": "2026-12-28T18:56:38.013Z",
+  "webUrl": "http://127.0.0.1:3200",
+  "orgId": "c555e670-81ca-5832-885f-02871a74524b",
+  "appPrefix": "/orgs/c555e670-81ca-5832-885f-02871a74524b/app",
+  "pageCount": 5,
+  "pages": {
+    "landing": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Copper Kettle Wholesale",
+        "Open Orders",
+        "Open Wholesale Orders"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Open setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Open setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "View all",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Back to organization",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b"
+        }
+      ],
+      "buttons": [
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz"
+      ],
+      "bodyText": "YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA RD Rosa Diaz Copper Kettle Wholesale Neighborhood cafe wholesale beans ORGANIZATION Copper Kettle Coffee WHOLESALE Overview Wholesale Orders Wholesale Customers Coffee Products MANAGE Setup Copper Kettle Wholesale Neighborhood cafe wholesale beans Keep wholesale customers, coffee products, and open bean orders in one warm, simple workspace. Open setup APP Copper Kettle Wholesale Neighborhood cafe wholesale beans Open Orders OPEN WHOLESALE ORDERS View all No records.",
+      "tables": [],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-29-r009-paired-legacy-7/browser/landing.png"
+    },
+    "01-wholesale-orders": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Wholesale Orders"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        }
+      ],
+      "buttons": [
+        "Preview feedback",
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz",
+        "New Wholesale Order",
+        "Wholesale Orders",
+        "New Wholesale Order"
+      ],
+      "bodyText": "Preview feedback YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA RD Rosa Diaz Copper Kettle Wholesale Neighborhood cafe wholesale beans ORGANIZATION Copper Kettle Coffee WHOLESALE Overview Wholesale Orders Wholesale Customers Coffee Products MANAGE Setup COPPER KETTLE WHOLESALE Wholesale Orders 0 wholesale orders loaded New Wholesale Order Wholesale Orders Search records No wholesale orders yet Create the first wholesale order to get started. New Wholesale Order",
+      "tables": [],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-29-r009-paired-legacy-7/browser/01-wholesale-orders.png"
+    },
+    "02-wholesale-customers": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Wholesale Customers"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Harborview Bistro",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer/75eb1e73-1f24-589f-9e47-4cd5badf3a8f"
+        },
+        {
+          "text": "Juniper Bakery & Cafe",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer/11105bc5-3b6a-5d73-8e92-24a8139030c8"
+        },
+        {
+          "text": "The Copper Spoon",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer/0af471d3-d163-5e4a-bcae-128b4c0fad9c"
+        }
+      ],
+      "buttons": [
+        "Preview feedback",
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz",
+        "New Wholesale Customer",
+        "Wholesale Customers"
+      ],
+      "bodyText": "Preview feedback YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA RD Rosa Diaz Copper Kettle Wholesale Neighborhood cafe wholesale beans ORGANIZATION Copper Kettle Coffee WHOLESALE Overview Wholesale Orders Wholesale Customers Coffee Products MANAGE Setup COPPER KETTLE WHOLESALE Wholesale Customers 3 wholesale customers loaded New Wholesale Customer Wholesale Customers Search records NAME CONTACT NAME EMAIL PHONE Harborview Bistro Maya Chen maya@harborviewbistro.example 555-0142 Juniper Bakery & Cafe Theo Alvarez theo@juniperbakery.example 555-0177 The Copper Spoon Nadia Patel nadia@copperspoon.example 555-0193",
+      "tables": [
+        {
+          "headers": [
+            "Name",
+            "Contact Name",
+            "Email",
+            "Phone"
+          ],
+          "rowCount": 3,
+          "sampleRows": [
+            [
+              "Harborview Bistro",
+              "Maya Chen",
+              "maya@harborviewbistro.example",
+              "555-0142"
+            ],
+            [
+              "Juniper Bakery & Cafe",
+              "Theo Alvarez",
+              "theo@juniperbakery.example",
+              "555-0177"
+            ],
+            [
+              "The Copper Spoon",
+              "Nadia Patel",
+              "nadia@copperspoon.example",
+              "555-0193"
+            ]
+          ]
+        }
+      ],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-29-r009-paired-legacy-7/browser/02-wholesale-customers.png"
+    },
+    "03-coffee-products": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Coffee Products"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Copper Kettle House Blend",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product/d3965aa4-b6f2-5107-9422-bccbc3ca0386"
+        },
+        {
+          "text": "Highland Dark Roast",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product/cf193f2e-feba-5a70-a88d-a410b6f6aeeb"
+        },
+        {
+          "text": "Morning Light",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product/c0bff7c2-f42b-54f9-9caf-194af8c3f643"
+        },
+        {
+          "text": "Sunrise Espresso",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product/b9e01875-d98a-5f67-b6eb-d1478071563e"
+        }
+      ],
+      "buttons": [
+        "Preview feedback",
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz",
+        "New Coffee Product",
+        "Coffee Products"
+      ],
+      "bodyText": "Preview feedback YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA RD Rosa Diaz Copper Kettle Wholesale Neighborhood cafe wholesale beans ORGANIZATION Copper Kettle Coffee WHOLESALE Overview Wholesale Orders Wholesale Customers Coffee Products MANAGE Setup COPPER KETTLE WHOLESALE Coffee Products 4 coffee products loaded New Coffee Product Coffee Products Search records NAME ROAST LEVEL PRICE PER KILOGRAM Copper Kettle House Blend Medium $22.00 Highland Dark Roast Dark $24.00 Morning Light Light $28.00 Sunrise Espresso Medium-Dark $26.00",
+      "tables": [
+        {
+          "headers": [
+            "Name",
+            "Roast Level",
+            "Price per Kilogram"
+          ],
+          "rowCount": 4,
+          "sampleRows": [
+            [
+              "Copper Kettle House Blend",
+              "Medium",
+              "$22.00"
+            ],
+            [
+              "Highland Dark Roast",
+              "Dark",
+              "$24.00"
+            ],
+            [
+              "Morning Light",
+              "Light",
+              "$28.00"
+            ]
+          ]
+        }
+      ],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-29-r009-paired-legacy-7/browser/03-coffee-products.png"
+    },
+    "04-setup": {
+      "url": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup",
+      "title": "VEYRA — Work, on the record",
+      "headings": [
+        "Wholesale Setup",
+        "Current Coffee Products",
+        "Current Wholesale Customers"
+      ],
+      "navLinks": [
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "← Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        }
+      ],
+      "allLinks": [
+        {
+          "text": "Skip to content",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup#main"
+        },
+        {
+          "text": "VEYRA",
+          "href": "http://127.0.0.1:3200/orgs"
+        },
+        {
+          "text": "Overview",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        },
+        {
+          "text": "Wholesale Orders",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_order"
+        },
+        {
+          "text": "Wholesale Customers",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/wholesale_customer"
+        },
+        {
+          "text": "Coffee Products",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/coffee_product"
+        },
+        {
+          "text": "Setup",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app/setup"
+        },
+        {
+          "text": "← Copper Kettle Wholesale",
+          "href": "http://127.0.0.1:3200/orgs/c555e670-81ca-5832-885f-02871a74524b/app"
+        }
+      ],
+      "buttons": [
+        "Preview feedback",
+        "Resend link",
+        "☰ Menu",
+        "Commands ⌘K",
+        "",
+        "",
+        "RDRosa Diaz",
+        "Remove",
+        "Add product row",
+        "Load Coffee Products",
+        "Remove",
+        "Add customer row",
+        "Load Wholesale Customers"
+      ],
+      "bodyText": "Preview feedback YOUR EMAIL IS NOT VERIFIED YET. RESEND LINK Skip to content VEYRA RD Rosa Diaz Copper Kettle Wholesale Neighborhood cafe wholesale beans ORGANIZATION Copper Kettle Coffee WHOLESALE Overview Wholesale Orders Wholesale Customers Coffee Products MANAGE Setup ← COPPER KETTLE WHOLESALE Wholesale Setup Load the coffee products and wholesale customers you work with. Existing records are kept safe; only missing rows are added. CURRENT COFFEE PRODUCTS Load the coffee products available for wholesale orders. Already loaded: 4 coffee products. PRODUCT NAME ROAST LEVEL PRICE PER KILOGRAM ACTIONS Product Name Roast Level Price per Kilogram Remove Add product row Load Coffee Products CURRENT WHOLESALE CUSTOMERS Load the restaurants and other businesses currently buying wholesale beans. Already loaded: 3 wholesale customers. BUSINESS NAME CONTACT NAME EMAIL PHONE ACTIONS Business Name Contact Name Email Phone Remove Add customer row Load Wholesale Customers",
+      "tables": [
+        {
+          "headers": [
+            "Product Name",
+            "Roast Level",
+            "Price per Kilogram",
+            "Actions"
+          ],
+          "rowCount": 1,
+          "sampleRows": [
+            [
+              "Product Name",
+              "Roast Level",
+              "Price per Kilogram",
+              "Remove"
+            ]
+          ]
+        },
+        {
+          "headers": [
+            "Business Name",
+            "Contact Name",
+            "Email",
+            "Phone",
+            "Actions"
+          ],
+          "rowCount": 1,
+          "sampleRows": [
+            [
+              "Business Name",
+              "Contact Name",
+              "Email",
+              "Phone",
+              "Remove"
+            ]
+          ]
+        }
+      ],
+      "forms": [
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "search",
+              "name": "",
+              "label": ""
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "",
+              "label": "Product Name"
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "",
+              "label": "Roast Level"
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "",
+              "label": "Price per Kilogram"
+            }
+          ]
+        },
+        {
+          "controls": [
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "",
+              "label": "Business Name"
+            },
+            {
+              "tag": "input",
+              "type": "text",
+              "name": "",
+              "label": "Contact Name"
+            },
+            {
+              "tag": "input",
+              "type": "email",
+              "name": "",
+              "label": "Email"
+            },
+            {
+              "tag": "input",
+              "type": "tel",
+              "name": "",
+              "label": "Phone"
+            }
+          ]
+        }
+      ],
+      "screenshot": "/root/veyra-builder-bench/data/benchmark/2026-12-29-r009-paired-legacy-7/browser/04-setup.png"
+    }
+  }
+}

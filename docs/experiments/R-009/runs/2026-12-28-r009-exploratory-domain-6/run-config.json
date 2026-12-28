@@ -1,0 +1,23 @@
+{
+  "runId": "2026-12-28-r009-exploratory-domain-6",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "selectedImplementation": {
+    "implementMode": "legacy",
+    "taskParallelism": "off",
+    "selection": "legacy-domain-only",
+    "skipFeedback": true
+  },
+  "activeArms": [
+    {
+      "name": "legacy-domain",
+      "implementMode": "legacy",
+      "taskParallelism": "off",
+      "domainDriven": true
+    }
+  ],
+  "tokenBudget": 1000000000,
+  "learningState": {
+    "dir": "/root/veyra-builder-bench/data/learning/benchmark-arms",
+    "mode": "persistent-per-arm"
+  }
+}

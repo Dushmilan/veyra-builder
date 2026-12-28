@@ -1,0 +1,219 @@
+{
+  "schema": "veyra-r009-intended-experience-1",
+  "version": "1.0.0",
+  "caseId": "copper-kettle-wholesale",
+  "authority": "evaluator_owned_not_shown_to_generation",
+  "frozenFrom": {
+    "briefRef": "scripts/research-briefs.ts#WHOLESALE_BRIEF",
+    "briefSha256": "d53c221b1ff1c6e28204be714be1fa21be5ff8250b91706805884e95253cba47",
+    "visualRef": "scripts/research-briefs.ts#WHOLESALE_VISUAL",
+    "visualSha256": "2229dabbab232459cbf57400102a40b6b04357dc712698669ea44541d804bc94",
+    "groundingRule": "Every expectation below must be traceable to the frozen brief or to an unavoidable operational consequence of it. Features from other businesses or examples are not imported."
+  },
+  "businessSummary": "Copper Kettle Coffee runs a small wholesale bean program for local restaurants. Staff maintain wholesale customers, a coffee product catalogue, and wholesale bean orders, track order fulfilment from pending to roasted to delivered, see open orders on a simple dashboard, and load current products and customers through a setup form.",
+  "staffModel": {
+    "description": "One staff workflow is described; the brief does not ask for role-specific experiences or permissions.",
+    "roleSpecificUiRequired": false,
+    "inventedRolesExpected": false
+  },
+  "primaryWorkspace": {
+    "id": "ie-primary-orders",
+    "name": "Wholesale orders",
+    "statement": "Managing wholesale bean orders is the operational centre of the application; customers and coffee products exist to support order entry and fulfilment.",
+    "evidence": "Brief opens with 'manage wholesale customers and their bean orders' and specifies tracking orders through pending/roasted/delivered."
+  },
+  "requiredDestinations": [
+    {
+      "id": "ie-dest-dashboard",
+      "purpose": "Simple overview showing open wholesale orders.",
+      "briefEvidence": "'one simple dashboard showing open orders'",
+      "exactLabelRequired": false
+    },
+    {
+      "id": "ie-dest-orders",
+      "purpose": "Primary wholesale orders workspace: list/table of orders, create order, open order context, progress fulfilment status.",
+      "briefEvidence": "'Track wholesale orders with order date, quantity in kilograms, the customer, the coffee product, and a fulfillment status (pending, roasted, delivered).'",
+      "exactLabelRequired": false
+    },
+    {
+      "id": "ie-dest-customers",
+      "purpose": "Wholesale customers list/table and record management.",
+      "briefEvidence": "'Track customers with contact name, email, phone, and business name.'",
+      "exactLabelRequired": false
+    },
+    {
+      "id": "ie-dest-products",
+      "purpose": "Coffee products catalogue list/table and record management.",
+      "briefEvidence": "'Track coffee products with name, roast level, and price per kilogram.'",
+      "exactLabelRequired": false
+    },
+    {
+      "id": "ie-dest-setup",
+      "purpose": "Setup form to load current coffee products and wholesale customers.",
+      "briefEvidence": "'a setup form to load our current coffee products and wholesale customers'",
+      "exactLabelRequired": false
+    }
+  ],
+  "pageExpectations": [
+    {
+      "id": "ie-page-orders",
+      "destinationRef": "ie-dest-orders",
+      "archetype": "operational list workspace",
+      "requiredData": [
+        "wholesale order identifier or recognizable row identity",
+        "order date",
+        "quantity in kilograms",
+        "customer (business name or linked customer context)",
+        "coffee product (name or linked product context)",
+        "fulfillment status"
+      ],
+      "requiredActions": [
+        "create wholesale order linked to an existing customer and coffee product",
+        "view/open an order to inspect its full detail",
+        "advance or set fulfillment status through allowed progression"
+      ],
+      "briefEvidence": "Wholesale orders fields and fulfillment status list.",
+      "presentationExpectation": "The order list should read as an order workspace: operational columns visible, status meaningful, and creation/progression actions attached to the workspace or order detail."
+    },
+    {
+      "id": "ie-page-customers",
+      "destinationRef": "ie-dest-customers",
+      "archetype": "list/table maintenance",
+      "requiredData": ["business name", "contact name", "email", "phone"],
+      "requiredActions": ["list customers", "create customer record"],
+      "briefEvidence": "Customer fields listed in the brief."
+    },
+    {
+      "id": "ie-page-products",
+      "destinationRef": "ie-dest-products",
+      "archetype": "list/table catalogue",
+      "requiredData": ["name", "roast level", "price per kilogram"],
+      "requiredActions": ["list coffee products", "create coffee product record"],
+      "briefEvidence": "Coffee product fields listed in the brief."
+    },
+    {
+      "id": "ie-page-setup",
+      "destinationRef": "ie-dest-setup",
+      "archetype": "setup form",
+      "requiredData": ["current coffee products", "current wholesale customers"],
+      "requiredActions": ["load current products and customers through one setup flow"],
+      "briefEvidence": "'a setup form to load our current coffee products and wholesale customers'",
+      "notes": "Setup must be discoverable from the app; the brief does not require a specific visual layout."
+    },
+    {
+      "id": "ie-page-dashboard",
+      "destinationRef": "ie-dest-dashboard",
+      "archetype": "simple operational dashboard",
+      "requiredData": ["open wholesale orders with customer, product, date, quantity and status context"],
+      "briefEvidence": "'one simple dashboard showing open orders'"
+    }
+  ],
+  "dashboardExpectation": {
+    "id": "ie-dashboard-open-orders",
+    "purpose": "Show open wholesale orders without turning the page into a generic analytics or project workspace.",
+    "includedStatuses": ["pending", "roasted"],
+    "excludedStatuses": ["delivered"],
+    "requiredOrderContext": ["customer", "coffee product", "order date", "quantity", "fulfillment status"],
+    "simplicity": "One simple dashboard; multiple unrelated metrics, charts or project widgets are not required.",
+    "briefEvidence": "'one simple dashboard showing open orders' plus status list pending/roasted/delivered."
+  },
+  "workflowExpectation": {
+    "id": "ie-workflow-fulfillment",
+    "states": ["pending", "roasted", "delivered"],
+    "allowedProgression": ["pending -> roasted", "roasted -> delivered"],
+    "presentation": "Fulfillment status must be visible in the orders workspace and order detail; moving an order through the fulfilment stages must be discoverable from the orders experience rather than hidden in generic record configuration."
+  },
+  "domainInteractions": [
+    {
+      "id": "ie-int-create-order",
+      "statement": "Creating an order requires choosing a wholesale customer and coffee product, entering order date and quantity, and starting in pending status.",
+      "briefEvidence": "Order fields plus status pending/roasted/delivered."
+    },
+    {
+      "id": "ie-int-progress-order",
+      "statement": "Staff can progress an order from pending to roasted to delivered and the open-orders dashboard reflects the change (delivered orders leave open orders).",
+      "briefEvidence": "Fulfillment status progression and open-orders dashboard."
+    },
+    {
+      "id": "ie-int-maintain-customers",
+      "statement": "Staff can list and add customer records with all stated contact fields.",
+      "briefEvidence": "Customer tracking fields."
+    },
+    {
+      "id": "ie-int-maintain-products",
+      "statement": "Staff can list and add coffee products with name, roast level and price per kilogram.",
+      "briefEvidence": "Coffee product tracking fields."
+    },
+    {
+      "id": "ie-int-load-setup",
+      "statement": "Staff can load current coffee products and wholesale customers from the setup form.",
+      "briefEvidence": "Setup form requirement."
+    }
+  ],
+  "explicitNonRequirements": [
+    "Inventory or stock level tracking",
+    "Supplier management",
+    "Purchase orders or purchasing workflows",
+    "Customer credit limits or price tiers",
+    "Warehouses, delivery routes or returns",
+    "Role-specific dashboards or multi-role permission UI",
+    "Charts, analytics or report builders",
+    "Board or calendar views (brief asks only for list/table views)",
+    "Notifications, subscriptions, loyalty, online ordering or payments"
+  ],
+  "scopeExclusions": [
+    "loyalty programs",
+    "online ordering",
+    "subscriptions",
+    "notification automations"
+  ],
+  "disqualifiers": [
+    "Only palette, typography or styling changed while the application frame and pages remain generic baseline project-management UI.",
+    "Primary navigation is still dominated by generic baseline concepts or objects rather than the wholesale destinations.",
+    "Required pages exist only as labels or routes without the stated fields and actions.",
+    "Order status progression or open-orders filtering is wrong (for example delivered orders shown as open).",
+    "Excluded features or invented business modules are present as required application capabilities."
+  ],
+  "dimensions": [
+    {
+      "id": "information_architecture",
+      "name": "Information architecture and navigation",
+      "question": "Are the required wholesale destinations present, reachable and primary, with generic baseline navigation replaced or subordinated?"
+    },
+    {
+      "id": "page_archetypes_composition",
+      "name": "Page archetypes and composition",
+      "question": "Do the orders workspace, customer/product lists, dashboard and setup form expose the composition, data and actions needed for the operational jobs?"
+    },
+    {
+      "id": "dashboard_structure",
+      "name": "Dashboard structure and content",
+      "question": "Does the dashboard present open orders (pending and roasted, not delivered) with useful order context as a simple operational view?"
+    },
+    {
+      "id": "domain_interactions",
+      "name": "Domain interaction patterns",
+      "question": "Can staff create orders with linked customer/product, progress status, maintain customers/products and load setup data through domain-appropriate interactions?"
+    },
+    {
+      "id": "workflow_presentation",
+      "name": "Workflow presentation",
+      "question": "Are pending/roasted/delivered states visible and is progression discoverable in the orders experience?"
+    },
+    {
+      "id": "role_experience",
+      "name": "Role experience",
+      "question": "Does the app present one coherent staff operational experience without inventing role complexity?"
+    },
+    {
+      "id": "baseline_transformation",
+      "name": "Baseline transformation",
+      "question": "Is the application frame actually business-shaped rather than a themed baseline project-management shell?"
+    },
+    {
+      "id": "scope_fidelity",
+      "name": "Scope fidelity",
+      "question": "Are requested exclusions absent and non-required modules not invented as mandatory application structure?"
+    }
+  ]
+}

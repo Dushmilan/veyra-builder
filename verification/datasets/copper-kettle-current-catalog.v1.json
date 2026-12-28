@@ -1,0 +1,79 @@
+{
+  "schema": "veyra-verification-dataset-1",
+  "schemaVersion": 1,
+  "id": "copper-kettle-current-catalog",
+  "version": "1.0.0",
+  "description": "Frozen verification dataset for Copper Kettle current wholesale catalogue: four coffee products and three wholesale customers matching the candidate canonical app-spec/seed.json rows. Numeric and currency fields are JSON numbers; dates are YYYY-MM-DD strings.",
+  "sourceRefs": [
+    "app-spec/seed.json (candidate 863a161ef990a2277c5fee3ff68894b791cb49e2)",
+    "scripts/research-briefs.ts#WHOLESALE_BRIEF"
+  ],
+  "rows": [
+    {
+      "entity": "coffee_product",
+      "id": "fe50c595-fc09-5bf5-8c3c-a93c2e8fcb4c",
+      "data": {
+        "name": "Copper Kettle House Blend",
+        "price_per_kg": 22,
+        "roast_level": "Medium"
+      }
+    },
+    {
+      "entity": "coffee_product",
+      "id": "1e5853cf-c0e9-5198-bc94-c8dd26e75815",
+      "data": {
+        "name": "Sunrise Espresso",
+        "price_per_kg": 26,
+        "roast_level": "Medium-Dark"
+      }
+    },
+    {
+      "entity": "coffee_product",
+      "id": "f7dd762c-0b1e-5166-b980-81db7e2c59ff",
+      "data": {
+        "name": "Highland Dark Roast",
+        "price_per_kg": 24,
+        "roast_level": "Dark"
+      }
+    },
+    {
+      "entity": "coffee_product",
+      "id": "905e448b-1fc9-5c45-b851-7c5bb182dd59",
+      "data": {
+        "name": "Morning Light",
+        "price_per_kg": 28,
+        "roast_level": "Light"
+      }
+    },
+    {
+      "entity": "wholesale_customer",
+      "id": "8f87eae9-7faf-5dca-aef4-1b80a5512bda",
+      "data": {
+        "business_name": "Harborview Bistro",
+        "contact_name": "Maya Chen",
+        "email": "maya@harborviewbistro.example",
+        "phone": "555-0142"
+      }
+    },
+    {
+      "entity": "wholesale_customer",
+      "id": "8eaf19ca-4cdf-56cc-b76f-092b71b78687",
+      "data": {
+        "business_name": "Juniper Bakery & Cafe",
+        "contact_name": "Theo Alvarez",
+        "email": "theo@juniperbakery.example",
+        "phone": "555-0177"
+      }
+    },
+    {
+      "entity": "wholesale_customer",
+      "id": "b2967beb-1779-5886-9a53-111886512021",
+      "data": {
+        "business_name": "The Copper Spoon",
+        "contact_name": "Nadia Patel",
+        "email": "nadia@copperspoon.example",
+        "phone": "555-0193"
+      }
+    }
+  ]
+}

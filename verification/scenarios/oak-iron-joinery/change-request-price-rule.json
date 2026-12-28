@@ -1,0 +1,148 @@
+{
+  "schema": "veyra-application-scenario-1",
+  "schemaVersion": 1,
+  "id": "oi-joinery-change-request-price-rule",
+  "version": "0.1.0",
+  "domain": "Bespoke joinery project fabrication",
+  "title": "Only approved change requests may change a commission quoted price",
+  "objective": "A requested change that is declined leaves the commission agreed value unchanged, while an approved change increases it by the approved adjustment.",
+  "kind": "negative_adversarial",
+  "executionMode": "deterministic",
+  "severity": "critical",
+  "actors": [
+    {
+      "id": "workshop-lead",
+      "role": "workshop_lead",
+      "description": "Workshop lead managing client commissions and change orders",
+      "permissions": ["commission.update", "change_request.decide"],
+      "credentialRef": "env:VERIFICATION_WORKSHOP_LEAD"
+    }
+  ],
+  "preconditions": [
+    {
+      "id": "commission-seed",
+      "kind": "dataset",
+      "description": "A commission exists with a known agreed value and a requested change order",
+      "ref": "dataset:oak-iron:commission-seed",
+      "required": true
+    }
+  ],
+  "initialData": [
+    {
+      "id": "commission-seed-data",
+      "datasetRef": "dataset:oak-iron:commission-seed",
+      "description": "One commission and one requested change request",
+      "entities": ["commission", "change_request"],
+      "required": true
+    }
+  ],
+  "steps": [
+    {
+      "id": "open-change-orders",
+      "actor": "workshop-lead",
+      "intent": "Open change orders for the commission",
+      "action": { "type": "navigate", "target": { "navigation": "Change Orders" } }
+    },
+    {
+      "id": "decline-change",
+      "actor": "workshop-lead",
+      "intent": "Decline the requested change order",
+      "action": { "type": "activate", "target": { "role": "button", "name": "Decline change request" } }
+    },
+    {
+      "id": "attempt-price-after-decline",
+      "actor": "workshop-lead",
+      "intent": "Attempt to change commission price after a declined change request",
+      "action": { "type": "attempt_operation", "operation": "commission.update_price", "input": { "delta": 1500 } },
+      "expect": "rejected"
+    },
+    {
+      "id": "approve-second-change",
+      "actor": "workshop-lead",
+      "intent": "Approve a second change request with a documented price adjustment",
+      "action": { "type": "activate", "target": { "role": "button", "name": "Approve change request" } }
+    }
+  ],
+  "expectedState": [
+    {
+      "id": "commission-price-unchanged-by-decline",
+      "kind": "field_equals",
+      "description": "The commission agreed value excludes the declined change adjustment",
+      "entity": "commission",
+      "match": { "commission_number": "OI-1001" },
+      "field": "agreed_value",
+      "value": 12000,
+      "severity": "critical"
+    },
+    {
+      "id": "declined-change-status",
+      "kind": "workflow_state",
+      "description": "The declined change request is recorded as declined",
+      "entity": "change_request",
+      "match": { "commission": "OI-1001" },
+      "field": "status",
+      "equals": "declined"
+    }
+  ],
+  "unchangedState": [
+    {
+      "id": "commission-identity-unchanged",
+      "kind": "unchanged",
+      "description": "Change decisions must not alter commission identity fields",
+      "entity": "commission",
+      "match": {},
+      "fields": ["commission_number", "client_name", "due_date"]
+    }
+  ],
+  "negativeConditions": [
+    {
+      "id": "declined-change-cannot-change-price",
+      "description": "A declined change request must not alter the commission quoted price",
+      "stepId": "attempt-price-after-decline",
+      "kind": "invalid_transition",
+      "expectedEnforcement": "rejected_by_backend",
+      "requirementRefs": ["req-change-orders"],
+      "severity": "critical"
+    }
+  ],
+  "evidenceRequirements": [
+    { "kind": "screenshot", "required": true },
+    { "kind": "interaction_trace", "required": true },
+    { "kind": "state_snapshot_before", "required": true },
+    { "kind": "state_snapshot_after", "required": true },
+    { "kind": "oracle_results", "required": true }
+  ],
+  "traceability": {
+    "requirementRefs": ["req-commission-tracking", "req-change-orders"],
+    "domainRefs": {
+      "capabilities": ["cap-commission-management", "cap-change-orders"],
+      "entities": ["commission", "change_request"],
+      "workflows": ["commission-lifecycle", "change-request-lifecycle"],
+      "rules": ["stage-approval-rule", "change-cost-rule"],
+      "roles": ["workshop_lead"]
+    },
+    "negativeConditionRefs": ["declined-change-cannot-change-price"],
+    "persistedStateAssertionRefs": [
+      "commission-price-unchanged-by-decline",
+      "declined-change-status",
+      "commission-identity-unchanged"
+    ]
+  },
+  "provenance": {
+    "author": "verification-fixture-author",
+    "sourceRefs": [
+      "docs/experiments/R-008/dossiers/bk-03.dossier.json",
+      "docs/experiments/R-008/reference/bk-03.reference.json",
+      "lib/domain-architecture/fixtures.ts#joinery"
+    ],
+    "reviewStatus": "candidate",
+    "authority": "provisional"
+  },
+  "unresolvedExpectations": [
+    {
+      "id": "change-approval-ui-flow",
+      "description": "Exact approval workflow and payment balance effect require domain review before gate use.",
+      "requirementRefs": ["req-change-orders", "req-milestone-payments"]
+    }
+  ]
+}

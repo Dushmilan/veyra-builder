@@ -4,6 +4,9 @@
  *
  * Usage:
  *   npx tsx scripts/learning.ts status
+ *   npx tsx scripts/learning.ts maintain [--min 2]
+ *   npx tsx scripts/learning.ts export <path>
+ *   npx tsx scripts/learning.ts import <path>
  *   npx tsx scripts/learning.ts analyze
  *   npx tsx scripts/learning.ts extract [--min 2]
  *   npx tsx scripts/learning.ts propose <knowledgeId> [--agent planning]
@@ -37,6 +40,12 @@ import { listStrategies, promotionHistory } from "../lib/learning/strategies";
 import { verifyExperienceArtifacts } from "../lib/learning/experience";
 import { computeLearningMetrics } from "../lib/learning/metrics";
 import { listKnowledgeEntries, detectKnowledgeConflicts } from "../lib/learning/knowledge";
+import { runLearningMaintenance } from "../lib/learning/maintenance";
+import {
+  exportLearningSnapshotToFile,
+  importLearningSnapshotFromFile,
+  learningStateSummary,
+} from "../lib/learning/persistence";
 
 function arg(name: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);
@@ -58,7 +67,36 @@ async function main(): Promise<void> {
         knowledgeCount: listKnowledgeEntries({ limit: 2000 }).length,
         conflicts: detectKnowledgeConflicts(),
         proposals: listProposals(),
+        summary: learningStateSummary(),
       });
+      return;
+    }
+    case "maintain": {
+      const min = Number(arg("min") ?? "2");
+      json(
+        runLearningMaintenance({
+          minFailureOccurrences: Number.isFinite(min) ? min : 2,
+        })
+      );
+      return;
+    }
+    case "export": {
+      const path = process.argv[3];
+      if (!path) throw new Error("export requires <path>");
+      const snapshot = exportLearningSnapshotToFile(resolve(path));
+      json({
+        path: resolve(path),
+        snapshotVersion: snapshot.snapshotVersion,
+        tables: Object.fromEntries(
+          Object.entries(snapshot.tables).map(([name, rows]) => [name, rows.length])
+        ),
+      });
+      return;
+    }
+    case "import": {
+      const path = process.argv[3];
+      if (!path) throw new Error("import requires <path>");
+      json(importLearningSnapshotFromFile(resolve(path)));
       return;
     }
     case "analyze": {
@@ -123,7 +161,7 @@ async function main(): Promise<void> {
     }
     default:
       console.error(
-        "usage: status | analyze | extract | propose <knowledgeId> | evaluate <proposalId> --runner-module <path> | promote <proposalId> <evaluationId> | reject <proposalId> | rollback <agent> <version> | metrics | verify"
+        "usage: status | maintain [--min 2] | export <path> | import <path> | analyze | extract | propose <knowledgeId> | evaluate <proposalId> --runner-module <path> | promote <proposalId> <evaluationId> | reject <proposalId> | rollback <agent> <version> | metrics | verify"
       );
       process.exitCode = 2;
   }
